@@ -1,11 +1,9 @@
 # Integrations
 
-Cassocial supports SMTP delivery, OIDC browser and API authentication, the
-standard browser discovery endpoints, OpenAPI, and a public read-only GraphQL
-API. OIDC providers must currently be configured in `server.yml`; the
-Server Admin interface for managing providers is not implemented. LDAP and
-SAML authentication, webhooks, and platform app-link verification are not
-implemented.
+Cassocial supports SMTP delivery, OIDC/LDAP/SAML browser and API
+authentication, managed external identity providers, standard browser
+discovery endpoints, OpenAPI, and a public read-only GraphQL API. Webhooks and
+platform app-link verification are not implemented.
 
 ## SMTP email
 
@@ -30,9 +28,12 @@ autodetection, TLS modes, and environment variables, see the
 
 OIDC providers are configured under `server.auth.oidc` in `server.yml` (or
 the corresponding account configuration drop-in). The family and each
-provider must be enabled. Provider settings are not yet editable in the admin
-panel. Configure the client secret through the protected secrets configuration;
-the generated configuration does not expose it in public settings output.
+provider must be enabled. The Server Admin panel at
+`/server/{admin_path}/security/auth/oidc` supports provider CRUD, connection
+checks, and group-mapping checks. The JSON API is under
+`/api/{api_version}/server/{admin_path}/security/auth` and returns redacted
+provider settings. Configure client secrets through the protected secrets
+configuration; settings output does not return them.
 
 ```yaml
 server:
@@ -64,11 +65,14 @@ settings output.
 
 The server discovers provider endpoints from issuer metadata. Configure scopes,
 PKCE, state and nonce checks, account registration, claims mapping, and role
-mapping per provider. Account registration defaults to disabled; enable it only
-when Regular User accounts should be created on first login. New external
-accounts use the first-login username confirmation flow. Server Admin and
-Regular User accounts remain separate, and a role mapping alone never grants
-Server Admin access.
+mapping per provider. `auto_register` defaults to `false`; enable it only when
+Regular User accounts should be created on first login. New external accounts
+use the first-login username confirmation flow. Server Admin and Regular User
+accounts remain separate, and a role mapping alone never grants Server Admin
+access. New provisioning requires an email claim mapped to the local account
+email. A provider without email is unsupported for new provisioning unless it
+is changed to emit an email claim; an already linked account keeps its local
+email when later logins omit that claim.
 
 | Method | Path | Purpose |
 |--------|------|---------|
@@ -78,13 +82,64 @@ Server Admin access.
 | `POST` | `/server/auth/oidc/{provider}/backchannel-logout` | Accept enabled OIDC back-channel logout notifications |
 | `GET` | `/api/{api_version}/server/auth/oidc/{provider}` | Begin native-client login; returns a browser redirect URL and request ID |
 | `POST` | `/api/{api_version}/server/auth/oidc/{provider}/callback` | Exchange the completed browser login for a session; returns `202` while pending |
+| `POST` | `/api/{api_version}/server/auth/external/username` | Complete API-mode first-login username confirmation; `request_id` is the transaction proof, with optional one-time `code` |
 
 Browser and API logout revoke the Cassocial session. When provider
 RP-initiated logout is enabled and the provider exposes a valid end-session
 endpoint, browser logout also redirects to the identity provider. API-mode
 login uses a short-lived server-side transaction; the native client opens the
 returned URL in a system browser and then polls the callback exchange endpoint.
-Provider administration and LDAP/SAML flows remain incomplete.
+Provider administration is also available through the JSON admin API under
+`/api/{api_version}/server/{admin_path}/security/auth`.
+
+## LDAP
+
+LDAP providers are configured under `server.auth.ldap` and managed at
+`/server/{admin_path}/security/auth/ldap`; the JSON admin API uses the same
+`/api/{api_version}/server/{admin_path}/security/auth` base as OIDC. Provider
+settings support multiple named directories, custom user filters and
+attribute mappings, admin and regular-user group mappings, failover servers,
+TLS modes, service-account pooling, paged searches, optional referrals, and
+optional nested Active Directory groups. Service-account passwords belong in
+the protected secrets file. Plain LDAP and disabled certificate verification
+are accepted only for loopback testing. The admin connection check performs a
+live bind and sample lookup without creating a login session.
+
+`GET /api/{api_version}/server/auth/ldap` lists enabled provider names.
+`POST /api/{api_version}/server/auth/ldap/{provider}` accepts a JSON
+`username` and `password` for API login; browser login posts the same
+credentials to `/server/auth/ldap/{provider}`. Failed credentials are
+throttled per identity, separately from service-account bind backoff.
+
+## SAML 2.0
+
+SAML providers are configured under `server.auth.saml` and managed at
+`/server/{admin_path}/security/auth/saml`, with CRUD and connection/group
+checks available from the JSON admin API. Provide HTTPS IdP metadata URL or
+inline metadata XML. The SP publishes metadata at
+`/server/auth/saml/{provider}/metadata`; the Admin page can download the SP
+certificate and metadata, inspect certificate fingerprint/expiry, rotate a
+generated certificate, or upload a matching certificate/key pair. Generated
+private keys are stored encrypted. SAML assertions must be signed and pass
+issuer, audience, destination, recipient, time-window, request-state, and
+replay checks. Persistent NameID is used as the stable external ID; otherwise
+map a separate immutable `external_id` attribute. SLO supports SP and IdP
+initiated logout when enabled.
+
+Browser login starts at `/server/auth/saml/{provider}` and returns through
+`POST /server/auth/saml/{provider}/acs`. API clients request a browser URL at
+`GET /api/{api_version}/server/auth/saml/{provider}`, then poll
+`POST /api/{api_version}/server/auth/saml/{provider}/exchange` with the
+returned `request_id`. Pending first-login username confirmation is completed
+through the shared external username endpoint. API logout uses the provider's
+`POST /api/{api_version}/server/auth/saml/{provider}/slo`; the IdP callback is
+`/server/auth/saml/{provider}/slo/callback`.
+
+When a provider does not supply a usable email claim/attribute, new account
+provisioning is rejected because local accounts require an email address.
+Existing linked identities can still authenticate if the provider later omits
+email; the stored local email is retained. Configure the IdP to emit a
+trustworthy email to enable first-login provisioning.
 
 ## Discovery endpoints
 
@@ -111,8 +166,6 @@ Go output type currently use the JSON scalar.
 
 ## Other integrations
 
-- **OIDC provider management:** not implemented in the admin interface; configure providers in `server.yml` as described above.
-- **LDAP and SAML:** authentication flows are not implemented.
 - **Webhooks:** the model has event constants, but the router does not expose
   webhook management or delivery endpoints.
 - **Android App Links and Apple Universal Links:** not implemented.

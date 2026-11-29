@@ -86,7 +86,7 @@ startup and can verify and install operator-provisioned CLI updates over HTTPS.
 
 ## Configuration and API
 
-The server reads `{config_dir}/server.yml`; default paths and supported environment overrides are in the [configuration reference](docs/configuration.md). Server Admins manage the settings currently exposed by the application at `/server/administration`.
+The server reads `{config_dir}/server.yml`; default paths and supported environment overrides are in the [configuration reference](docs/configuration.md). Server Admins manage settings at `/server/{admin_path}` (default: `/server/administration`).
 
 The API is served by each Cassocial instance. Explore REST with Swagger at
 `/server/docs/swagger`, the OpenAPI document at

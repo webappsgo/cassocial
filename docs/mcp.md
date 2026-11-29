@@ -43,10 +43,11 @@ export MCP_TOKEN='your-existing-api-token'
 ```
 
 Add the endpoint to Claude Code, replacing the host and API version with the
-values shown on `/server/help/mcp`:
+values shown on `/server/help/mcp`. The examples use the default API version
+`v1`; substitute the configured `server.api_version` when it differs:
 
 ```sh
-claude mcp add --transport http cassocial https://YOUR_SERVER/api/v1/server/mcp --header "Authorization: Bearer $MCP_TOKEN"
+claude mcp add --transport http cassocial https://YOUR_SERVER/api/{api_version}/server/mcp --header "Authorization: Bearer $MCP_TOKEN"
 ```
 
 A generic client configuration uses the same endpoint and header:
@@ -56,7 +57,7 @@ A generic client configuration uses the same endpoint and header:
   "mcpServers": {
     "cassocial": {
       "type": "http",
-      "url": "https://YOUR_SERVER/api/v1/server/mcp",
+      "url": "https://YOUR_SERVER/api/{api_version}/server/mcp",
       "headers": {
         "Authorization": "Bearer $MCP_TOKEN"
       }
@@ -68,7 +69,7 @@ A generic client configuration uses the same endpoint and header:
 Verify the connection by requesting the available tools:
 
 ```sh
-curl -sS -X POST 'https://YOUR_SERVER/api/v1/server/mcp' \
+curl -sS -X POST 'https://YOUR_SERVER/api/{api_version}/server/mcp' \
   -H "Authorization: Bearer $MCP_TOKEN" \
   -H 'Content-Type: application/json' \
   -H 'MCP-Protocol-Version: 2026-07-28' \

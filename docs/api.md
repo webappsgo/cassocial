@@ -4,10 +4,11 @@ Cassocial's default API version is `v1`; the server can change it with
 `server.api_version`. The default Server Admin path is `administration`, set by
 `server.admin_path`.
 
-Use your server address in requests:
+Use your server address in requests. The example uses the default API version
+(`v1`); substitute the configured `server.api_version` when it differs:
 
 ```sh
-curl -q -LSsf https://YOUR_SERVER/api/v1/server/healthz
+curl -q -LSsf https://YOUR_SERVER/api/{api_version}/server/healthz
 ```
 
 ## API documentation

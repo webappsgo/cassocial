@@ -1,9 +1,9 @@
 # Server Administration
 
 Server Admin accounts manage the Cassocial installation. They are separate
-from Regular User accounts and use a separate browser session. The default
-administration path is `/server/administration`; set `server.admin_path` to
-change it.
+from Regular User accounts and use a separate browser session. The browser
+route is `/server/{admin_path}`; `server.admin_path` defaults to
+`administration`, making `/server/administration` the default URL.
 
 ## First Server Admin
 
