@@ -129,6 +129,22 @@ themes. The `/debug/components` gallery renders each component and its states.
 | Profile QR display | `.qr-container`, `.qr-code` | `.qr-style-square`, `.qr-style-dots`, `.qr-style-rounded` | None |
 | Notification center | `.notification-center`, `.notification-history`, `.notification-history-item` | None | `.notification-unread` |
 | Debug component gallery frame | `.component-gallery-frame` | Theme and text direction are rendered in isolated same-origin frames | Responsive width, scrollable component matrix |
+| Site header and footer | `.header-content`, `.header-actions`, `.brand-link`, `.logo`, `.mobile-menu-toggle`, `.header-link`, `.footer-content`, `.footer-links`, `.footer-text` | None | Responsive navigation |
+| Authentication card | `.card`, `.card-header`, `.card-body`, `.card-footer`, `.card-title` | `.card-login`, `.card-register`, `.card-setup` | Responsive width |
+| Form controls | `.form-input`, `.form-help`, `.form-error`, `.form-row`, `.form-section`, `.form-group--error` | `.input-sm`, `.input-lg` | `:disabled`, `[aria-invalid="true"]` |
+| Button group | `.button-group` | `.btn-rounded`, `.btn-sm`, `.btn-lg`, `.btn-xl`, `.btn--block` | `:disabled`, `[aria-busy="true"]`, `[aria-pressed="true"]` |
+| Alert | `.alert-close` | `.alert-danger` | Dismissible |
+| User menu | `.profile-button`, `.profile-dropdown`, `.profile-dropdown-form` | None | `[open]` |
+| Navigation drawer overflow state | `data-nav-collapsed` attribute on `<html>` | None | Set when inline navigation does not fit |
+| Toggle and tile sizes | Existing `.toggle` and `.tile` blocks | `.toggle-sm`, `.toggle-lg`, `.tile-sm`, `.tile-lg`, `.tile-xl` | Native checked and disabled states |
+| Badge and empty-state sizes | Existing `.badge` and `.empty-state` blocks | `.badge-sm`, `.badge-lg`, `.empty-state-lg`, `.empty-state-xl` | None |
+| Code block | `.code-block-pre`, `.code-block-code` | None | Copy action |
+| Data table | Existing `.data-table` block | `.data-table-sm` | `[aria-sort]` |
+| Administration shell | `.admin-container`, `.admin-sidebar`, `.admin-nav`, `.admin-nav-section`, `.admin-nav-heading`, `.admin-nav-list`, `.admin-nav-link`, `.admin-nav-icon`, `.admin-main`, `.admin-page-header`, `.admin-section-header`, `.admin-actions`, `.admin-stats-grid` | None | `[aria-current="page"]` |
+| Administration footer | `.admin-footer-content`, `.admin-footer-separator`, `.admin-footer-status`, `.admin-footer-version`, `.admin-footer-docs` | None | Long content wraps |
+| Notification menu | `.notification-dropdown`, `.notification-dropdown-list`, `.notification-dropdown-footer`, `.bell-button`, `.notification-badge` | None | Open and unread states |
+| Contact and status details | `.status-indicator`, `.contact-review` | None | Long content wraps |
+| Responsive table wrapper | `.table-responsive` | None | Horizontal scrolling |
 
 ### API routes
 
