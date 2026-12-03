@@ -22,7 +22,6 @@ AI.md template itself belong only in the parent `TODO.SERVER.md`.
 
 - [ ] Complete PARTS 16–18: all server-rendered pages and forms work with JavaScript disabled; accessibility, themes, and account/admin navigation follow the templates.
 - [ ] Implement the PART 12 and PART 16 site announcement feature end to end: `web.announcements` config, Server Admin/API controls, scheduling, dismissals, localized public banner, and no-JavaScript behavior.
-- [ ] Add the PART 16 Help-only PWA install section with static browser instructions, the hidden `beforeinstallprompt` action, standalone-mode hiding, and page-conformance coverage.
 - [ ] Add rendered-page conformance tests for toast-region placement, configured duration attributes, and client behavior.
 - [ ] Implement the debug-only, operator-token-protected `/debug/components` gallery with every shared and project component state, both themes, both text directions, and browser layout coverage.
 - [ ] Complete the MCP contract: scope-correct OpenAPI tool listing and dispatch, audit source, optional progress SSE, binary responses, help-page conformance, and operator editing/reload of `server.pages.help.mcp` from `yaml.d/pages.yml`.
@@ -44,7 +43,6 @@ AI.md template itself belong only in the parent `TODO.SERVER.md`.
 
 - [ ] Complete PARTS 26–28: exact Makefile targets, all 8 OS/architecture builds for server and CLI, static CGO-free binaries, Docker images/compose files, runtime configuration, and container checks.
 - [ ] Complete PARTS 29–30: required tests, coverage gates, linters, security checks, all provider workflows, documentation build, and generated OpenAPI/GraphQL artifacts.
-- [ ] Add the PART 16 CSS architecture lint test over embedded project stylesheets using the specified pure-Go parser and all selector/token/layer rules.
 - [ ] Expand the standalone E2E suite to cover every IDEA.md user-facing feature in named SSR, no-JavaScript, and full-browser scenarios; add the required full crawl, admin/user flows, theme/language checks, form validation/CSRF, error pages, and static asset checks.
 - [ ] Verify GitHub, GitLab, Gitea, Forgejo, and Jenkins workflows against AI.md, including their real CI runs after push and resolution of failures.
 

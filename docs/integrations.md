@@ -145,12 +145,12 @@ trustworthy email to enable first-login provisioning.
 
 | Path | Status |
 |------|--------|
-| `GET /api/autodiscover` | Available — API version, public origins, exposed overlay addresses, and checksum-verified CLI release metadata |
+| `GET /api/{api_version}` | Available — API version, public origins, exposed overlay addresses, and checksum-verified CLI release metadata |
 | `GET /cli/binaries/{filename}` | Available — serves a provisioned CLI binary after SHA-256 verification; public by default, optionally bearer-protected |
 | `GET /robots.txt` | Available |
 | `GET /sitemap.xml` | Available |
 | `GET /manifest.json` | Available — PWA manifest |
-| `GET /service-worker.js` | Available — service worker |
+| `GET /sw.js` | Available — build-stamped service worker |
 | `GET /.well-known/security.txt` | Available |
 | `GET /server/docs/swagger` | Available — OpenAPI UI |
 | `GET /api/{api_version}/server/swagger` | Available — OpenAPI document |
@@ -159,7 +159,7 @@ trustworthy email to enable first-login provisioning.
 
 The direct unversioned aliases `/api/swagger` and `/api/graphql` use the same
 handlers as their configured-version endpoints. GraphQL exposes anonymous
-anonymous public reads only and does not forward cookies or bearer
+public reads only and does not forward cookies or bearer
 credentials. Field names, arguments, typed results, and REST error extensions
 follow the OpenAPI operation contract. Binary downloads remain available
 through REST and are not GraphQL fields.
