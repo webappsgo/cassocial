@@ -7,6 +7,11 @@ AI.md template itself belong only in the parent `TODO.SERVER.md`.
 
 - [ ] Complete PARTS 0–8: project/spec structure, approved dependencies, all platform paths, configuration validation and secrets, metadata, logging, server/client flags, and output conventions.
 - [ ] Complete PARTS 9–15: server lifecycle, REST/Swagger/GraphQL API parity, API envelopes and validation, security headers, authentication/session/token storage, database schema initialization, networking, proxy/base-path behavior, TLS, and URL safety.
+- [ ] Implement the PART 11 installation-secret rotation service with seven-day previous-secret validation, PGP private-key rebasing, shared CLI/admin confirmation and audit, staged crash recovery, and startup migration.
+- [ ] Persist actor, IP, reason, and pending audit state for encryption-key rotation so startup recovery emits the required rotation audit after an interrupted migration.
+- [ ] Apply the current GraphQL mapping contract: derive unique fields, arguments, output types, and error extensions from OpenAPI, then enforce schema drift in tests.
+- [ ] Implement the dual-port listener contract consistently across `server.port`, `PORT`, `--port`, privileged binding, HTTP/HTTPS startup, health URLs, CLI output, and container configuration.
+- [ ] Replace the session-only first-run setup flow with the durable, one-time setup-token lifecycle and its rotation, expiry, and audit contracts.
 - [ ] Implement the PART 15 DNS-01 credential resource and admin form: encrypted write-only secrets, current-password confirmation, provider validation, audit names only, and status metadata.
 - [ ] Split SQLite persistence into `server.db` and `users.db` per PART 10, and apply the required `srv_`/`usr_` table prefixes in cluster databases.
 - [ ] Finish the canonical route migration using configurable `server.api_version` and `server.admin_path`; remove non-spec legacy aliases and keep generated API specifications in sync.
@@ -15,11 +20,15 @@ AI.md template itself belong only in the parent `TODO.SERVER.md`.
 ## Pages and product features
 
 - [ ] Complete PARTS 16–18: all server-rendered pages and forms work with JavaScript disabled; accessibility, themes, and account/admin navigation follow the templates.
+- [ ] Implement the PART 12 and PART 16 site announcement feature end to end: `web.announcements` config, Server Admin/API controls, scheduling, dismissals, localized public banner, and no-JavaScript behavior.
 - [ ] Add the PART 16 Help-only PWA install section with static browser instructions, the hidden `beforeinstallprompt` action, standalone-mode hiding, and page-conformance coverage.
+- [ ] Add rendered-page conformance tests for toast-region placement, configured duration attributes, and client behavior.
 - [ ] Implement the debug-only, operator-token-protected `/debug/components` gallery with every shared and project component state, both themes, both text directions, and browser layout coverage.
 - [ ] Complete the MCP contract: scope-correct OpenAPI tool listing and dispatch, audit source, optional progress SSE, binary responses, help-page conformance, and operator editing/reload of `server.pages.help.mcp` from `yaml.d/pages.yml`.
+- [ ] Record and automatically disclose every enabled third-party service with purpose, data sent, policy URL, and failure mode, including operator-selected SMTP, DNS, and identity providers.
 - [ ] Complete PARTS 19–25: scheduler, backup/restore, email, GeoIP, metrics, updates, audit/security, cluster, and administration workflows.
-- [ ] Align PART 20 GeoIP downloads with the canonical ip-location-db assets and metadata; validate and refresh each database independently, track per-file freshness and size in admin status, and keep required attribution current.
+- [ ] Verify portable `srv_cluster_state` storage and implement cluster joining with an atomic consumed-token `used_by` update alongside the joining node's identity row.
+- [ ] Make GeoIP always active with no enable/disable setting; align downloads with canonical ip-location-db assets and metadata, validate and refresh each database independently, track per-file freshness and size in admin status, and keep attribution current.
 - [ ] Complete PART 31: registry-driven i18n for every user-facing string, CLDR plural rules, locale selection and persistence, accessibility checks, and translated CLI/API/email/page content.
 - [ ] Complete active PART 34: registration modes, user account lifecycle, profile privacy, user/session/token controls, OIDC/LDAP/SAML provider management and sign-in, and the first-login username-confirmation flow.
 - [ ] Complete Regular User WebAuthn registration, recovery-key acknowledgement, discoverable login, MFA, passkey revocation, and the PART 11 reauthentication proof flow.

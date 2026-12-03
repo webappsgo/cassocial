@@ -165,6 +165,9 @@ database:
 web:
   ui:
     theme: dark
+  announcements:
+    enabled: true
+    messages: []
   csrf:
     enabled: true
     token_length: 32
@@ -173,6 +176,13 @@ web:
     secure: auto
     exempt_paths: []
 ```
+
+Announcements are stored in `{config_dir}/yaml.d/web.yml`. Each message has a
+stable `id`, a `type` (`warning`, `info`, `error`, or `success`), a `title`, a
+`message`, ISO 8601 `start` and `end` timestamps, and a `dismissible` flag.
+Visitors see active messages in configuration order; dismissals are stored in
+the `dismissed_announcements` cookie until its expiry. Changing an ID shows
+that announcement again.
 
 The port shown is an example value; the generated configuration selects an
 available port in the 64000–64999 range. Use the configured port when
@@ -253,7 +263,7 @@ defaults and unknown keys are rejected.
 | `server.security.allowlist` | Trusted IP/CIDR entries, each with `cidr` and a required `description`. |
 | `server.security.blocklists.enabled`, `.auto_update`, `.action`, `.reject_message`, `.log_blocked` | Blocklist enforcement policy. `action` is `reject` or `drop`; the built-in FireHOL Level 1 source remains available. |
 | `server.security.blocklists.extra_sources` | Additional HTTPS sources with `id`, `type` (`ip` or `domain`), `url`, and optional `enabled`. |
-| `server.geoip.enabled`, `.deny_countries`, `.allow_countries`, `.presets` | Local GeoIP lookups and ISO 3166-1 alpha-2 country filtering. An allow-list takes precedence over a deny-list. |
+| `server.geoip.deny_countries`, `.allow_countries`, `.presets` | Always-active local GeoIP lookups and ISO 3166-1 alpha-2 country filtering. Dataset refresh is controlled separately by the `geoip_update` scheduler task. An allow-list takes precedence over a deny-list. |
 | `server.i2p.enabled`, `.expose`, `.binary`, `.sam_address`, `.virtual_port`, `.inbound_length`, `.outbound_length`, `.inbound_quantity`, `.outbound_quantity`, `.signature_type`, `.bootstrap_timeout` | I2P provider, SAM bridge, tunnel, and bootstrap settings. The generated container default enables I2P; bare-metal defaults disable it. |
 | `server.tor.expose`, `.contact_email` | Opt in to publishing the running onion address through autodiscovery; Tor contact email is shown only on Tor responses. Both default to empty/false. |
 | `server.update.cli_min_version`, `.agent_min_version` | Minimum client versions included in autodiscovery responses when configured. |

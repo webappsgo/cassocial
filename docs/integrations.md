@@ -159,10 +159,10 @@ trustworthy email to enable first-login provisioning.
 
 The direct unversioned aliases `/api/swagger` and `/api/graphql` use the same
 handlers as their configured-version endpoints. GraphQL exposes anonymous
-public reads only and does not forward cookies or bearer credentials. Binary
-downloads remain available through REST and are not GraphQL fields. Public
-profile responses have selectable fields; responses without an authoritative
-Go output type currently use the JSON scalar.
+anonymous public reads only and does not forward cookies or bearer
+credentials. Field names, arguments, typed results, and REST error extensions
+follow the OpenAPI operation contract. Binary downloads remain available
+through REST and are not GraphQL fields.
 
 ## Other integrations
 

@@ -42,8 +42,9 @@ The current browser administration interface includes these pages:
 | `/server/{admin_path}/scheduler` | View built-in task schedules and current-process run counts, update schedules, enable or disable tasks, and queue a task to run now |
 | `/server/{admin_path}/logs` | View bounded recent tails of access, error, audit, security, and server logs |
 | `/server/{admin_path}/email` | Configure and test SMTP |
-| `/server/{admin_path}/ssl` | Select a lego DNS provider and save DNS-01 credentials, which are write-only and encrypted in `secrets.yml` |
+| `/server/{admin_path}/ssl` | Configure the TLS listener, certificate domains, ACME challenge and provider; DNS credentials are write-only and encrypted in `secrets.yml` |
 | `/server/{admin_path}/tracking` | Configure consent-gated analytics providers and test configured endpoints |
+| `/server/{admin_path}/announcements` | Schedule site-wide messages, edit active windows, and allow visitor dismissal |
 | `/server/{admin_path}/backup` | Configure daily full and differential backups, optional hourly differentials, encryption, retention, and restore limits; create and test backups, review the inventory, and download archives |
 | `/server/{admin_path}/network/i2p` | Configure the I2P eepsite, inspect provider status, restart, or regenerate its address |
 | `/server/{admin_path}/network/geoip` | Configure country filtering and GeoIP dataset presets |

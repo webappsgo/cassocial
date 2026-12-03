@@ -94,12 +94,13 @@ System settings may contain SMTP credentials and other secrets. These values are
 **Project-owned table placement:** user-owned records live in `users.db` in
 SQLite and use the `usr_` prefix in a remote database. Server-owned records
 live in `server.db` and use the `srv_` prefix remotely. The schema names below
-are the unprefixed SQLite names; remote names use the corresponding prefix.
+are unprefixed SQLite names except `srv_cluster_state`, which keeps its
+canonical prefix in SQLite and in remote databases.
 
 | SQLite database | Tables | Ownership |
 |-----------------|--------|-----------|
 | `users.db` | `admins`, `users`, `profiles`, `links`, `profile_themes`, `qr_code_settings`, `footer_items`, `profile_tags`, `profile_maintenance`, `profile_verification`, `featured_profiles`, `import_jobs`, `data_exports`, `user_consent`, `api_keys`, `api_webhooks`, `analytics`, `analytics_sessions`, `analytics_hourly`, `profile_views`, `link_clicks`, `shortlinks`, `user_preferences`, `tokens`, `two_factor_backup_codes`, `email_verification_tokens`, `password_reset_tokens`, `user_notifications`, `user_sessions`, `custom_domains`, `custom_domain_audit`, `server_admin_backup_codes`, `admin_preferences`, `admin_notifications`, `totp_secrets`, `passkeys`, `trusted_devices` | Regular User or Server Admin owned credentials, content, preferences, activity, or account records |
-| `server.db` | `services`, `themes`, `settings`, `audit_log`, `learned_origins`, `cluster_nodes`, `health_statistics`, `health_request_hours`, `app_secrets`, `captcha_challenges`, `security_reports`, `security_thanks`, `ip_allowlist`, `blocked_patterns`, `reported_content`, `admin_sessions`, `rate_limits`, `scheduler_tasks`, `scheduler_history`, `backups`, `srv_config`, `srv_config_meta`, `app_secret_revocations` | Shared catalogs, server configuration, security, operational state, and system history |
+| `server.db` | `services`, `themes`, `settings`, `audit_log`, `learned_origins`, `cluster_nodes`, `srv_cluster_state`, `health_statistics`, `health_request_hours`, `app_secrets`, `captcha_challenges`, `security_reports`, `security_thanks`, `ip_allowlist`, `blocked_patterns`, `reported_content`, `admin_sessions`, `rate_limits`, `scheduler_tasks`, `scheduler_history`, `backups`, `srv_config`, `srv_config_meta`, `app_secret_revocations` | Shared catalogs, server configuration, security, operational state, and system history |
 
 The legacy SQLite schema uses `server_admins` and a mixed `sessions` table.
 Startup migration preserves all existing account and session data while
@@ -138,34 +139,34 @@ there and are not duplicated here. `{api_version}` is the configured API
 version. Public profile routes return only fields marked public; private
 profiles and their links return `404` to callers other than the owner.
 
-| Method | Route | Authentication | Request and response |
-|--------|-------|----------------|----------------------|
-| `GET` | `/api/{api_version}/users/profiles` | Regular User bearer token (`usr_`) | No body; returns the caller's profiles. |
+| Method | Route | Authentication | GraphQL field | Request and response |
+|--------|-------|----------------|---------------|----------------------|
+| `GET` | `/api/{api_version}/users/profiles` | Regular User bearer token (`usr_`) | `-` (Regular User auth) | No body; returns the caller's profiles. |
 | `POST` | `/api/{api_version}/users/profiles` | Regular User bearer token (`usr_`) | JSON profile fields: `slug`, `display_name`, optional `bio`, `avatar_url`, `header_image_url`, `show_usernames`, `visibility`, `meta_title`, and `meta_description`; returns the created profile. |
-| `GET` | `/api/{api_version}/users/profiles/{profile_id}` | Regular User bearer token (`usr_`) | No body; returns the caller-owned profile. |
+| `GET` | `/api/{api_version}/users/profiles/{profile_id}` | Regular User bearer token (`usr_`) | `-` (Regular User auth) | No body; returns the caller-owned profile. |
 | `PATCH` | `/api/{api_version}/users/profiles/{profile_id}` | Regular User bearer token (`usr_`) | JSON object containing fields to update; returns the updated profile. |
 | `DELETE` | `/api/{api_version}/users/profiles/{profile_id}` | Regular User bearer token (`usr_`) | No body; deletes the caller-owned profile and returns `204`. |
-| `GET` | `/api/{api_version}/profiles/{slug}` | None | No body; returns the public profile representation or `404`. |
-| `GET` | `/api/{api_version}/profiles/{slug}/links` | None | No body; returns active public links in display order or `404`. |
-| `GET` | `/api/{api_version}/profiles/{slug}/qr` | None for a public profile; owner token for a private profile | Optional `format` (`png` or `svg`) and `size` query values; returns the generated QR image. |
-| `GET` | `/api/{api_version}/users/profiles/{profile_id}/links` | Regular User bearer token (`usr_`) | No body; returns the caller-owned profile's ordered links. |
+| `GET` | `/api/{api_version}/profiles/{slug}` | None | `publicProfile` | No body; returns the public profile representation or `404`. |
+| `GET` | `/api/{api_version}/profiles/{slug}/links` | None | `publicProfileLinks` | No body; returns active public links in display order or `404`. |
+| `GET` | `/api/{api_version}/profiles/{slug}/qr` | None for a public profile; owner token for a private profile | `-` (Binary) | Optional `format` (`png` or `svg`) and `size` query values; returns the generated QR image. |
+| `GET` | `/api/{api_version}/users/profiles/{profile_id}/links` | Regular User bearer token (`usr_`) | `-` (Regular User auth) | No body; returns the caller-owned profile's ordered links. |
 | `POST` | `/api/{api_version}/users/profiles/{profile_id}/links` | Regular User bearer token (`usr_`) | JSON link fields: `title`, `url`, optional `service_id`, `username`, `icon_url`, `background_color`, and `text_color`; returns the created link. |
 | `PUT` | `/api/{api_version}/users/links/{link_id}` | Regular User bearer token (`usr_`) | JSON object containing link fields to update; returns the updated link. |
 | `DELETE` | `/api/{api_version}/users/links/{link_id}` | Regular User bearer token (`usr_`) | No body; deletes the caller-owned link and returns `204`. |
 | `POST` | `/api/{api_version}/users/profiles/{profile_id}/links/order` | Regular User bearer token (`usr_`) | JSON `{ "link_ids": ["..."] }`; returns the updated link order. |
-| `GET` | `/api/{api_version}/users/profiles/{profile_id}/analytics` | Regular User bearer token (`usr_`) | Optional `period` query value (`day`, `week`, `month`, `year`, or `all`); returns view, click, geography, device, and referrer aggregates. |
-| `GET` | `/api/{api_version}/users/profiles/{profile_id}/analytics/links` | Regular User bearer token (`usr_`) | No body; returns click counts by link. |
-| `GET` | `/api/{api_version}/users/profiles/{profile_id}/analytics/export` | Regular User bearer token (`usr_`) | Returns the profile analytics export in the requested supported format. |
-| `GET` | `/api/{api_version}/services` | None | Optional `category`, `limit`, and `offset`; returns active services. |
-| `GET` | `/api/{api_version}/services/search` | None | Search query and optional category/pagination values; returns matching active services. |
-| `GET` | `/api/{api_version}/services/categories` | None | No body; returns service categories. |
-| `GET` | `/api/{api_version}/services/popular` | None | No body; returns popular active services. |
-| `GET` | `/api/{api_version}/services/{service_id}` | None | No body; returns one active service or `404`. |
-| `GET` | `/api/{api_version}/users/shortlinks` | Regular User bearer token (`usr_`) | No body; returns the caller's short links. |
+| `GET` | `/api/{api_version}/users/profiles/{profile_id}/analytics` | Regular User bearer token (`usr_`) | `-` (Regular User auth) | Optional `period` query value (`day`, `week`, `month`, `year`, or `all`); returns view, click, geography, device, and referrer aggregates. |
+| `GET` | `/api/{api_version}/users/profiles/{profile_id}/analytics/links` | Regular User bearer token (`usr_`) | `-` (Regular User auth) | No body; returns click counts by link. |
+| `GET` | `/api/{api_version}/users/profiles/{profile_id}/analytics/export` | Regular User bearer token (`usr_`) | `-` (Regular User auth) | Returns the profile analytics export in the requested supported format. |
+| `GET` | `/api/{api_version}/services` | None | `services` | Optional `category`, `limit`, and `offset`; returns active services. |
+| `GET` | `/api/{api_version}/services/search` | None | `searchServices` | Search query and optional category/pagination values; returns matching active services. |
+| `GET` | `/api/{api_version}/services/categories` | None | `serviceCategories` | No body; returns service categories. |
+| `GET` | `/api/{api_version}/services/popular` | None | `popularServices` | No body; returns popular active services. |
+| `GET` | `/api/{api_version}/services/{service_id}` | None | `service` | No body; returns one active service or `404`. |
+| `GET` | `/api/{api_version}/users/shortlinks` | Regular User bearer token (`usr_`) | `-` (Regular User auth) | No body; returns the caller's short links. |
 | `POST` | `/api/{api_version}/users/shortlinks` | Regular User bearer token (`usr_`) | JSON `{ "profile_id": "...", "url": "https://...", "custom_code": "...", "expires_in": 0 }`; returns the created short link and its public short URL. |
 | `DELETE` | `/api/{api_version}/users/shortlinks/{code}` | Regular User bearer token (`usr_`) | No body; deletes the caller-owned short link and returns `204`. |
-| `GET` | `/api/{api_version}/shortlinks/{code}` | None | No body; returns public short-link metadata or `404`. |
-| `GET` | `/api/{api_version}/links/{link_id}/click` | None | No body; records an allowed click and redirects to the validated link destination. |
+| `GET` | `/api/{api_version}/shortlinks/{code}` | None | `shortlink` | No body; returns public short-link metadata or `404`. |
+| `GET` | `/api/{api_version}/links/{link_id}/click` | None | `-` (Internal) | No body; records an allowed click and redirects to the validated link destination. |
 
 Import and export use JSON payloads and are owned by the authenticated user:
 
@@ -177,13 +178,17 @@ Import and export use JSON payloads and are owned by the authenticated user:
 
 ### Trust boundaries & external services
 
-**SMTP (outbound only):** Used for email verification, password reset, and Server Admin notifications. The operator supplies and controls the SMTP service and credentials. If delivery fails, the user receives a clear message and the failure does not expose credentials.
+**SMTP (outbound only):** Purpose: deliver email verification, password reset, and Server Admin notifications. Data sent: recipient address, sender address, and message content; visitor IP addresses are not included. Policy URL: the operator supplies the selected relay's privacy-policy URL with its configuration. Failure mode: delivery failure is reported clearly without exposing credentials; unrelated service behavior continues.
 
-**GeoIP:** The server downloads ASN, country, IPv4 city, and IPv6 city MMDB datasets from sapics/ip-location-db on first run and refreshes them weekly. It validates each MMDB's format, database type, metadata, and known-address lookup before installation. GeoIP is enabled by default, with country allow/deny lists empty. Country filtering is a fail-open risk signal that never replaces authentication or authorization; private/internal and Tor client addresses are not looked up.
+**GeoIP data downloads:** Purpose: provide IP risk signals and profile analytics. Data sent: the server's egress address and requested database asset name to GitHub Releases; visitor addresses are never sent to the dataset host. Policy URL: [GitHub General Privacy Statement](https://docs.github.com/en/site-policy/privacy-policies/github-general-privacy-statement). Failure mode: retain the previous valid database or run with GeoIP unavailable, report only that database as degraded, and retry on schedule. The server downloads ASN, country, IPv4 city, and IPv6 city MMDB datasets from sapics/ip-location-db on first run and refreshes each weekly. It validates each MMDB's format, database type, metadata, and known-address lookup before installation. GeoIP processing is always active, with country allow/deny lists empty by default. Country filtering is a fail-open risk signal that never replaces authentication or authorization; private/internal and Tor client addresses are not looked up.
 
 **QR code generation:** Profile QR codes are generated by Cassocial without sending profile data to third parties.
 
-**Let's Encrypt / ACME (optional TLS):** Operators may enable automatic certificates for domains they control. Certificate setup failures must not expose secrets or prevent access to the configured service.
+**Let's Encrypt / ACME (optional TLS):** Purpose: issue and renew certificates for domains the operator controls. Data sent: requested domain names, ACME account contact email, challenge proofs, and the server's network address as required by validation. Policy URL: [Let's Encrypt Privacy Policy](https://letsencrypt.org/privacy/). Failure mode: retain an existing valid certificate and keep the configured service available; report issuance failure without exposing secrets.
+
+**DNS provider (optional DNS-01 challenge):** Purpose: publish temporary ACME challenge records for operator-controlled domains. Data sent: the domain name and challenge record to the operator-selected DNS provider; the server does not disclose provider credentials in logs, pages, or privacy descriptions. Policy URL: the operator supplies the selected provider's privacy-policy URL. Failure mode: preserve the current certificate and retry through the scheduler; other service features remain available.
+
+**External identity providers (operator-configured OIDC, SAML, or LDAP):** Purpose: authenticate users through an identity provider selected by the operator. Data sent: the authentication request and the identity attributes required to complete sign-in; each configured provider supplies its own privacy-policy URL. Failure mode: reject that sign-in attempt with a safe error while preserving other enabled sign-in methods.
 
 **Custom domains (user-supplied):** A profile owner must prove control of a domain before it serves their profile. Domains resolving to private or local destinations cannot be claimed.
 

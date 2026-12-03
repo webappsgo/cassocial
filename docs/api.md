@@ -32,7 +32,7 @@ fields. For example:
 
 ```graphql
 query PublicProfile($slug: String!) {
-  getPublicProfile(slug: $slug) {
+  publicProfile(slug: $slug) {
     slug
     displayName
     bio
@@ -42,7 +42,7 @@ query PublicProfile($slug: String!) {
 
 ```graphql
 query PublicLinks($slug: String!) {
-  listPublicProfileLinks(slug: $slug) {
+  publicProfileLinks(slug: $slug) {
     title
     url
     username
@@ -50,10 +50,14 @@ query PublicLinks($slug: String!) {
 }
 ```
 
-The GraphQL profile types expose only public display data; owner identifiers,
-profile ownership, and analytics counters stay private. Other public read
-operations still return a JSON scalar and do not yet support nested field
-selection.
+Each anonymous public GET has one field derived from its unique OpenAPI
+`operationId`: a leading `get`, `list`, `read`, or `fetch` is removed unless
+that would collide with another field. Path and query parameters become typed
+arguments, and the response `data` object is exposed without the REST envelope.
+Owner, operator, and other authenticated reads remain REST-only. REST failures
+return GraphQL errors whose extensions include the REST error code and HTTP
+status. The health field converts dynamic checks and statistics into lists of
+`{ name, status, message }` and `{ name, value }` entries.
 
 ## Health
 
@@ -240,6 +244,10 @@ token. The currently mounted API includes:
 - `POST /backup/restore` accepts `backup_file`, `confirm` (`RESTORE`), and an optional `password`; it verifies the archive before queueing a live restore and returns `202 Accepted`. Encrypted archives require `password`. The server enters maintenance mode, drains requests, restores the backup, and exits with the restart-required status so its supervisor can start it again.
 - `POST /services/import` and `POST /cache/clear`
 - `GET /email/config`, `PUT /email/config`, and `POST /email/test`
+- `GET /ssl` returns editable settings and sanitized certificate status; it never returns private keys or certificate PEM.
+- `PATCH /ssl` accepts only writable SSL settings, validates the merged configuration, and reports whether a TLS listener restart is required.
+- `GET /announcements` returns `{ "web": { "announcements": { "enabled", "messages" } } }`; `PATCH /announcements` replaces that configuration and returns `422` for invalid IDs, types, or time windows.
+- `POST /ssl/renew` renews an app-managed certificate synchronously; system-managed and user-managed certificates return `409`.
 - `GET /ssl/dns-credentials` reports the configured DNS-01 provider, known credential variable names and `set` status, and the server-written validation timestamp. It never returns credential values.
 - `PATCH /ssl/dns-credentials` requires `{ "current_password": "…" }` and accepts `{ "credentials": { "VARIABLE": "value", "OTHER": null }, "clear": false }`. Values are encrypted in `secrets.yml`; `null` removes one variable and `clear: true` removes all. The response contains variable names and provider validation warnings only.
 - `GET /{admin_username}/notifications` to list history (`?unread=true` filters unread items)
