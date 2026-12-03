@@ -143,7 +143,7 @@ themes. The `/debug/components` gallery renders each component and its states.
 | Administration shell | `.admin-container`, `.admin-sidebar`, `.admin-nav`, `.admin-nav-section`, `.admin-nav-heading`, `.admin-nav-list`, `.admin-nav-link`, `.admin-nav-icon`, `.admin-main`, `.admin-page-header`, `.admin-section-header`, `.admin-actions`, `.admin-stats-grid` | None | `[aria-current="page"]` |
 | Administration footer | `.admin-footer-content`, `.admin-footer-separator`, `.admin-footer-status`, `.admin-footer-version`, `.admin-footer-docs` | None | Long content wraps |
 | Notification menu | `.notification-dropdown`, `.notification-dropdown-list`, `.notification-dropdown-footer`, `.bell-button`, `.notification-badge` | None | Open and unread states |
-| Contact and status details | `.status-indicator`, `.contact-review` | None | Long content wraps |
+| Contact and status details | `.status-indicator`, `.contact-review`, `.contact-honeypot` | None | Honeypot remains off-screen and out of keyboard navigation |
 | Responsive table wrapper | `.table-responsive` | None | Horizontal scrolling |
 
 ### API routes
