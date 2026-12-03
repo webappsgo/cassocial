@@ -14,6 +14,7 @@ AI.md template itself belong only in the parent `TODO.SERVER.md`.
 - [ ] Replace the session-only first-run setup flow with the durable, one-time setup-token lifecycle and its rotation, expiry, and audit contracts.
 - [ ] Implement the PART 15 DNS-01 credential resource and admin form: encrypted write-only secrets, current-password confirmation, provider validation, audit names only, and status metadata.
 - [ ] Split SQLite persistence into `server.db` and `users.db` per PART 10, and apply the required `srv_`/`usr_` table prefixes in cluster databases.
+- [ ] Implement `srv_config.revision` per-key compare-and-swap writes and increment `srv_config_meta.version` in the same transaction; sync mirrored asset rows and tombstones through the same revision contract.
 - [ ] Finish the canonical route migration using configurable `server.api_version` and `server.admin_path`; remove non-spec legacy aliases and keep generated API specifications in sync.
 - [ ] Complete PART 6 debug diagnostics: protect every `/debug/*` path with the generated `server.token`, redact command-line arguments, render themed error output, and verify diagnostics in debug and non-debug modes.
 - [ ] Complete GraphQL route/API synchronization, typed selectable read-result fields with reduced over-fetching, the themed same-origin GraphiQL assets and startup code, documentation, and end-to-end checks.
@@ -27,7 +28,7 @@ AI.md template itself belong only in the parent `TODO.SERVER.md`.
 - [ ] Complete the MCP contract: scope-correct OpenAPI tool listing and dispatch, audit source, optional progress SSE, binary responses, help-page conformance, and operator editing/reload of `server.pages.help.mcp` from `yaml.d/pages.yml`.
 - [ ] Record and automatically disclose every enabled third-party service with purpose, data sent, policy URL, and failure mode, including operator-selected SMTP, DNS, and identity providers.
 - [ ] Complete PARTS 19–25: scheduler, backup/restore, email, GeoIP, metrics, updates, audit/security, cluster, and administration workflows.
-- [ ] Verify portable `srv_cluster_state` storage and implement cluster joining with an atomic consumed-token `used_by` update alongside the joining node's identity row.
+- [ ] Verify portable `srv_cluster_state` storage and implement cluster joining with the latest contract: hostname-bound join tokens, persisted label/creator/creator-node metadata, configured existing-node admin path, atomic `used_by` update beside the joining node's identity row, and no secrets in bootstrap responses.
 - [ ] Make GeoIP always active with no enable/disable setting; align downloads with canonical ip-location-db assets and metadata, validate and refresh each database independently, track per-file freshness and size in admin status, and keep attribution current.
 - [ ] Complete PART 31: registry-driven i18n for every user-facing string, CLDR plural rules, locale selection and persistence, accessibility checks, and translated CLI/API/email/page content.
 - [ ] Complete active PART 34: registration modes, user account lifecycle, profile privacy, user/session/token controls, OIDC/LDAP/SAML provider management and sign-in, and the first-login username-confirmation flow.
