@@ -8,17 +8,19 @@ Git, and Make are required; installing Go on the host is not required.
 ```sh
 git clone https://github.com/webappsgo/cassocial
 cd cassocial
-make dev
 make build
+make test
 ```
 
-`make dev` builds the server and CLI for the host platform into a random,
-project-scoped temporary directory. `make build` builds the server and CLI for
-Linux, macOS, Windows, and FreeBSD on amd64 and arm64. CGO is disabled for all
-builds. Build output is placed under `binaries/` and should not be committed.
+`make build` creates debug server and CLI binaries for the host platform and
+all eight Linux, macOS, Windows, and FreeBSD amd64/arm64 combinations under
+`$PROJECT_TMP_DIR/go/bin/`. `make release` creates optimized binaries, a
+source archive, and checksums under `$PROJECT_TMP_DIR/go/release/` without
+tagging or publishing. CGO is disabled for every build. The Makefile keeps its
+Go module and build caches under the same project-scoped temporary root.
 
-`make docker` builds the container image. Publishing the image is handled by
-the release workflow; do not use the local build target to publish artifacts.
+`make docker` builds and loads the host-platform container image locally.
+Publishing images and release artifacts is handled by CI/CD.
 
 ## Repository layout
 
@@ -46,8 +48,9 @@ bash "$HOME/.codex/hooks/test-lint-run.sh" lint -- docker run --rm \
   casjaysdev/go:latest sh -c 'go vet ./... && staticcheck ./...'
 ```
 
-`make test` runs the full Go suite with coverage enforcement, then
-`tests/run_tests.sh` builds and checks the server and CLI in a container.
+`make test` runs the lint and vulnerability checks, the Go suite with coverage
+enforcement, then `tests/run_tests.sh` checks the server and CLI in a
+container.
 `tests/run_tests.sh` can run that binary tier independently; `tests/incus.sh`
 is the separate full service lifecycle check. The lint command uses the
 session's test/lint gate wrapper, and all Go tools run in the Go container with

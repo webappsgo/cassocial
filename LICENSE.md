@@ -28,14 +28,14 @@ SOFTWARE.
 
 | Dataset | Source | License |
 |---------|--------|---------|
-| ASN | [iptoasn.com](https://iptoasn.com/) (RouteViews / RIR data) | PDDL |
-| Country | [iptoasn.com](https://iptoasn.com/) (RIR data) | PDDL |
+| ASN | [sapics/ip-location-db](https://github.com/sapics/ip-location-db) (public routing data) | PDDL |
+| Country | [sapics/ip-location-db](https://github.com/sapics/ip-location-db) (public network data) | PDDL |
 | City | [DB-IP](https://db-ip.com/) | CC BY 4.0 |
 
 The city database is provided by DB-IP under CC BY 4.0. Required attribution:
 <a href="https://db-ip.com/">IP Geolocation by DB-IP</a>
 
-The ASN and country databases are provided by iptoasn.com under PDDL.
+The ASN and country databases are provided by sapics/ip-location-db under PDDL.
 
 This software includes the following third-party libraries:
 

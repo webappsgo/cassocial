@@ -337,16 +337,20 @@ stored in `{config_dir}/secrets.yml` with restricted permissions. The web
 administration page redacts the password and indicates whether one is
 configured. See [SMTP](examples/smtp.md) for relay behavior.
 
-GeoIP downloads ASN, country, and city MMDB files from ip-location-db on first
-run and refreshes them weekly. Before installation, each file is opened and
-validated against its expected database type, metadata, and a known public-IP
-lookup; upstream checksums are not used. Country codes are
-ISO 3166-1 alpha-2 values. `allow_countries` takes precedence over
-`deny_countries`; leaving both empty allows all countries. Lookup failures,
-missing datasets, and stale datasets fail open, while authentication and
-authorization remain required. Private and internal addresses are not looked
-up. Operators can manage country lists and presets at
-`/server/{admin_path}/network/geoip`.
+GeoIP downloads `origin-asn.mmdb`, `user-country.mmdb`, `dbip-city-ipv4.mmdb`,
+and `dbip-city-ipv6.mmdb` from the ip-location-db GitHub releases on first run
+and refreshes each file weekly. Before installation, each file is opened and
+validated against its exact database type, metadata, and a known public-IP
+lookup; upstream checksums are not used. Each database has its own
+`{database}.last_updated` marker, so one failed download does not affect the
+other files or their freshness. A dataset older than 21 days continues to be
+used and only its health check degrades. Country codes are ISO 3166-1
+alpha-2 values. `allow_countries` takes precedence over `deny_countries`;
+leaving both empty allows all countries. Lookup failures and missing datasets
+fail open, while authentication and authorization remain required. Private
+and internal addresses are not looked up, and Tor requests skip GeoIP because
+the visitor's address is not available to the server. Operators can manage
+country lists and presets at `/server/{admin_path}/network/geoip`.
 
 `server.security.allowlist` accepts IP addresses or CIDRs with a required
 description. Administrators can add and remove database-backed entries at

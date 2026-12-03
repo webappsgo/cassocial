@@ -51,16 +51,21 @@ must be verified before they route to a profile.
 ## Data and operations
 
 Analytics avoid retaining raw visitor IP addresses. GeoIP uses locally stored,
-MMDB-validated ASN, country, and DB-IP city datasets from ip-location-db.
-Downloads are checked for the expected database type and metadata and must
-answer a known public-address lookup before installation. Country filtering is
-an optional fail-open risk signal; authentication and authorization remain
-required. The IP allowlist bypasses country filtering,
-and private/internal or loopback addresses are never looked up. For Tor
-requests, only the observed exit address may be evaluated; the visitor's real
-IP is never inferred or logged. Configure countries and operator-owned presets
-at `/server/{admin_path}/network/geoip`. The public `/server/about` page and
-the repository's LICENSE.md include the required DB-IP attribution.
+MMDB-validated datasets from the `origin-asn.mmdb`, `user-country.mmdb`,
+`dbip-city-ipv4.mmdb`, and `dbip-city-ipv6.mmdb` release assets of
+[sapics/ip-location-db](https://github.com/sapics/ip-location-db). ASN and
+country data are PDDL; city data is DB-IP under CC BY 4.0. Each file is
+validated against its exact database type and metadata and must answer a
+known public-address lookup before atomic installation. Every database has
+its own `.last_updated` marker; a failed refresh leaves its prior file and
+marker intact, and only that database's health check degrades after 21 days.
+Country filtering is a fail-open risk signal; authentication and
+authorization remain required. The IP allowlist bypasses country filtering,
+and private/internal or loopback addresses are never looked up. Tor requests
+skip GeoIP because the server sees only its local Tor connection, not the
+visitor's address. Configure countries and operator-owned presets at
+`/server/{admin_path}/network/geoip`. The public `/server/about` page and the
+repository's LICENSE.md include the required DB-IP attribution.
 Trusted IP addresses and CIDRs can also be managed at
 `/server/{admin_path}/security/allowlist`. Allowlisted requests bypass IP
 blocklists, rate limits, and GeoIP country filtering, but still require normal

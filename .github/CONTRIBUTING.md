@@ -16,14 +16,11 @@ Thank you for your interest in contributing to Cassocial!
 git clone https://github.com/webappsgo/cassocial.git
 cd cassocial
 
-# Quick development build (outputs to temp dir)
-make dev
-
-# Run tests
-make test
-
-# Build all platforms
+# Build debug binaries for the host and all eight platforms
 make build
+
+# Run the required lint, security, test, and binary checks
+make test
 ```
 
 ### Project Structure
@@ -40,11 +37,12 @@ tests/        Integration test scripts
 
 | Command | Purpose |
 |---------|---------|
-| `make dev` | Quick build to temp dir for local testing |
-| `make local` | Production build to `binaries/` |
-| `make build` | All 8 platforms to `binaries/` |
-| `make test` | Unit tests with coverage |
-| `make docker` | Build and push Docker image |
+| `make build` | Debug server and CLI binaries for the host and all 8 platforms |
+| `make test` | Lint, vulnerability scan, unit tests with coverage, and binary checks |
+| `make release` | Optimized binaries, source archive, and checksums; no publish |
+| `make docker` | Build and load the host-platform Docker image locally |
+| `make clean` | Remove only project-scoped local binaries and releases |
+| `make help` | List the supported targets |
 
 > **Note:** All Go operations run inside Docker containers. Do not run `go build` directly.
 

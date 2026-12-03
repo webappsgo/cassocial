@@ -42,6 +42,7 @@ The current browser administration interface includes these pages:
 | `/server/{admin_path}/scheduler` | View built-in task schedules and current-process run counts, update schedules, enable or disable tasks, and queue a task to run now |
 | `/server/{admin_path}/logs` | View bounded recent tails of access, error, audit, security, and server logs |
 | `/server/{admin_path}/email` | Configure and test SMTP |
+| `/server/{admin_path}/ssl` | Select a lego DNS provider and save DNS-01 credentials, which are write-only and encrypted in `secrets.yml` |
 | `/server/{admin_path}/tracking` | Configure consent-gated analytics providers and test configured endpoints |
 | `/server/{admin_path}/backup` | Configure daily full and differential backups, optional hourly differentials, encryption, retention, and restore limits; create and test backups, review the inventory, and download archives |
 | `/server/{admin_path}/network/i2p` | Configure the I2P eepsite, inspect provider status, restart, or regenerate its address |
@@ -100,7 +101,7 @@ token beginning with `adm_`. Admin self-preference routes are scoped to the
 authenticated username at `/api/{api_version}/server/{admin_path}/{admin_username}/preferences`.
 The currently mounted endpoints cover Regular
 User management, settings, statistics, backup creation and inventory, service import, cache
-clearing, SMTP, notification preferences, rate limits, API-token inventory and
+clearing, SMTP, DNS-01 credential status and updates, notification preferences, rate limits, API-token inventory and
 rotation, I2P, blocklists, and allowlists. GeoIP is currently managed through its
 browser page; no GeoIP admin API is mounted. See the
 [API reference](api.md#server-admin-api) for the route list.
