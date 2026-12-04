@@ -29,6 +29,12 @@ and `BACKUP_DIR` environment variables are supported.
 `--baseurl` sets the installation URL prefix. Trusted reverse-proxy prefix
 headers take precedence when a request arrives through a trusted proxy.
 
+On Unix, root-run `--status`, `--maintenance`, and `--update` commands prepare
+the service account and drop to it before loading configuration or accessing
+application state. The invoking root command retains its documented
+authorization for that invocation; files it creates belong to the service
+account.
+
 ### Server updates
 
 ```text
