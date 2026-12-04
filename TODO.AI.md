@@ -15,14 +15,15 @@ AI.md template itself belong only in the parent `TODO.SERVER.md`.
 - [ ] Replace the session-only first-run setup flow with the durable, one-time setup-token lifecycle and its rotation, expiry, and audit contracts.
 - [ ] Implement the PART 15 DNS-01 credential resource and admin form: encrypted write-only secrets, current-password confirmation, provider validation, audit names only, and status metadata.
 - [ ] Split SQLite persistence into `server.db` and `users.db` per PART 10, and apply the required `srv_`/`usr_` table prefixes in cluster databases.
-- [ ] Implement libSQL/Turso persistence per AI.md: normalize URL-carried tokens into `secrets.yml`, reject unsafe public HTTP hosts and driver query credentials, and handle private-CA requirements without exposing tokens.
+- [ ] Implement libSQL/Turso persistence per AI.md: normalize URL-carried tokens into `secrets.yml`, remove all query parameters from libSQL URLs before driver use, reject unsafe public HTTP hosts, and handle the database `ssl_ca` system-trust-store rule without exposing tokens.
 - [ ] Replace account-row TOTP columns with the single `totp_secrets` store, including encrypted values, enrollment states, expiry, rotation, and cleanup behavior.
 - [ ] Align WebAuthn and reauthentication persistence with AI.md table contracts: `webauthn_challenges`/`usr_webauthn_challenges` and `reauth_proofs`/`usr_reauth_proofs`, with single-use bound proofs.
-- [ ] Keep the server available in maintenance mode when configured database URLs are invalid or unreachable; serve maintenance and health routes and retry after hot reload instead of exiting.
+- [ ] Keep the server available in maintenance mode when configured database URLs are invalid or unreachable; serve maintenance and health routes, and require restart to apply corrected database settings without swapping the active database during hot reload.
 - [ ] Implement `srv_config.revision` per-key compare-and-swap writes and increment `srv_config_meta.version` in the same transaction; sync mirrored asset rows and tombstones through the same revision contract.
 - [ ] Finish the canonical route migration using configurable `server.api_version` and `server.admin_path`; remove non-spec legacy aliases and keep generated API specifications in sync.
 - [ ] Complete PART 6 debug diagnostics: protect every `/debug/*` path with the generated `server.token`, redact command-line arguments, render themed error output, and verify diagnostics in debug and non-debug modes.
 - [ ] Complete GraphQL route/API synchronization, typed selectable read-result fields with reduced over-fetching, the themed same-origin GraphiQL assets and startup code, documentation, and end-to-end checks.
+- [ ] Implement the admin restart API contract: `POST /api/{api_version}/server/{admin_path}/restart`, exact `RESTART` confirmation, `202` with supervised exit code 75, `409 NO_SUPERVISOR` without exit, and `server.restart_requested` audit event.
 ## Pages and product features
 
 - [ ] Complete PARTS 16–18: all server-rendered pages and forms work with JavaScript disabled; accessibility, themes, and account/admin navigation follow the templates.
@@ -38,9 +39,13 @@ AI.md template itself belong only in the parent `TODO.SERVER.md`.
 - [ ] Complete PART 24 verified staged auto-install, privilege rules, restart/re-exec, readiness confirmation, rollback, and failure notifications; until then `auto_install` must fail safely without modifying the binary.
 - [ ] Verify portable `srv_cluster_state` storage and implement cluster joining with the latest contract: hostname-bound join tokens, persisted label/creator/creator-node metadata, configured existing-node admin path, atomic `used_by` update beside the joining node's identity row, and no secrets in bootstrap responses.
 - [ ] Make GeoIP always active with no enable/disable setting; align downloads with canonical ip-location-db assets and metadata, validate and refresh each database independently, track per-file freshness and size in admin status, and keep attribution current.
-- [ ] Complete PART 31: registry-driven i18n for every user-facing string, CLDR plural rules, locale selection and persistence, accessibility checks, and translated CLI/API/email/page content.
+- [ ] Complete PART 31: registry-driven i18n for every user-facing string, CLDR plural rules, locale selection and persistence, locale-specific `format.datetime` rendering with `auto` date/time preference defaults, accessibility checks, and translated CLI/API/email/page content.
+- [ ] Align persisted date/time preference defaults and controls with locale-driven `auto`; derive the `security.txt` `Preferred-Languages` header from configured locales; resolve localized branding tagline/description across health, metadata, `llms.txt`, and manifest output.
 - [ ] Complete active PART 34: registration modes, user account lifecycle, profile privacy, user/session/token controls, OIDC/LDAP/SAML provider management and sign-in, and the first-login username-confirmation flow.
-- [ ] Complete Regular User WebAuthn registration, recovery-key acknowledgement, discoverable login, MFA, passkey revocation, and the PART 11 reauthentication proof flow.
+- [ ] Implement PART 34 invite persistence and lifecycle for regular users and Server Admins: hashed one-time codes, role/username binding, expiration, use limits, generic invalid/expired responses, transactional acceptance, revocation, and retained history.
+- [ ] Complete Regular User WebAuthn registration, recovery-key acknowledgement, discoverable login, MFA, passkey revocation, and the PART 11 reauthentication proof flow; use the canonical shared `recovery_keys` and single-use `recovery_acknowledgements` tables with required prefixed variants.
+- [ ] Implement the Windows update-attempt handoff marker in `{data_dir}/update/{version}.attempt`, atomically consume it once, and finalize or roll it back with the staged update lifecycle.
+- [ ] Complete manual Windows self-update for a same-user-owned binary and owner-writable install directory without elevation or an SCM service; define its durable per-user readiness and recovery path consistently with the unresolved AI.md ownership gap in `TODO.SERVER.md`.
 - [ ] Complete active PART 36: custom-domain verification, DNS safety, routing, certificates, ownership controls, and admin/user management.
 
 ## Client

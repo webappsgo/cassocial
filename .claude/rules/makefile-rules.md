@@ -10,7 +10,7 @@
 ## CRITICAL - ALWAYS DO
 - Keep Makefile commands for local development and run Go commands in `casjaysdev/go:latest` with CGO disabled.
 - Resolve project variables from IDEA.md, then use the documented fallback order.
-- Provide the required build, test, Docker, cleanup, and development targets with bounded container resources.
+- Provide exactly the six AI.md targets: `build`, `test`, `release`, `docker`, `clean`, and `help`; keep container resources bounded.
 - Keep all eight platform builds available and use explicit linker/build metadata.
 
 ## KEY RULES

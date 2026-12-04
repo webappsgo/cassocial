@@ -109,7 +109,8 @@ the 64000–64999 range, initializes the database, and prints startup details.
 If no working SMTP relay is available, the server continues running with
 email-dependent flows unavailable.
 
-The first-run setup token and URL are printed to the server console. Open the
+The first-run setup token is shown once on an interactive operator TTY via
+stdout; it is never logged or written to a file for web access. Open the
 configured `/server/{admin_path}` URL and submit the token to enter the
 server-rendered setup wizard. The six steps create the primary Server Admin,
 generate an API token, configure branding and server settings, configure

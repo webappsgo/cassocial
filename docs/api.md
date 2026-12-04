@@ -275,8 +275,10 @@ token. The currently mounted API includes:
 - `POST /network/blocklists/update`, `POST /network/blocklists/update/{name}`, and `GET /network/blocklists/check/{ip}`
 - `GET` and `PATCH /network/i2p`, plus `POST /network/i2p/validate`, `/network/i2p/restart`, and `/network/i2p/regenerate`
 
-The setup API is under `/api/{api_version}/server/{admin_path}/setup/`. The
-server prints the one-time setup token on first run; `POST /setup/verify`
+The setup API is under `/api/{api_version}/server/{admin_path}/setup/`. On
+first run, the one-time setup token is shown once on an interactive operator
+TTY via stdout and is never logged or written to a file for web access;
+`POST /setup/verify`
 validates it and issues a short-lived setup session cookie. That cookie
 authorizes the remaining setup steps until completion. The server-rendered
 forms post to same-origin CSRF-protected routes which call the same step

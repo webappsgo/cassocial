@@ -7,8 +7,9 @@ route is `/server/{admin_path}`; `server.admin_path` defaults to
 
 ## First Server Admin
 
-On first start, Cassocial prints a one-time setup token and the setup URL.
-Open `/server/{admin_path}` and submit the token. The server then guides you
+On first start, Cassocial shows the one-time setup token once on an interactive
+operator TTY via stdout. It is never logged or written to a file for web
+access. Open `/server/{admin_path}` and submit the token. The server then guides you
 through creating the primary Server Admin, generating an admin-bound API
 token, setting the app name/domain/mode/timezone, optionally configuring
 encrypted scheduled backups and admin TOTP, choosing HTTPS and Regular User

@@ -40,12 +40,16 @@ cassocial --update yes
 `--update` without a subcommand is equivalent to `check`. A check uses the
 configured channel, stores the latest successful result in the server
 database, and reports whether a newer release is available. `branch` changes
-the shared update channel in `yaml.d/maintenance.yml`. `yes` selects the
-configured channel's release for this operating system and architecture,
-verifies the downloaded binary against the release's `sha256.txt` manifest,
-and replaces the current executable. Restart the service to run the new
-version. Installation is refused when the executable is not a regular file
-or its containing directory is not writable by its owner.
+the shared `server.update.branch` setting in the server configuration.
+`yes` selects the configured channel's release for this operating system and
+architecture, verifies the downloaded binary against the release's SHA-256
+manifest, and stages it for the platform's update handoff. A service-managed
+system install applies the candidate during its supervised restart and checks
+readiness before finalizing it; on platforms without a supervisor, restart the
+service to apply the staged update. A user-owned install is updated only when
+the current user owns both the executable and its writable install directory;
+the updater never escalates privileges. Manual checks and updates are not
+blocked by the scheduled `defer_days` window.
 
 ### Offline backup restore
 
