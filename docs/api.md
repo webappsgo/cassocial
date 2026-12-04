@@ -146,7 +146,10 @@ cookie does not authorize API requests.
 | `GET` | `/api/{api_version}/users/profiles/{profile_id}/analytics/export` | Regular User | Export analytics |
 | `PUT`, `DELETE` | `/api/{api_version}/users/links/{link_id}` | Regular User | Update an owned link; DELETE returns `204` |
 | `POST` | `/api/{api_version}/users/links/{id}/toggle` | Regular User | Toggle an owned link's enabled state |
-| `GET`, `PATCH` | `/api/{api_version}/users/settings` | Regular User | Read or update account settings |
+| `GET`, `PATCH` | `/api/{api_version}/users/settings` | Regular User | Read or update the flat account fields (`display_name`, `bio`, `location`, `website`, `timezone`) |
+| `GET`, `PATCH` | `/api/{api_version}/users/settings/privacy` | Regular User | Read or update profile visibility and privacy preferences |
+| `GET`, `PATCH` | `/api/{api_version}/users/settings/appearance` | Regular User | Read or update theme, font size, date/time formats, and reduced motion |
+| `GET`, `PATCH` | `/api/{api_version}/users/notifications/preferences` | Regular User | Read or update per-event notification channel preferences |
 | `GET` | `/api/{api_version}/users/consents` | Regular User | Read latest consent choices and append-only history |
 | `PATCH` | `/api/{api_version}/users/consents` | Regular User | Append account consent choices (`preferences` and/or `analytics`) |
 | `POST` | `/api/{api_version}/users/consents/import` | Regular User | Import the caller's percent-encoded current cookie consent snapshot |
@@ -272,6 +275,7 @@ token. The currently mounted API includes:
 - `PATCH /ssl` accepts only writable SSL settings, validates the merged configuration, and reports whether a TLS listener restart is required.
 - `POST /security/auth/saml/providers/{provider}/certificate` accepts JSON `{ "mode": "generate" }` or multipart `mode=upload` with PEM `certificate` and `private_key` file parts. Uploaded keys must match a currently valid certificate.
 - `GET /announcements` returns `{ "web": { "announcements": { "enabled", "messages" } } }`; `PATCH /announcements` replaces that configuration and returns `422` for invalid IDs, types, or time windows.
+- `GET /privacy` returns the editable `server.privacy.*` configuration and operator-supplied privacy page extension. `PATCH /privacy` validates and saves those settings without a restart; invalid values return `400 VALIDATION_FAILED` naming the setting. Audit events list changed keys only, never text values.
 - `POST /ssl/renew` renews an app-managed certificate synchronously; system-managed and user-managed certificates return `409`.
 - `GET /ssl/dns-credentials` reports the configured DNS-01 provider, known credential variable names and `set` status, and the server-written validation timestamp. It never returns credential values.
 - `PATCH /ssl/dns-credentials` requires `{ "current_password": "…" }` and accepts `{ "credentials": { "VARIABLE": "value", "OTHER": null }, "clear": false }`. Values are encrypted in `secrets.yml`; `null` removes one variable and `clear: true` removes all. The response contains variable names and provider validation warnings only.

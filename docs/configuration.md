@@ -260,8 +260,10 @@ defaults and unknown keys are rejected.
 | `server.privacy.data.sold`, `.stored_on_server`, `.sharing` | Public privacy disclosures about storage and conditional sharing. Each sharing entry has `condition`, `when`, and `data`. |
 | `server.privacy.retention.period`, `.export_available`, `.deletion_available` | Public retention, export, and deletion disclosures. |
 | `server.privacy.consent.show_until_acknowledged`, `.message`, `.message_if_sold`, `.policy.text`, `.policy.url`, `.policy.version`, `.buttons.decline`, `.buttons.accept`, `.show_preferences`, `.preferences_text` | Consent banner behavior and wording, policy link and version, and granular preference link. |
-| `server.privacy.cookies.*` | Named cookie categories with `enabled` and `description` values. |
-| `server.privacy.third_party.services` | Third-party service disclosures; each item has `name`, `purpose`, and `policy_url`. |
+| `server.privacy.cookies.*` | Named cookie categories with `enabled`, `description`, and sold/not-sold analytics suffix values. Essential cookies are always enabled. |
+| `server.privacy.third_party.services` | Third-party service disclosures; each item has `name`, `purpose`, `data_sent`, and an HTTPS `policy_url`. |
+| `server.privacy.hash_report_ips` | Hash browser-report IP addresses with a daily rotating salt; defaults to `true`. |
+| `server.branding.content.privacy` | Markdown privacy text appended after the built-in disclosures; editable from the Server Admin privacy page. |
 | `server.compliance.gdpr`, `.ccpa`, `.hipaa`, `.soc2`, `.pci_dss`, `.iso27001`, `.fedramp`, `.lgpd`, `.pipeda`, `.appi`, `.pdpa` | Compliance standards stored in `yaml.d/privacy.yml`; all default to `false`. Enabling any standard requires encrypted backups. |
 | `server.tracking.type`, `.id`, `.url` | Consent-gated analytics provider settings stored in `yaml.d/privacy.yml`. Supported providers are `google`, `matomo`, `piwik`, `owa`, `fathom`, `plausible`, `umami`, `simple`, and `cloudflare`; empty or `none` disables tracking. Matomo, Piwik, OWA, and Umami require a URL; Fathom and Plausible allow an optional URL. |
 | `server.security.reports.retention_days` | Retention period for security reports. |
