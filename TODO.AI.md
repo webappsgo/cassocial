@@ -30,7 +30,6 @@ AI.md template itself belong only in the parent `TODO.SERVER.md`.
 - [ ] Complete PARTS 16–18: all server-rendered pages and forms work with JavaScript disabled; accessibility, themes, and account/admin navigation follow the templates.
 - [ ] Complete `server.branding.content` with the specified localized `format`/`body` model, sanitized header/footer fragments, and Markdown/plain-text page content; render `branding.content.header` as the final public-header child after `.site-header-actions`.
 - [ ] Implement the cookie-preferences dialog upgrade on `data-js-cookie-preferences` links while preserving their direct privacy-page destinations without JavaScript.
-- [ ] Align the Screen Reader Only utility and every template/JS helper with `.visually-hidden`; complete the required copy-button visible success state, translated `copied` label, accessible live announcement, and two-second reset.
 - [ ] Complete the current health contract: emit database/cache fallback features when applicable and render all specified health-page fields, status values, and copy controls from the canonical API response.
 - [ ] Complete privacy configuration validation at load and hot reload with per-key fallback/warnings and exact cookie keys; implement CSP/browser-report ingestion with daily-salt client-IP hashing when enabled.
 - [ ] Implement the PART 12 and PART 16 site announcement feature end to end: `web.announcements` config, Server Admin/API controls, scheduling, dismissals, localized public banner, and no-JavaScript behavior.
