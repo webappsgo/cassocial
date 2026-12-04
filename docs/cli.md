@@ -29,6 +29,24 @@ and `BACKUP_DIR` environment variables are supported.
 `--baseurl` sets the installation URL prefix. Trusted reverse-proxy prefix
 headers take precedence when a request arrives through a trusted proxy.
 
+### Server updates
+
+```text
+cassocial --update check
+cassocial --update branch {stable|beta|devel}
+cassocial --update yes
+```
+
+`--update` without a subcommand is equivalent to `check`. A check uses the
+configured channel, stores the latest successful result in the server
+database, and reports whether a newer release is available. `branch` changes
+the shared update channel in `yaml.d/maintenance.yml`. `yes` selects the
+configured channel's release for this operating system and architecture,
+verifies the downloaded binary against the release's `sha256.txt` manifest,
+and replaces the current executable. Restart the service to run the new
+version. Installation is refused when the executable is not a regular file
+or its containing directory is not writable by its owner.
+
 ### Offline backup restore
 
 ```text

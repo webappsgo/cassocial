@@ -111,6 +111,8 @@ token in the JSON body of the `POST` endpoint below.
 | `POST` | `/api/{api_version}/server/auth/2fa/enable` | Enable TOTP for the authenticated account |
 | `POST` | `/api/{api_version}/server/auth/2fa/verify` | Verify a TOTP code |
 | `POST` | `/api/{api_version}/server/auth/2fa/disable` | Disable TOTP for the authenticated account |
+| `POST` | `/api/{api_version}/server/auth/passkey/challenge` | Start a passwordless Regular User passkey sign-in |
+| `POST` | `/api/{api_version}/server/auth/passkey/verify` | Verify the passkey sign-in response |
 
 Registration depends on `server.users.enabled` and
 `server.users.registration.mode`. Email verification and password recovery
@@ -151,6 +153,13 @@ cookie does not authorize API requests.
 | `GET`, `POST` | `/api/{api_version}/users/tokens` | Regular User | List or create API tokens |
 | `GET`, `DELETE` | `/api/{api_version}/users/tokens/{token_id}` | Regular User | Read or revoke an owned token |
 | `POST` | `/api/{api_version}/users/tokens/{token_id}/rotate` | Regular User | Rotate an owned token |
+| `GET` | `/api/{api_version}/users/security/passkeys` | Regular User | List the caller's passkeys |
+| `DELETE` | `/api/{api_version}/users/security/passkeys/{passkey_id}` | Regular User | Revoke an owned passkey |
+| `POST` | `/api/{api_version}/users/security/passkeys/registration/start` | Regular User | Begin WebAuthn registration; reauthentication is required |
+| `POST` | `/api/{api_version}/users/security/passkeys/registration/complete` | Regular User | Complete registration and receive the one-time recovery keys and acknowledgement ID |
+| `POST` | `/api/{api_version}/users/security/recovery-keys/ack` | Regular User | Acknowledge saved recovery keys and activate the pending passkey |
+| `POST` | `/api/{api_version}/users/reauthenticate` | Regular User | Verify the current account password and any required second factor |
+| `POST` | `/api/{api_version}/users/reauthenticate/passkey/challenge` | Regular User | Start passkey reauthentication |
 | `GET` | `/api/{api_version}/users/{username}` | Optional | Read a public account profile; private accounts return 404 to other callers |
 | `GET` | `/api/{api_version}/users/{username}.txt` | Optional | Read the same public account profile as plain text |
 | `GET` | `/api/{api_version}/profiles/{slug}` | Optional | Read public display fields (`slug`, `display_name`, `bio`, `avatar_url`, `header_image_url`, and `show_usernames`); private profiles return 404 to other users |

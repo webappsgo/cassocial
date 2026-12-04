@@ -15,6 +15,10 @@ AI.md template itself belong only in the parent `TODO.SERVER.md`.
 - [ ] Replace the session-only first-run setup flow with the durable, one-time setup-token lifecycle and its rotation, expiry, and audit contracts.
 - [ ] Implement the PART 15 DNS-01 credential resource and admin form: encrypted write-only secrets, current-password confirmation, provider validation, audit names only, and status metadata.
 - [ ] Split SQLite persistence into `server.db` and `users.db` per PART 10, and apply the required `srv_`/`usr_` table prefixes in cluster databases.
+- [ ] Implement libSQL/Turso persistence per AI.md: normalize URL-carried tokens into `secrets.yml`, reject unsafe public HTTP hosts and driver query credentials, and handle private-CA requirements without exposing tokens.
+- [ ] Replace account-row TOTP columns with the single `totp_secrets` store, including encrypted values, enrollment states, expiry, rotation, and cleanup behavior.
+- [ ] Align WebAuthn and reauthentication persistence with AI.md table contracts: `webauthn_challenges`/`usr_webauthn_challenges` and `reauth_proofs`/`usr_reauth_proofs`, with single-use bound proofs.
+- [ ] Keep the server available in maintenance mode when configured database URLs are invalid or unreachable; serve maintenance and health routes and retry after hot reload instead of exiting.
 - [ ] Implement `srv_config.revision` per-key compare-and-swap writes and increment `srv_config_meta.version` in the same transaction; sync mirrored asset rows and tombstones through the same revision contract.
 - [ ] Finish the canonical route migration using configurable `server.api_version` and `server.admin_path`; remove non-spec legacy aliases and keep generated API specifications in sync.
 - [ ] Complete PART 6 debug diagnostics: protect every `/debug/*` path with the generated `server.token`, redact command-line arguments, render themed error output, and verify diagnostics in debug and non-debug modes.
@@ -27,7 +31,7 @@ AI.md template itself belong only in the parent `TODO.SERVER.md`.
 - [ ] Implement the debug-only, operator-token-protected `/debug/components` gallery with every shared and project component state, both themes, both text directions, and browser layout coverage.
 - [ ] Complete the MCP contract: scope-correct OpenAPI tool listing and dispatch, audit source, optional progress SSE, binary responses, help-page conformance, and operator editing/reload of `server.pages.help.mcp` from `yaml.d/pages.yml`.
 - [ ] Record and automatically disclose every enabled third-party service with purpose, data sent, policy URL, and failure mode, including operator-selected SMTP, DNS, and identity providers.
-- [ ] Complete PARTS 19–25: scheduler, backup/restore, email, GeoIP, metrics, updates, audit/security, cluster, and administration workflows.
+- [ ] Complete PARTS 19–25: scheduler, backup/restore, email, GeoIP, metrics, updates, audit/security, cluster, and administration workflows; finish PART 17 `server.logs` configuration, per-log compression/retention, audit-chain anchors, and rotation permissions (the scheduler handler and default rotation boundaries are now wired).
 - [ ] Complete PART 24 release selection for stable SemVer, beta timestamp, devel publication-time, running-build comparison, and per-release `defer_days` eligibility.
 - [ ] Complete PART 24 durable update-check state and connect scheduled checks, manual `--update check`, and `--status` without replacing last-good state on failures.
 - [ ] Complete PART 24 Server Admin update surfacing: idempotent per-version Notification Center/email events, dismissible persistent admin banner, and no update status on public pages.

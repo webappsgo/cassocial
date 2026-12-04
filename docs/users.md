@@ -48,6 +48,8 @@ submitted values before saving changes.
 | `/users/settings/appearance` | Appearance preferences |
 | `/users/notifications` | Notification history and read actions |
 | `/users/tokens` | Create, rotate, and revoke API tokens |
+| `/users/security` | Register, name, and revoke passkeys; save one-time recovery keys |
+| `/users/security/passkeys` | Passkey-management alias for `/users/security` |
 | `/users/security/sessions` | Review and revoke active browser sessions |
 
 Notification preferences are set per event and channel. Optional events have
@@ -64,6 +66,13 @@ history; read actions work through ordinary POST forms without JavaScript.
 The server stores passwords using Argon2id. API tokens are displayed once at
 creation; keep the raw token private and revoke it if it is exposed. Browser
 sessions and API bearer tokens are separate authentication mechanisms.
+Passkeys use WebAuthn for passwordless sign-in or an additional factor. Each
+passkey registration returns a fresh recovery-key set once; save the keys and
+acknowledge the prompt before the passkey becomes active. The server stores
+only hashes of recovery keys, and each key works once. Revoke a lost passkey
+from `/users/security` and keep an independent recovery key available. The
+browser passkey ceremony requires JavaScript and the browser's WebAuthn API;
+TOTP enrollment remains available through the server-rendered security page.
 Date and time formats are part of `/users/settings/appearance` alongside the
 theme, font size, and reduced-motion preference.
 

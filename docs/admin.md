@@ -52,6 +52,7 @@ The current browser administration interface includes these pages:
 | `/server/{admin_path}/security/allowlist` | Manage trusted IP/CIDR entries and check an address |
 | `/server/{admin_path}/security/ratelimit` | Configure always-on read, write, health, strict-action, failed bearer-authentication, login, password reset, and registration limits |
 | `/server/{admin_path}/security/tokens` | Inventory API-token metadata, create admin tokens, rotate credentials, and revoke tokens |
+| `/server/{admin_path}/security/auth` | Configure and test OIDC, LDAP, and SAML identity providers |
 | `/server/{admin_path}/users` | Manage Regular User status and delete Regular User accounts |
 | `/server/{admin_path}/security/reports` | Review encrypted vulnerability reports and update triage status |
 | `POST /server/{admin_path}/{admin_username}/logout` | Revoke the authenticated Server Admin's browser session |
@@ -148,6 +149,8 @@ area provides:
 | `/users/notifications` | Review stored notification history and mark entries read |
 | `/users/settings/appearance` | Theme and appearance preferences |
 | `/users/tokens` | Create, rotate, and revoke API tokens |
+| `/users/security` | Register, name, and revoke passkeys; acknowledge one-time recovery keys |
+| `/users/security/passkeys` | Passkey-management alias for `/users/security` |
 | `/users/security/sessions` | Review and revoke browser sessions |
 | `/users/{username}` | Public account profile, when visible |
 
