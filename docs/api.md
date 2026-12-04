@@ -215,6 +215,7 @@ server-rendered information pages:
 | Method | Path | Purpose |
 |--------|------|---------|
 | `GET`, `POST` | `/api/{api_version}/server/contact` | Read contact details or submit a contact report |
+| `GET`, `PATCH` | `/api/{api_version}/server/{admin_path}/pages/contact` | Read or update contact form availability, recipient email, CAPTCHA provider, and success message |
 | `GET` | `/api/{api_version}/server/about` | Read localized About source content and its format |
 | `GET` | `/api/{api_version}/server/help` | Read localized Help Markdown and registered help-page links |
 | `GET` | `/api/{api_version}/server/privacy` | Read privacy information |

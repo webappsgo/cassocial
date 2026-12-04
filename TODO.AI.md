@@ -28,13 +28,12 @@ AI.md template itself belong only in the parent `TODO.SERVER.md`.
 ## Pages and product features
 
 - [ ] Complete PARTS 16–18: all server-rendered pages and forms work with JavaScript disabled; accessibility, themes, and account/admin navigation follow the templates. Inventory every Cassocial page/action in IDEA.md and implement the full AI.md+IDEA.md-to-router+PageRegistry drift test; the current IDEA page test only verifies listed routes exist in the router.
-- [ ] Complete `server.branding.content` with the specified localized `format`/`body` model, sanitized header/footer fragments, and Markdown/plain-text page content; render `branding.content.header` as the final public-header child after `.site-header-actions`.
 - [ ] Complete the current health contract: emit database/cache fallback features when applicable and render all specified health-page fields, status values, and copy controls from the canonical API response.
 - [ ] Complete privacy configuration validation at load and hot reload with per-key fallback/warnings and exact cookie keys; complete CSP/browser-report ingestion while retaining the real client IP as required by the current AI.md rule.
 - [ ] Implement the PART 12 and PART 16 site announcement feature end to end: `web.announcements` config, Server Admin/API controls, scheduling, dismissals, localized public banner, and no-JavaScript behavior.
 - [ ] Add rendered-page conformance tests for toast-region placement, configured duration attributes, and client behavior.
 - [ ] Implement the debug-only, operator-token-protected `/debug/components` gallery with every shared and project component state, both themes, both text directions, and browser layout coverage.
-- [ ] Complete the MCP contract: scope-correct OpenAPI tool listing and dispatch, audit source, optional progress SSE, binary responses, help-page conformance, and operator editing/reload of `server.pages.help.mcp` from `yaml.d/pages.yml`.
+- [ ] Complete the MCP contract: scope-correct OpenAPI tool listing and dispatch, audit source, optional progress SSE, binary responses, help-page conformance, and source-file ownership visibility for `server.pages.help.mcp` in Pages → Help.
 - [ ] Record and automatically disclose every enabled third-party service with purpose, data sent, policy URL, and failure mode, including operator-selected SMTP, DNS, and identity providers.
 - [ ] Complete PARTS 19–25: scheduler, backup/restore, email, GeoIP, metrics, updates, audit/security, cluster, and administration workflows; add the PART 10 `cluster_prune` scheduler task; finish PART 17 `server.logs` configuration, per-log compression/retention, audit-chain anchors, and rotation permissions (the scheduler handler and default rotation boundaries are now wired).
 - [ ] Complete PART 24 release selection for stable SemVer, beta timestamp, devel publication-time, running-build comparison, and per-release `defer_days` eligibility.

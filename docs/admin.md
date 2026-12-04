@@ -40,7 +40,7 @@ The current browser administration interface includes these pages:
 | `/server/{admin_path}/{admin_username}/notifications/preferences` | Update the authenticated admin's WebUI and email notification preferences |
 | `/server/{admin_path}/settings` | Update exposed server settings, including WebUI toast placement and durations, enabling Regular User accounts, selecting `open` or `private` registration, and requesting a supervised restart |
 | `/server/{admin_path}/pages` | Open the public-page content editors |
-| `/server/{admin_path}/pages/{about|privacy|terms}` | Edit, preview, and save About, Privacy, or Terms content; Privacy and Terms can be reset to their built-in defaults |
+| `/server/{admin_path}/pages/{about|privacy|contact|terms}` | Edit About, Privacy, or Terms content, or configure the Contact form and send a test message; Privacy and Terms can be reset to their built-in defaults |
 | `/server/{admin_path}/pages/help` | Edit the public Help page content |
 | `/server/{admin_path}/pages/help/mcp` | Edit and persist the project-specific MCP connection guide |
 | `/server/{admin_path}/info` | View build version, runtime environment, database driver, and optional dependency status |
@@ -67,6 +67,9 @@ The current browser administration interface includes these pages:
 The shared pages `/server/about`, `/server/privacy`, `/server/contact`,
 `/server/help`, `/server/terms`, and `/server/security` show installation-level
 information. Terms and contact details are controlled by the server operator.
+The Pages section edits About, Privacy, Contact, Help, and Terms. Contact
+settings include form availability, recipient address, CAPTCHA provider,
+success message, and a test message sent to the configured contact recipient.
 
 Account settings (`server.users`, `server.admin`, and `server.admin_path`) are
 owned by `{config_dir}/yaml.d/accounts.yml`. The Settings page writes these
