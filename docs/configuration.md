@@ -170,6 +170,7 @@ database:
 web:
   ui:
     theme: dark
+    accent: ""
   announcements:
     enabled: true
     messages: []
@@ -188,6 +189,10 @@ stable `id`, a `type` (`warning`, `info`, `error`, or `success`), a `title`, a
 Visitors see active messages in configuration order; dismissals are stored in
 the `dismissed_announcements` cookie until its expiry. Changing an ID shows
 that announcement again.
+
+`web.ui.accent` accepts a six-digit `#RRGGBB` color. Cassocial derives a
+contrast-safe accent for dark and light themes in the generated runtime
+stylesheet. An invalid value is ignored and the built-in color remains active.
 
 The port shown is an example value; the generated configuration selects an
 available port in the 64000–64999 range. Use the configured port when
@@ -263,7 +268,6 @@ defaults and unknown keys are rejected.
 | `server.privacy.consent.show_until_acknowledged`, `.message`, `.message_if_sold`, `.policy.text`, `.policy.url`, `.policy.version`, `.buttons.decline`, `.buttons.accept`, `.show_preferences`, `.preferences_text` | Consent banner behavior and wording, policy link and version, and granular preference link. |
 | `server.privacy.cookies.*` | Named cookie categories with `enabled`, `description`, and sold/not-sold analytics suffix values. Essential cookies are always enabled. |
 | `server.privacy.third_party.services` | Third-party service disclosures; each item has `name`, `purpose`, `data_sent`, and an HTTPS `policy_url`. |
-| `server.privacy.hash_report_ips` | Hash browser-report IP addresses with a daily rotating salt; defaults to `true`. |
 | `server.branding.content.privacy` | Markdown privacy text appended after the built-in disclosures; editable from the Server Admin privacy page. |
 | `server.compliance.gdpr`, `.ccpa`, `.hipaa`, `.soc2`, `.pci_dss`, `.iso27001`, `.fedramp`, `.lgpd`, `.pipeda`, `.appi`, `.pdpa` | Compliance standards stored in `yaml.d/privacy.yml`; all default to `false`. Enabling any standard requires encrypted backups. |
 | `server.tracking.type`, `.id`, `.url` | Consent-gated analytics provider settings stored in `yaml.d/privacy.yml`. Supported providers are `google`, `matomo`, `piwik`, `owa`, `fathom`, `plausible`, `umami`, `simple`, and `cloudflare`; empty or `none` disables tracking. Matomo, Piwik, OWA, and Umami require a URL; Fathom and Plausible allow an optional URL. |
@@ -457,8 +461,8 @@ outside the frontend CSRF scope.
 
 The browser Reporting API uses `/api/{api_version}/server/reports/{name}`.
 Reports are rate-limited, sanitized, and written to `security.log` or
-`server.log`, never to the database. Source IPs are hashed with a daily
-rotating salt by default (`server.privacy.hash_report_ips`).
+`server.log`, never to the database. Logs retain the full client IP address for
+investigation and abuse blocking; access is restricted to administrators.
 
 ## TLS and administration
 

@@ -81,8 +81,9 @@ or provider error details. The optional root alias is enabled with
 
 The JSON feature flags `features.multi_user` and `features.organizations` are
 booleans. Multi-User reflects `server.users.enabled`; Organizations remains
-false unless the optional Organizations feature is configured. Dotted text
-renders these flags as `enabled` or `disabled`.
+false unless the optional Organizations feature is configured. Machine-readable
+dotted text prints `true` or `false`, matching JSON. Human-readable health text
+and the HTML page use translated `enabled` or `disabled` labels.
 
 ## Autodiscovery and CLI downloads
 
