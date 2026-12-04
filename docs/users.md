@@ -16,10 +16,11 @@ registration flow. The account settings live in
 Use `/server/auth/register` to create an account when `server.users.enabled` is
 true and `server.users.registration.mode` is `open`, or use
 `/server/auth/login` to sign in. In `private` mode, existing users can still
-sign in and a Server Admin creates accounts through an invite or direct-create
-flow; both let the user set their own password through a one-time link. The
-dashboard at `/users/` lists profiles owned by the signed-in account. Browser
-pages are server-rendered and their core forms work without JavaScript.
+sign in, while public registration is disabled. Server Admin invite and
+direct-create onboarding are specified for this project but are not yet
+available. The dashboard at `/users/` lists profiles owned by the signed-in
+account. Browser pages are server-rendered and their core forms work without
+JavaScript.
 
 ## Profiles and links
 
@@ -46,6 +47,7 @@ submitted values before saving changes.
 | `/users/settings/privacy` | Profile visibility and privacy choices |
 | `/users/settings/notifications` | Notification preferences |
 | `/users/settings/appearance` | Appearance preferences |
+| `/users/consents` | Update account consent choices and read append-only consent history |
 | `/users/notifications` | Notification history and read actions |
 | `/users/tokens` | Create, rotate, and revoke API tokens |
 | `/users/security` | Register, name, and revoke passkeys; save one-time recovery keys |
@@ -83,6 +85,11 @@ cookie-consent choices, and opt out of sale or sharing where applicable. These
 preferences are stored in cookies on this device and are independent of a
 Regular User account. Preference cookies are written only after the browser
 accepts the Preferences cookie category.
+
+The public consent banner can be managed from `/server/privacy`. Signed-in
+Regular Users can record their current browser choice in their account at
+`/users/consents`; this page shows the account's consent history and does not
+change the browser cookie.
 
 The page at `/server/preferences/sync` shows a shareable URL and short code
 for transferring theme, language, and documented application preferences to

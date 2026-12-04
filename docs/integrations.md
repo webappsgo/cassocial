@@ -120,7 +120,11 @@ inline metadata XML. The SP publishes metadata at
 `/server/auth/saml/{provider}/metadata`; the Admin page can download the SP
 certificate and metadata, inspect certificate fingerprint/expiry, rotate a
 generated certificate, or upload a matching certificate/key pair. Generated
-private keys are stored encrypted. SAML assertions must be signed and pass
+private keys are stored encrypted. The admin API endpoint
+`POST /api/{api_version}/server/{admin_path}/security/auth/saml/providers/{provider}/certificate`
+accepts JSON `{ "mode": "generate" }` or multipart upload fields `mode`,
+`certificate`, and `private_key`; a mismatched or invalid upload is rejected.
+SAML assertions must be signed and pass
 issuer, audience, destination, recipient, time-window, request-state, and
 replay checks. Persistent NameID is used as the stable external ID; otherwise
 map a separate immutable `external_id` attribute. SLO supports SP and IdP
@@ -152,6 +156,7 @@ trustworthy email to enable first-login provisioning.
 | `GET /manifest.json` | Available — PWA manifest |
 | `GET /sw.js` | Available — build-stamped service worker |
 | `GET /.well-known/security.txt` | Available |
+| `GET /.well-known/llms.txt`, `GET /llms.txt` | Required by AI.md; not implemented yet (tracked in `TODO.AI.md`) |
 | `GET /server/docs/swagger` | Available — OpenAPI UI |
 | `GET /api/{api_version}/server/swagger` | Available — OpenAPI document |
 | `GET /server/docs/graphql` | Available — GraphiQL UI |

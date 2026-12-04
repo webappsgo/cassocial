@@ -16,7 +16,8 @@ encrypted scheduled backups and admin TOTP, choosing HTTPS and Regular User
 registration, and completing setup. Regular User accounts are disabled by
 default; when enabled, `server.users.registration.mode` controls whether
 public registration is `open` or `private`. In either mode, Server Admins can
-invite or directly create users. See the [Regular User guide](users.md) and
+invite or directly create users once the PART 34 onboarding routes are
+implemented. See the [Regular User guide](users.md) and
 [configuration reference](configuration.md#regular-user-registration). Setup forms are server-rendered and include
 CSRF protection; JavaScript only enhances token copying. The API token and TOTP
 recovery codes are displayed once. Completion invalidates the setup token and
@@ -37,7 +38,7 @@ The current browser administration interface includes these pages:
 | `/server/{admin_path}/{admin_username}/preferences` | Update the authenticated admin's theme, font size, motion, date, and time preferences |
 | `/server/{admin_path}/{admin_username}/notifications` | Review the authenticated admin's stored notification history and mark entries read |
 | `/server/{admin_path}/{admin_username}/notifications/preferences` | Update the authenticated admin's WebUI and email notification preferences |
-| `/server/{admin_path}/settings` | Update exposed server settings, including WebUI toast placement and durations, enabling Regular User accounts, and selecting `open` or `private` registration |
+| `/server/{admin_path}/settings` | Update exposed server settings, including WebUI toast placement and durations, enabling Regular User accounts, selecting `open` or `private` registration, and requesting a supervised restart |
 | `/server/{admin_path}/pages/help` | Edit and persist the project-specific MCP connection guide |
 | `/server/{admin_path}/info` | View build version, runtime environment, database driver, and optional dependency status |
 | `/server/{admin_path}/scheduler` | View built-in task schedules and current-process run counts, update schedules, enable or disable tasks, and queue a task to run now |
@@ -53,7 +54,7 @@ The current browser administration interface includes these pages:
 | `/server/{admin_path}/security/allowlist` | Manage trusted IP/CIDR entries and check an address |
 | `/server/{admin_path}/security/ratelimit` | Configure always-on read, write, health, strict-action, failed bearer-authentication, login, password reset, and registration limits |
 | `/server/{admin_path}/security/tokens` | Inventory API-token metadata, create admin tokens, rotate credentials, and revoke tokens |
-| `/server/{admin_path}/security/auth` | Configure and test OIDC, LDAP, and SAML identity providers |
+| `/server/{admin_path}/security/auth` | Configure and test OIDC, LDAP, and SAML identity providers, including SAML service-provider certificate generation and upload |
 | `/server/{admin_path}/users` | Manage Regular User status and delete Regular User accounts |
 | `/server/{admin_path}/security/reports` | Review encrypted vulnerability reports and update triage status |
 | `POST /server/{admin_path}/{admin_username}/logout` | Revoke the authenticated Server Admin's browser session |
@@ -146,6 +147,7 @@ area provides:
 | `/users/profiles/{id}/links` | Add, edit, remove, and order profile links |
 | `/users/settings` | Account settings |
 | `/users/settings/privacy` | Public profile and privacy preferences |
+| `/users/consents` | Update consent choices and view append-only account consent history |
 | `/users/settings/notifications` | Notification preferences |
 | `/users/notifications` | Review stored notification history and mark entries read |
 | `/users/settings/appearance` | Theme and appearance preferences |

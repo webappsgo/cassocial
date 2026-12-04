@@ -98,10 +98,12 @@ public sitemaps.
 
 ## Well-Known Namespace
 
-Cassocial currently defines only `GET /.well-known/security.txt` in the
-`/.well-known/` namespace. Other `/.well-known/*` paths return `404`; no
-WebFinger, OpenID Provider Metadata, app association, or MTA-STS endpoints are
-enabled. The security.txt document links to `/server/security/policy`.
+Cassocial currently defines `GET /.well-known/security.txt`. AI.md also
+requires `/.well-known/llms.txt` and `/llms.txt`, but those endpoints are not
+implemented yet; see `TODO.AI.md`. Other unimplemented `/.well-known/*` paths
+return `404`. WebFinger, OpenID Provider Metadata, app association, and MTA-STS
+endpoints are not enabled. The security.txt document links to
+`/server/security/policy`.
 
 ## Report a vulnerability
 

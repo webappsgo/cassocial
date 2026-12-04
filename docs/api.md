@@ -147,6 +147,9 @@ cookie does not authorize API requests.
 | `PUT`, `DELETE` | `/api/{api_version}/users/links/{link_id}` | Regular User | Update an owned link; DELETE returns `204` |
 | `POST` | `/api/{api_version}/users/links/{id}/toggle` | Regular User | Toggle an owned link's enabled state |
 | `GET`, `PATCH` | `/api/{api_version}/users/settings` | Regular User | Read or update account settings |
+| `GET` | `/api/{api_version}/users/consents` | Regular User | Read latest consent choices and append-only history |
+| `PATCH` | `/api/{api_version}/users/consents` | Regular User | Append account consent choices (`preferences` and/or `analytics`) |
+| `POST` | `/api/{api_version}/users/consents/import` | Regular User | Import the caller's percent-encoded current cookie consent snapshot |
 | `GET` | `/api/{api_version}/users/notifications` | Regular User | List stored notifications; add `?unread=true` to filter unread entries |
 | `POST` | `/api/{api_version}/users/notifications/{id}/read` | Regular User | Mark an owned notification as read |
 | `POST` | `/api/{api_version}/users/notifications/read-all` | Regular User | Mark all of the caller's notifications as read |
@@ -179,6 +182,13 @@ Public account profiles omit email unless the user explicitly enables
 other visitors. The browser renders `/users/{username}` as HTML and responds
 to `/users/{username}.txt` or `Accept: text/plain` with the same profile in
 plain text.
+
+Consent updates use the server's `server.privacy.consent.policy.version`; clients
+cannot choose a policy version or account ID. Each accepted category is stored
+as an append-only history row. The import endpoint records the authenticated
+user's assertion about the current browser cookie and does not authenticate the
+cookie itself. The server-rendered `/users/consents` page provides the same
+controls without JavaScript.
 
 The public short-link redirect is `GET /s/{code}`. The click redirect is
 `GET /links/{id}/click`.
@@ -253,12 +263,14 @@ token. The currently mounted API includes:
 - `GET /users`, `GET /users/{id}`, `PUT /users/{id}`, and `DELETE /users/{id}`
 - `GET /stats`
 - `GET /settings` and `PUT /settings`
+- `POST /restart` with `{ "confirm": "RESTART" }` requests a supervised restart and returns `202`; without a supported supervisor it returns `409 NO_SUPERVISOR`.
 - `GET /backup`, `POST /backup`, `GET /backup/{id}`, `DELETE /backup/{id}`, and `GET /backup/{id}/download`
 - `POST /backup/restore` accepts `backup_file`, `confirm` (`RESTORE`), and an optional `password`; it verifies the archive before queueing a live restore and returns `202 Accepted`. Encrypted archives require `password`. The server enters maintenance mode, drains requests, restores the backup, and exits with the restart-required status so its supervisor can start it again.
 - `POST /services/import` and `POST /cache/clear`
 - `GET /email/config`, `PUT /email/config`, and `POST /email/test`
 - `GET /ssl` returns editable settings and sanitized certificate status; it never returns private keys or certificate PEM.
 - `PATCH /ssl` accepts only writable SSL settings, validates the merged configuration, and reports whether a TLS listener restart is required.
+- `POST /security/auth/saml/providers/{provider}/certificate` accepts JSON `{ "mode": "generate" }` or multipart `mode=upload` with PEM `certificate` and `private_key` file parts. Uploaded keys must match a currently valid certificate.
 - `GET /announcements` returns `{ "web": { "announcements": { "enabled", "messages" } } }`; `PATCH /announcements` replaces that configuration and returns `422` for invalid IDs, types, or time windows.
 - `POST /ssl/renew` renews an app-managed certificate synchronously; system-managed and user-managed certificates return `409`.
 - `GET /ssl/dns-credentials` reports the configured DNS-01 provider, known credential variable names and `set` status, and the server-written validation timestamp. It never returns credential values.

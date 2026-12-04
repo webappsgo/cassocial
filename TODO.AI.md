@@ -7,6 +7,7 @@ AI.md template itself belong only in the parent `TODO.SERVER.md`.
 
 - [ ] Complete PARTS 0–8: project/spec structure, approved dependencies, all platform paths, configuration validation and secrets, metadata, logging, server/client flags, and output conventions.
 - [ ] Complete PARTS 9–15: server lifecycle, REST/Swagger/GraphQL API parity, API envelopes and validation, security headers, authentication/session/token storage, database schema initialization, networking, proxy/base-path behavior, TLS, and URL safety.
+- [ ] Implement PART 11 `/.well-known/llms.txt` and `/llms.txt` generation from current project/deployment data, with safe conditional responses and synchronized docs.
 - [ ] Implement PART 14 content negotiation across API and frontend routes: `.txt` API variants, exact `Accept` parsing and priority, HTTP-tool/text-browser detection, paired JSON representations, binary-route handling, and conformance tests/docs.
 - [ ] Implement the PART 11 installation-secret rotation service with seven-day previous-secret validation, PGP private-key rebasing, shared CLI/admin confirmation and audit, staged crash recovery, and startup migration.
 - [ ] Persist actor, IP, reason, and pending audit state for encryption-key rotation so startup recovery emits the required rotation audit after an interrupted migration.
@@ -27,6 +28,7 @@ AI.md template itself belong only in the parent `TODO.SERVER.md`.
 ## Pages and product features
 
 - [ ] Complete PARTS 16–18: all server-rendered pages and forms work with JavaScript disabled; accessibility, themes, and account/admin navigation follow the templates.
+- [ ] Implement the PART 16 Server Admin privacy page at `/server/{admin_path}/privacy`, including validated consent banner/policy fields, cookie disclosures, retention controls, third-party services, preview, config persistence, audit events, and no-JavaScript forms.
 - [ ] Implement the PART 12 and PART 16 site announcement feature end to end: `web.announcements` config, Server Admin/API controls, scheduling, dismissals, localized public banner, and no-JavaScript behavior.
 - [ ] Add rendered-page conformance tests for toast-region placement, configured duration attributes, and client behavior.
 - [ ] Implement the debug-only, operator-token-protected `/debug/components` gallery with every shared and project component state, both themes, both text directions, and browser layout coverage.
@@ -42,8 +44,10 @@ AI.md template itself belong only in the parent `TODO.SERVER.md`.
 - [ ] Complete PART 31: registry-driven i18n for every user-facing string, CLDR plural rules, locale selection and persistence, locale-specific `format.datetime` rendering with `auto` date/time preference defaults, accessibility checks, and translated CLI/API/email/page content.
 - [ ] Align persisted date/time preference defaults and controls with locale-driven `auto`; derive the `security.txt` `Preferred-Languages` header from configured locales; resolve localized branding tagline/description across health, metadata, `llms.txt`, and manifest output.
 - [ ] Complete active PART 34: registration modes, user account lifecycle, profile privacy, user/session/token controls, OIDC/LDAP/SAML provider management and sign-in, and the first-login username-confirmation flow.
+- [ ] Align the Regular User identifier and foreign-key model with PART 10/PART 34 (`users.id INTEGER PRIMARY KEY AUTOINCREMENT`), migrating current string IDs and every dependent account table/API/session safely.
 - [ ] Implement PART 34 invite persistence and lifecycle for regular users and Server Admins: hashed one-time codes, role/username binding, expiration, use limits, generic invalid/expired responses, transactional acceptance, revocation, and retained history.
 - [ ] Complete Regular User WebAuthn registration, recovery-key acknowledgement, discoverable login, MFA, passkey revocation, and the PART 11 reauthentication proof flow; use the canonical shared `recovery_keys` and single-use `recovery_acknowledgements` tables with required prefixed variants.
+- [ ] Implement the PART 34 compliance data export and deletion request lifecycle, including proof consumption for export, deletion, and cancellation; encrypted export files, worker recovery and retention, cooling-off cancellation, ownership safeguards, opaque status capabilities, and complete owned-record handling.
 - [ ] Implement the Windows update-attempt handoff marker in `{data_dir}/update/{version}.attempt`, atomically consume it once, and finalize or roll it back with the staged update lifecycle.
 - [ ] Complete manual Windows self-update for a same-user-owned binary and owner-writable install directory without elevation or an SCM service; define its durable per-user readiness and recovery path consistently with the unresolved AI.md ownership gap in `TODO.SERVER.md`.
 - [ ] Complete active PART 36: custom-domain verification, DNS safety, routing, certificates, ownership controls, and admin/user management.

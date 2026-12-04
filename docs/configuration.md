@@ -259,6 +259,7 @@ defaults and unknown keys are rejected.
 | `server.pages.help.mcp` | Project-specific MCP usage guidance shown on `/server/help/mcp`. Stored in `yaml.d/pages.yml`; editable by Server Admins under Pages → Help and applied to the running server after saving. |
 | `server.privacy.data.sold`, `.stored_on_server`, `.sharing` | Public privacy disclosures about storage and conditional sharing. Each sharing entry has `condition`, `when`, and `data`. |
 | `server.privacy.retention.period`, `.export_available`, `.deletion_available` | Public retention, export, and deletion disclosures. |
+| `server.privacy.consent.show_until_acknowledged`, `.message`, `.message_if_sold`, `.policy.text`, `.policy.url`, `.policy.version`, `.buttons.decline`, `.buttons.accept`, `.show_preferences`, `.preferences_text` | Consent banner behavior and wording, policy link and version, and granular preference link. |
 | `server.privacy.cookies.*` | Named cookie categories with `enabled` and `description` values. |
 | `server.privacy.third_party.services` | Third-party service disclosures; each item has `name`, `purpose`, and `policy_url`. |
 | `server.compliance.gdpr`, `.ccpa`, `.hipaa`, `.soc2`, `.pci_dss`, `.iso27001`, `.fedramp`, `.lgpd`, `.pipeda`, `.appi`, `.pdpa` | Compliance standards stored in `yaml.d/privacy.yml`; all default to `false`. Enabling any standard requires encrypted backups. |
@@ -297,6 +298,12 @@ defaults and unknown keys are rejected.
 | `web.csrf.enabled`, `.token_length`, `.cookie_name`, `.header_name`, `.secure`, `.exempt_paths` | CSRF protection for cookie-authenticated frontend forms. API paths cannot be exempted through this setting. |
 
 ## Analytics tracking and consent
+
+The generated `privacy.yml` also defines `server.privacy.consent`: banner
+visibility, the message selected according to `data.sold`, policy link and
+version, button labels, and the optional preferences link. The policy version
+is recorded with account consent history and compliance audit events. The
+signed-in `/users/consents` page shows the account's append-only history.
 
 Analytics settings belong in `{config_dir}/yaml.d/privacy.yml`, alongside the
 privacy disclosures. The provider is disabled by default. Example for a
