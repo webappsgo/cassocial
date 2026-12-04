@@ -106,7 +106,7 @@ MCP in audit records.
 ## Project guide
 
 Server Admins can edit the Cassocial-specific section shown on
-`/server/help/mcp` at `/server/{admin_path}/pages/help`. The guide is saved to
+`/server/help/mcp` at `/server/{admin_path}/pages/help/mcp`. The guide is saved to
 `server.pages.help.mcp` in `yaml.d/pages.yml` and becomes active immediately.
 Keep the content aligned with the real tools and project data described in
 `IDEA.md`.

@@ -190,7 +190,12 @@ Public account profiles omit email unless the user explicitly enables
 `show_email` in privacy settings. Private account profiles return `404` to
 other visitors. The browser renders `/users/{username}` as HTML and responds
 to `/users/{username}.txt` or `Accept: text/plain` with the same profile in
-plain text.
+plain text. `Accept: application/json` on the frontend profile route returns
+the same JSON envelope as `/api/{api_version}/users/{username}`. On the API
+route, JSON is the default; `.txt`, an exact `Accept: text/plain`, or a
+recognized HTTP tool without an explicit format selects plain text. Exact
+`Accept` matching ignores media parameters, rejects `q=0`, and does not treat
+wildcards or lookalike media types as explicit choices.
 
 Consent updates use the server's `server.privacy.consent.policy.version`; clients
 cannot choose a policy version or account ID. Each accepted category is stored
@@ -210,10 +215,10 @@ server-rendered information pages:
 | Method | Path | Purpose |
 |--------|------|---------|
 | `GET`, `POST` | `/api/{api_version}/server/contact` | Read contact details or submit a contact report |
-| `GET` | `/api/{api_version}/server/about` | Read About content |
-| `GET` | `/api/{api_version}/server/help` | Read Help content |
+| `GET` | `/api/{api_version}/server/about` | Read localized About source content and its format |
+| `GET` | `/api/{api_version}/server/help` | Read localized Help Markdown and registered help-page links |
 | `GET` | `/api/{api_version}/server/privacy` | Read privacy information |
-| `GET` | `/api/{api_version}/server/terms` | Read terms |
+| `GET` | `/api/{api_version}/server/terms` | Read localized Terms source content and its format |
 | `GET` | `/api/{api_version}/server/security` | Read security information |
 | `GET` | `/api/{api_version}/server/security/policy` | Read the security reporting policy |
 | `GET` | `/api/{api_version}/server/security/thanks` | Read the security report receipt page |
@@ -290,7 +295,7 @@ token. The currently mounted API includes:
 - `PATCH /ssl` accepts only writable SSL settings, validates the merged configuration, and reports whether a TLS listener restart is required.
 - `POST /security/auth/saml/providers/{provider}/certificate` accepts JSON `{ "mode": "generate" }` or multipart `mode=upload` with PEM `certificate` and `private_key` file parts. Uploaded keys must match a currently valid certificate.
 - `GET /announcements` returns `{ "web": { "announcements": { "enabled", "messages" } } }`; `PATCH /announcements` replaces that configuration and returns `422` for invalid IDs, types, or time windows.
-- `GET /privacy` returns the editable `server.privacy.*` configuration and operator-supplied privacy page extension. `PATCH /privacy` validates and saves those settings without a restart; invalid values return `400 VALIDATION_FAILED` naming the setting. Audit events list changed keys only, never text values.
+- `GET /privacy` returns the editable `server.privacy.*` configuration. `PATCH /privacy` validates and saves those settings without a restart; invalid values return `400 VALIDATION_FAILED` naming the setting. Audit events list changed keys only, never text values.
 - `POST /ssl/renew` renews an app-managed certificate synchronously; system-managed and user-managed certificates return `409`.
 - `GET /ssl/dns-credentials` reports the configured DNS-01 provider, known credential variable names and `set` status, and the server-written validation timestamp. It never returns credential values.
 - `PATCH /ssl/dns-credentials` requires `{ "current_password": "…" }` and accepts `{ "credentials": { "VARIABLE": "value", "OTHER": null }, "clear": false }`. Values are encrypted in `secrets.yml`; `null` removes one variable and `clear: true` removes all. The response contains variable names and provider validation warnings only.
@@ -304,6 +309,8 @@ token. The currently mounted API includes:
 - `GET /network/blocklists`, `PATCH /network/blocklists`, and `GET /network/blocklists/stats`
 - `POST /network/blocklists/sources`, `PATCH /network/blocklists/sources/{name}`, and `DELETE /network/blocklists/sources/{name}`
 - `POST /network/blocklists/update`, `POST /network/blocklists/update/{name}`, and `GET /network/blocklists/check/{ip}`
+- `GET /footer` returns the stored HTML and sanitized preview; `PATCH /footer` accepts `{ "html": "..." }`, with an empty string resetting to the built-in footer.
+- `GET /pages` returns About, Privacy, Terms, and Help content settings. `GET /pages/{about|privacy|terms|help}` reads one editor entry; `PATCH` accepts `content` as a string or language map and `format` as `md`, `html`, or `txt` for About, Privacy, and Terms. Help accepts a single Markdown string. `DELETE` removes an entry and restores built-in content. `POST /pages/{about|privacy|terms|help}/preview` accepts content and format and returns sanitized rendered HTML without saving.
 - `GET` and `PATCH /network/i2p`, plus `POST /network/i2p/validate`, `/network/i2p/restart`, and `/network/i2p/regenerate`
 
 The setup API is under `/api/{api_version}/server/{admin_path}/setup/`. On

@@ -13,6 +13,14 @@ app_name:            Cassocial
 maintainer_email:    casjay@yahoo.com
 ```
 
+### Homepage
+
+- Title: `app_name`
+- Description: `server.branding.tagline`, falling back to the project description
+- Actions: Sign Up at `/server/auth/register` when registration is open, then Log In at `/server/auth/login`
+- Sections:
+  - `explore`: About Cassocial (`/server/about`) and Help (`/server/help`)
+
 ## Business logic
 
 ### Product scope & non-goals

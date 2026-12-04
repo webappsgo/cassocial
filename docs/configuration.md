@@ -121,6 +121,29 @@ server:
     title: Cassocial
     tagline: ""
     description: ""
+    content:
+      header:
+        format: html
+        body: '<span>Operator notice</span>'
+      about:
+        format: md
+        body:
+          default: |
+            Run by the Example team.
+          fr: |
+            Géré par l’équipe Example.
+      privacy:
+        format: md
+        body: |
+          Additional deployment-specific privacy information.
+      footer:
+        format: html
+        body: '<p>Powered by <strong>Example</strong></p>'
+      terms:
+        format: md
+        body: |
+          ## Additional terms
+          The operator’s terms apply.
   i18n:
     default_language: en
     available_languages: [en, es, fr, de, it, ar, ja, zh]
@@ -255,7 +278,7 @@ defaults and unknown keys are rejected.
 | `server.baseurl` | URL path prefix for the installation, such as `/myproject`; defaults to `/`. Trusted reverse-proxy prefix headers take precedence per request. |
 | `server.trusted_proxies.additional`, `server.trusted_proxies.client_ip_header` | Explicit trusted proxy addresses/CIDRs and the forwarding header policy (`auto` or a supported header name). |
 | `server.healthz.root.enabled` | Mount `/healthz` as a direct alias of `/server/healthz`; disabled by default. |
-| `server.branding.title`, `.tagline`, `.description`, `.content.about`, `.content.privacy`, `.content.terms` | Site branding and operator-authored information-page content. |
+| `server.branding.title`, `.tagline`, `.description`, `.content.about`, `.content.privacy`, `.content.terms`, `.content.footer` | Site branding and operator-authored information-page content. Footer uses `{ format: html, body: ... }`; a body may be one string or a language map with an optional `default`. The sanitized fragment appears above the built-in application footer. |
 | `server.seo.keywords` | Keywords used by page metadata. |
 | `server.contact.admin.email`, `.security.email`, `.abuse.email`, `.general.email`, `.dpo.name`, `.dpo.email` | Public operator contact roles. |
 | `server.pages.contact.enabled`, `.captcha`, `.captcha_site_key`, `.success_message` | Public contact form availability and response behavior. Secret captcha credentials are not serialized in this file. |
@@ -268,7 +291,7 @@ defaults and unknown keys are rejected.
 | `server.privacy.consent.show_until_acknowledged`, `.message`, `.message_if_sold`, `.policy.text`, `.policy.url`, `.policy.version`, `.buttons.decline`, `.buttons.accept`, `.show_preferences`, `.preferences_text` | Consent banner behavior and wording, policy link and version, and granular preference link. |
 | `server.privacy.cookies.*` | Named cookie categories with `enabled`, `description`, and sold/not-sold analytics suffix values. Essential cookies are always enabled. |
 | `server.privacy.third_party.services` | Third-party service disclosures; each item has `name`, `purpose`, `data_sent`, and an HTTPS `policy_url`. |
-| `server.branding.content.privacy` | Markdown privacy text appended after the built-in disclosures; editable from the Server Admin privacy page. |
+| `server.branding.content.{header,about,privacy,footer,terms}` | Optional operator page content as `format` plus a string or language map under `body`; saved from the Server Admin Pages editor, except header/footer which have dedicated editors. Header/footer accept HTML only. About, Privacy, and Terms accept Markdown, HTML, or plain text; legacy scalar entries are read as Markdown. |
 | `server.compliance.gdpr`, `.ccpa`, `.hipaa`, `.soc2`, `.pci_dss`, `.iso27001`, `.fedramp`, `.lgpd`, `.pipeda`, `.appi`, `.pdpa` | Compliance standards stored in `yaml.d/privacy.yml`; all default to `false`. Enabling any standard requires encrypted backups. |
 | `server.tracking.type`, `.id`, `.url` | Consent-gated analytics provider settings stored in `yaml.d/privacy.yml`. Supported providers are `google`, `matomo`, `piwik`, `owa`, `fathom`, `plausible`, `umami`, `simple`, and `cloudflare`; empty or `none` disables tracking. Matomo, Piwik, OWA, and Umami require a URL; Fathom and Plausible allow an optional URL. |
 | `server.security.reports.retention_days` | Retention period for security reports. |

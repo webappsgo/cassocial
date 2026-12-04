@@ -39,7 +39,10 @@ The current browser administration interface includes these pages:
 | `/server/{admin_path}/{admin_username}/notifications` | Review the authenticated admin's stored notification history and mark entries read |
 | `/server/{admin_path}/{admin_username}/notifications/preferences` | Update the authenticated admin's WebUI and email notification preferences |
 | `/server/{admin_path}/settings` | Update exposed server settings, including WebUI toast placement and durations, enabling Regular User accounts, selecting `open` or `private` registration, and requesting a supervised restart |
-| `/server/{admin_path}/pages/help` | Edit and persist the project-specific MCP connection guide |
+| `/server/{admin_path}/pages` | Open the public-page content editors |
+| `/server/{admin_path}/pages/{about|privacy|terms}` | Edit, preview, and save About, Privacy, or Terms content; Privacy and Terms can be reset to their built-in defaults |
+| `/server/{admin_path}/pages/help` | Edit the public Help page content |
+| `/server/{admin_path}/pages/help/mcp` | Edit and persist the project-specific MCP connection guide |
 | `/server/{admin_path}/info` | View build version, runtime environment, database driver, and optional dependency status |
 | `/server/{admin_path}/scheduler` | View built-in task schedules and current-process run counts, update schedules, enable or disable tasks, and queue a task to run now |
 | `/server/{admin_path}/logs` | View bounded recent tails of access, error, audit, security, and server logs |
@@ -48,6 +51,7 @@ The current browser administration interface includes these pages:
 | `/server/{admin_path}/tracking` | Configure consent-gated analytics providers and test configured endpoints |
 | `/server/{admin_path}/privacy` | Configure consent text, data handling disclosures, cookie categories, retention, and third-party services; preview both sold and not-sold variants |
 | `/server/{admin_path}/announcements` | Schedule site-wide messages, edit active windows, and allow visitor dismissal |
+| `/server/{admin_path}/footer` | Edit the localized custom footer HTML, preview raw and sanitized markup, and reset to the built-in footer |
 | `/server/{admin_path}/backup` | Configure daily full and differential backups, optional hourly differentials, encryption, retention, and restore limits; create and test backups, review the inventory, and download archives |
 | `/server/{admin_path}/network/i2p` | Configure the I2P eepsite, inspect provider status, restart, or regenerate its address |
 | `/server/{admin_path}/network/geoip` | Configure country filtering and GeoIP dataset presets |
@@ -106,7 +110,7 @@ token beginning with `adm_`. Admin self-preference routes are scoped to the
 authenticated username at `/api/{api_version}/server/{admin_path}/{admin_username}/preferences`.
 The currently mounted endpoints cover Regular
 User management, settings, statistics, backup creation and inventory, service import, cache
-clearing, SMTP, DNS-01 credential status and updates, privacy settings, notification preferences, rate limits, API-token inventory and
+clearing, SMTP, DNS-01 credential status and updates, privacy settings, public-page content, notification preferences, rate limits, API-token inventory and
 rotation, I2P, blocklists, and allowlists. GeoIP is currently managed through its
 browser page; no GeoIP admin API is mounted. See the
 [API reference](api.md#server-admin-api) for the route list.
