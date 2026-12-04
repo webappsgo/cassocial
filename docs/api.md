@@ -79,6 +79,11 @@ Health output never includes credentials, private addresses, filesystem paths,
 or provider error details. The optional root alias is enabled with
 `server.healthz.root.enabled: true`.
 
+The JSON feature flags `features.multi_user` and `features.organizations` are
+booleans. Multi-User reflects `server.users.enabled`; Organizations remains
+false unless the optional Organizations feature is configured. Dotted text
+renders these flags as `enabled` or `disabled`.
+
 ## Autodiscovery and CLI downloads
 
 | Method | Path | Authentication | Description |
