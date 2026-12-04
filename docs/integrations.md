@@ -156,7 +156,7 @@ trustworthy email to enable first-login provisioning.
 | `GET /manifest.json` | Available — PWA manifest |
 | `GET /sw.js` | Available — build-stamped service worker |
 | `GET /.well-known/security.txt` | Available |
-| `GET /.well-known/llms.txt`, `GET /llms.txt` | Required by AI.md; not implemented yet (tracked in `TODO.AI.md`) |
+| `GET /.well-known/llms.txt`, `GET /llms.txt` | Available — generated from configured branding, active API routes, and operator-authored sections; admin and metrics routes are omitted |
 | `GET /server/docs/swagger` | Available — OpenAPI UI |
 | `GET /api/{api_version}/server/swagger` | Available — OpenAPI document |
 | `GET /server/docs/graphql` | Available — GraphiQL UI |

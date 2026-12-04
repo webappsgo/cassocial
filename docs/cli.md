@@ -97,15 +97,14 @@ The client accepts `--help`, `--version`, `--color`, `--output`,
 `@name` is accepted for that user target. An organization prefix is rejected
 while PART 35 remains inactive in this project.
 Server URL resolution uses `--server`, then `CASSOCIAL_SERVER_PRIMARY`, then
-the compatibility alias `CASSOCIAL_SERVER`, then `server.primary` in `cli.yml`,
+`server.primary` in `cli.yml`,
 then the compiled official-site default when available. Token resolution uses
 `--token`, `--token-file`,
 `CASSOCIAL_TOKEN`, `auth.token`, `auth.token_file`, and the default token file,
 in that order. A relative `auth.token_file` path is resolved beside `cli.yml`.
 The HTTP timeout comes from `CASSOCIAL_SERVER_TIMEOUT`, then
 `server.timeout` in `cli.yml`, then `30s`; the environment value accepts
-seconds or a Go duration such as `45s`. Transient GET/HEAD/OPTIONS failures
-use `CASSOCIAL_SERVER_RETRY` and `CASSOCIAL_SERVER_RETRY_DELAY`, then
+seconds or a Go duration such as `45s`. Retry behavior comes from
 `server.retry` and `server.retry_delay` in `cli.yml`; defaults are three retry
 attempts and a one-second exponential backoff. Client errors are not retried,
 and requests that may change server data are not repeated against the same
@@ -116,9 +115,12 @@ and other client errors do not trigger failover.
 Response format precedence is `--output`,
 `CASSOCIAL_OUTPUT_FORMAT`, `output.format` in `cli.yml`, then `table`.
 Supported formats are `table`, `json`, and `plain`.
-Color precedence is `--color`, `output.color` in `cli.yml`, `NO_COLOR`, then
-terminal detection. `output.color` accepts `auto`, `yes`, or `no`; boolean
-values are also accepted for compatibility with the shared binary setting.
+Color precedence is `--color`, `CASSOCIAL_OUTPUT_COLOR`, `output.color` in
+`cli.yml`, `NO_COLOR`, then terminal detection. The environment variable and
+`output.color` accept `auto`, `yes`, or `no`; boolean values are also accepted
+in the configuration file for compatibility with the shared binary setting.
+`CASSOCIAL_DEBUG` overrides `debug` in `cli.yml`, and `--debug` takes
+precedence over both. The client reads no other `CASSOCIAL_*` variables.
 
 By default, configuration is read from
 `~/.config/casapps/cassocial/cli.yml` on Unix-like systems and the matching
