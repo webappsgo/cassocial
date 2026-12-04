@@ -298,6 +298,9 @@ defaults and unknown keys are rejected.
 | `rate_limit.global_burst`, `.read`, `.write`, `.health`, `.strict`, `.auth_failures`, `.auth.login`, `.auth.password_reset`, `.auth.registration` | Always-on request limits. Each rule contains `requests` and `window` in seconds; anonymous traffic is counted per IP, valid bearer tokens per token, strict bearer actions per owner, and failed authentication per IP. |
 | `web.ui.theme`, `web.cors` | Default UI theme (`dark`, `light`, or `auto`) and CORS policy. |
 | `web.csrf.enabled`, `.token_length`, `.cookie_name`, `.header_name`, `.secure`, `.exempt_paths` | CSRF protection for cookie-authenticated frontend forms. API paths cannot be exempted through this setting. |
+| `web.reports.rate_limit_per_minute`, `.rate_limit_per_ip_burst` | Shared browser-report token refill rate and per-IP burst capacity; defaults are 60 per minute and 10. |
+| `web.csp.reports_enabled`, `.reports_sample_rate` | Enable CSP reporting directives and set the fraction of CSP reports logged; defaults are enabled and `1.0`. |
+| `web.headers.nel.sample_rate` | Fraction of Network Error Logging reports sampled; defaults to `1.0`. |
 
 ## Analytics tracking and consent
 
@@ -446,6 +449,11 @@ default is enabled with a 32-byte token, a `csrf_token` cookie, the
 `X-CSRF-Token` header, and automatic `Secure` cookie selection based on the
 request scheme. `exempt_paths` applies to frontend paths. API routes are
 outside the frontend CSRF scope.
+
+The browser Reporting API uses `/api/{api_version}/server/reports/{name}`.
+Reports are rate-limited, sanitized, and written to `security.log` or
+`server.log`, never to the database. Source IPs are hashed with a daily
+rotating salt by default (`server.privacy.hash_report_ips`).
 
 ## TLS and administration
 

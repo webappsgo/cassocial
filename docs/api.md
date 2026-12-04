@@ -212,6 +212,15 @@ server-rendered information pages:
 | `GET` | `/api/{api_version}/server/security/policy` | Read the security reporting policy |
 | `GET` | `/api/{api_version}/server/security/thanks` | Read the security report receipt page |
 
+Unauthenticated browser telemetry is accepted only by
+`POST /api/{api_version}/server/reports/{name}` for `csp`, `nel`, `deprecation`,
+`intervention`, `crash`, `error`, and `default`. Requests are rate-limited per
+source IP, validated by content type, allow-listed and sanitized before being
+written to the operational logs; no report data is stored in the application
+database. Supported media types receive an empty `204`, including malformed
+JSON. Unsupported media types receive `415`; unknown report names receive
+`404`; rate-limited requests receive `429`.
+
 The account and profile endpoints are described in the [Regular User guide](users.md).
 
 ## MCP server

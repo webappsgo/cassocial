@@ -118,3 +118,15 @@ by default).
 
 Use [GitHub private vulnerability reporting](https://github.com/webappsgo/cassocial/security/advisories/new).
 Do not post exploitable details in a public issue.
+
+## Browser reports
+
+Browser CSP, network error, deprecation, intervention, crash, and frontend
+error reports are accepted at the versioned
+`/api/{api_version}/server/reports/{name}` routes. They are unauthenticated,
+rate-limited, filtered through per-type allow-lists, sanitized, and written
+only to `security.log` or `server.log`. They are anonymous operational
+telemetry and are not associated with a signed-in account or stored in the
+application database. IP addresses are hashed with a daily rotating salt by
+default; configure `server.privacy.hash_report_ips` to `false` only when raw
+source addresses are required.

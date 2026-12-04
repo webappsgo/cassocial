@@ -24,11 +24,11 @@ AI.md template itself belong only in the parent `TODO.SERVER.md`.
 - [ ] Finish the canonical route migration using configurable `server.api_version` and `server.admin_path`; remove non-spec legacy aliases and keep generated API specifications in sync.
 - [ ] Complete PART 6 debug diagnostics: protect every `/debug/*` path with the generated `server.token`, redact command-line arguments, render themed error output, and verify diagnostics in debug and non-debug modes.
 - [ ] Complete GraphQL route/API synchronization, typed selectable read-result fields with reduced over-fetching, the themed same-origin GraphiQL assets and startup code, documentation, and end-to-end checks.
-- [ ] Implement the admin restart API contract: `POST /api/{api_version}/server/{admin_path}/restart`, exact `RESTART` confirmation, `202` with supervised exit code 75, `409 NO_SUPERVISOR` without exit, and `server.restart_requested` audit event.
+- [ ] Finish the admin restart contract across every supported service manager: exact `RESTART` confirmation, `202` with exit code 75 only when supervised, `409 NO_SUPERVISOR` otherwise, accurate active-manager detection on every OS, and the `server.restart_requested` audit event.
 ## Pages and product features
 
 - [ ] Complete PARTS 16–18: all server-rendered pages and forms work with JavaScript disabled; accessibility, themes, and account/admin navigation follow the templates.
-- [ ] Implement the PART 16 Server Admin privacy page at `/server/{admin_path}/privacy`, including validated consent banner/policy fields, cookie disclosures, retention controls, third-party services, preview, config persistence, audit events, and no-JavaScript forms.
+- [ ] Complete privacy configuration validation at load and hot reload with per-key fallback/warnings and exact cookie keys; implement CSP/browser-report ingestion with daily-salt client-IP hashing when enabled.
 - [ ] Implement the PART 12 and PART 16 site announcement feature end to end: `web.announcements` config, Server Admin/API controls, scheduling, dismissals, localized public banner, and no-JavaScript behavior.
 - [ ] Add rendered-page conformance tests for toast-region placement, configured duration attributes, and client behavior.
 - [ ] Implement the debug-only, operator-token-protected `/debug/components` gallery with every shared and project component state, both themes, both text directions, and browser layout coverage.
@@ -45,7 +45,6 @@ AI.md template itself belong only in the parent `TODO.SERVER.md`.
 - [ ] Align persisted date/time preference defaults and controls with locale-driven `auto`; derive the `security.txt` `Preferred-Languages` header from configured locales; resolve localized branding tagline/description across health, metadata, `llms.txt`, and manifest output.
 - [ ] Complete active PART 34: registration modes, user account lifecycle, profile privacy, user/session/token controls, OIDC/LDAP/SAML provider management and sign-in, and the first-login username-confirmation flow.
 - [ ] Align the Regular User identifier and foreign-key model with PART 10/PART 34 (`users.id INTEGER PRIMARY KEY AUTOINCREMENT`), migrating current string IDs and every dependent account table/API/session safely.
-- [ ] Finish the PART 34 account, privacy, appearance, and notification settings contracts: nullable Auto-detect timezone storage and wire shape, IDEA-scoped privacy fields, exact validation status codes, locale-driven date/time defaults, no-JavaScript forms, and synchronized docs.
 - [ ] Implement PART 34 invite persistence and lifecycle for regular users and Server Admins: hashed one-time codes, role/username binding, expiration, use limits, generic invalid/expired responses, transactional acceptance, revocation, and retained history.
 - [ ] Complete Regular User WebAuthn registration, recovery-key acknowledgement, discoverable login, MFA, passkey revocation, and the PART 11 reauthentication proof flow; route enrollment, login, acknowledgement, and recovery through the canonical stores with required prefixed variants.
 - [ ] Implement the PART 34 compliance data export and deletion request lifecycle, including proof consumption for export, deletion, and cancellation; encrypted export files, worker recovery and retention, cooling-off cancellation, ownership safeguards, opaque status capabilities, and complete owned-record handling.
