@@ -192,6 +192,30 @@ Import and export use JSON payloads and are owned by the authenticated user:
 | `GET` | `/api/{api_version}/users/profiles/import/{job_id}` | Regular User bearer token (`usr_`) | No body; returns the caller-owned import result. |
 | `GET` | `/api/{api_version}/users/profiles/export/{profile_id}` | Regular User bearer token (`usr_`) | Returns the caller-owned profile and links as JSON. |
 
+### Page routes
+
+These are Cassocial-specific profile, link-tracking, QR, and short-link pages
+and actions. Account, authentication, preference, and Server Admin pages
+defined by AI.md are inventoried there.
+
+| Path | Method | Description |
+|------|--------|-------------|
+| `/{slug}` | `GET` | Render the public profile or return `404` for a private profile viewed by anyone other than its owner. |
+| `/{slug}/qr` | `GET` | Return a QR image for a public profile; private profiles require the owner's session. |
+| `/links/{id}/click` | `GET` | Record an allowed profile-link click and redirect to its validated destination. |
+| `/s/{code}` | `GET` | Resolve a public short link and redirect to its validated destination. |
+| `/users/{username}` | `GET` | Render a public user's profile. |
+| `/users/{username}.txt` | `GET` | Return the public user's profile as text. |
+| `/users/profiles/new` | `GET` | Render the create-profile form. |
+| `/users/profiles/new` | `POST` | Create a profile; submits to `POST /api/{api_version}/users/profiles`. |
+| `/users/profiles/{id}` | `GET` | Render an owned profile's edit form. |
+| `/users/profiles/{id}` | `POST` | Update an owned profile; submits to `PATCH /api/{api_version}/users/profiles/{profile_id}`. |
+| `/users/profiles/{id}/delete` | `POST` | Delete an owned profile; submits to `DELETE /api/{api_version}/users/profiles/{profile_id}`. |
+| `/users/profiles/{id}/links` | `GET` | Render an owned profile's link-management page. |
+| `/users/profiles/{id}/links` | `POST` | Add a link to an owned profile; submits to `POST /api/{api_version}/users/profiles/{profile_id}/links`. |
+| `/users/links/{id}` | `POST` | Update an owned link; submits to `PUT /api/{api_version}/users/links/{link_id}`. |
+| `/users/links/{id}/delete` | `POST` | Delete an owned link; submits to `DELETE /api/{api_version}/users/links/{link_id}`. |
+
 ### Trust boundaries & external services
 
 **SMTP (outbound only):** Purpose: deliver email verification, password reset, and Server Admin notifications. Data sent: recipient address, sender address, and message content; visitor IP addresses are not included. Policy URL: the operator supplies the selected relay's privacy-policy URL with its configuration. Failure mode: delivery failure is reported clearly without exposing credentials; unrelated service behavior continues.
