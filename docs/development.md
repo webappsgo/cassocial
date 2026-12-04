@@ -19,8 +19,11 @@ source archive, and checksums under `$PROJECT_TMP_DIR/go/release/` without
 tagging or publishing. CGO is disabled for every build. The Makefile keeps its
 Go module and build caches under the same project-scoped temporary root.
 
-`make docker` builds and loads the host-platform container image locally.
-Publishing images and release artifacts is handled by CI/CD.
+`make docker` builds and loads the host-platform container image locally, then
+checks the required runtime commands and waits for the image's Tor health to
+become healthy. A runner without outbound network access reports a skip unless
+`REQUIRE_OVERLAY=1` is set. Publishing images and release artifacts is handled
+by CI/CD.
 
 ## Repository layout
 
