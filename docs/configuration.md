@@ -68,6 +68,11 @@ CLI release distribution and minimum-version settings belong in
 and the platform-named binaries from a release. Downloads are public by
 default. Set `require_auth: true` to require a bearer token.
 
+All `server.update.*` settings also belong in `yaml.d/maintenance.yml`; they
+are shared across cluster nodes and are never written to node-local
+`server.yml`. The release channel can also be changed with
+`cassocial --update branch {stable|beta|devel}`.
+
 ```yaml
 cli:
   binary_download:
@@ -266,7 +271,8 @@ defaults and unknown keys are rejected.
 | `server.geoip.deny_countries`, `.allow_countries`, `.presets` | Always-active local GeoIP lookups and ISO 3166-1 alpha-2 country filtering. Dataset refresh is controlled separately by the `geoip_update` scheduler task. An allow-list takes precedence over a deny-list. |
 | `server.i2p.enabled`, `.expose`, `.binary`, `.sam_address`, `.virtual_port`, `.inbound_length`, `.outbound_length`, `.inbound_quantity`, `.outbound_quantity`, `.signature_type`, `.bootstrap_timeout` | I2P provider, SAM bridge, tunnel, and bootstrap settings. The generated container default enables I2P; bare-metal defaults disable it. |
 | `server.tor.expose`, `.contact_email` | Opt in to publishing the running onion address through autodiscovery; Tor contact email is shown only on Tor responses. Both default to empty/false. |
-| `server.update.cli_min_version`, `.agent_min_version` | Minimum client versions included in autodiscovery responses when configured. |
+| `server.update.cli_min_version`, `.agent_min_version` | Minimum client versions included in autodiscovery responses when configured. Stored in the shared `{config_dir}/yaml.d/maintenance.yml` area file. |
+| `server.update.branch`, `.auto_install`, `.defer_days` | Server release channel (`stable`, `beta`, or `devel`; aliases normalize to `devel`), scheduled auto-install toggle (off by default), and stable/beta release age gate (0–365 days; scheduled checks only). Manual checks bypass deferral. Stored in the shared `{config_dir}/yaml.d/maintenance.yml` area file. |
 | `cli.binary_download.dir`, `.require_auth` | Operator-provisioned CLI release directory and whether downloads require a bearer token; default directory is `{data_dir}/cli`, downloads are public by default. |
 | `server.backup.retention.max_backups`, `.keep_weekly`, `.keep_monthly`, `.keep_yearly`, `.max_total_size` | Full-backup retention and storage cap. The size cap accepts bytes or a percentage of the backup volume. |
 | `server.backup.encryption.enabled` | Backup encryption state. The password is held in the protected secret store and is not a YAML value. |

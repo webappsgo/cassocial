@@ -94,6 +94,10 @@ CLI files are read from `{data_dir}/cli` by default. See
 Browser sign-in and account forms are under `/server/auth/`. API sign-in is
 under `/api/{api_version}/server/auth/`.
 
+Email verification links open `/server/auth/verify/{token}` as a confirmation
+page; a CSRF protected form consumes the one time token. API clients send the
+token in the JSON body of the `POST` endpoint below.
+
 | Method | API path | Purpose |
 |--------|----------|---------|
 | `POST` | `/api/{api_version}/server/auth/login` | Sign in a Server Admin or Regular User |
@@ -101,7 +105,7 @@ under `/api/{api_version}/server/auth/`.
 | `POST` | `/api/{api_version}/server/auth/register` | Register a Regular User when multi-user mode is enabled and registration mode is `open`; unavailable in `private` mode |
 | `POST` | `/api/{api_version}/server/auth/forgot-password` | Request password recovery |
 | `POST` | `/api/{api_version}/server/auth/reset-password` | Set a password using a recovery token |
-| `GET` | `/api/{api_version}/server/auth/verify-email/{token}` | Verify an email address |
+| `POST` | `/api/{api_version}/server/auth/verify` | Verify an email address with `{ "token": "…" }` |
 | `POST` | `/api/{api_version}/server/auth/logout` | Revoke the authenticated API session |
 | `POST` | `/api/{api_version}/server/auth/refresh` | Refresh the authenticated API session |
 | `POST` | `/api/{api_version}/server/auth/2fa/enable` | Enable TOTP for the authenticated account |

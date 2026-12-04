@@ -7,6 +7,7 @@ AI.md template itself belong only in the parent `TODO.SERVER.md`.
 
 - [ ] Complete PARTS 0–8: project/spec structure, approved dependencies, all platform paths, configuration validation and secrets, metadata, logging, server/client flags, and output conventions.
 - [ ] Complete PARTS 9–15: server lifecycle, REST/Swagger/GraphQL API parity, API envelopes and validation, security headers, authentication/session/token storage, database schema initialization, networking, proxy/base-path behavior, TLS, and URL safety.
+- [ ] Implement PART 14 content negotiation across API and frontend routes: `.txt` API variants, exact `Accept` parsing and priority, HTTP-tool/text-browser detection, paired JSON representations, binary-route handling, and conformance tests/docs.
 - [ ] Implement the PART 11 installation-secret rotation service with seven-day previous-secret validation, PGP private-key rebasing, shared CLI/admin confirmation and audit, staged crash recovery, and startup migration.
 - [ ] Persist actor, IP, reason, and pending audit state for encryption-key rotation so startup recovery emits the required rotation audit after an interrupted migration.
 - [ ] Apply the current GraphQL mapping contract: derive unique fields, arguments, output types, and error extensions from OpenAPI, then enforce schema drift in tests.
@@ -27,6 +28,10 @@ AI.md template itself belong only in the parent `TODO.SERVER.md`.
 - [ ] Complete the MCP contract: scope-correct OpenAPI tool listing and dispatch, audit source, optional progress SSE, binary responses, help-page conformance, and operator editing/reload of `server.pages.help.mcp` from `yaml.d/pages.yml`.
 - [ ] Record and automatically disclose every enabled third-party service with purpose, data sent, policy URL, and failure mode, including operator-selected SMTP, DNS, and identity providers.
 - [ ] Complete PARTS 19–25: scheduler, backup/restore, email, GeoIP, metrics, updates, audit/security, cluster, and administration workflows.
+- [ ] Complete PART 24 release selection for stable SemVer, beta timestamp, devel publication-time, running-build comparison, and per-release `defer_days` eligibility.
+- [ ] Complete PART 24 durable update-check state and connect scheduled checks, manual `--update check`, and `--status` without replacing last-good state on failures.
+- [ ] Complete PART 24 Server Admin update surfacing: idempotent per-version Notification Center/email events, dismissible persistent admin banner, and no update status on public pages.
+- [ ] Complete PART 24 verified staged auto-install, privilege rules, restart/re-exec, readiness confirmation, rollback, and failure notifications; until then `auto_install` must fail safely without modifying the binary.
 - [ ] Verify portable `srv_cluster_state` storage and implement cluster joining with the latest contract: hostname-bound join tokens, persisted label/creator/creator-node metadata, configured existing-node admin path, atomic `used_by` update beside the joining node's identity row, and no secrets in bootstrap responses.
 - [ ] Make GeoIP always active with no enable/disable setting; align downloads with canonical ip-location-db assets and metadata, validate and refresh each database independently, track per-file freshness and size in admin status, and keep attribution current.
 - [ ] Complete PART 31: registry-driven i18n for every user-facing string, CLDR plural rules, locale selection and persistence, accessibility checks, and translated CLI/API/email/page content.
