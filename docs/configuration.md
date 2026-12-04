@@ -410,31 +410,35 @@ restarts. Manage the provider at `/server/{admin_path}/network/i2p`.
 
 ## Environment variables
 
-These server environment variables override configuration values:
+Directory, listener, host, mode, debug, PID, and timezone variables are read at
+every start and override file values. `CONFIG_DIR`, `DATA_DIR`, `CACHE_DIR`,
+`LOG_DIR`, `DATABASE_DIR`, and `BACKUP_DIR` locate runtime files. `PORT`,
+`LISTEN`, `DOMAIN`, `MODE`, `DEBUG`, `PID_FILE`, `TZ`, `NO_COLOR`, and `TERM`
+are runtime settings. They are not written to configuration files.
+
+Initialization variables are read only when `server.yml` does not yet exist.
+They seed the initial configuration; later changes have no effect. Change
+these settings in the configuration files or admin panel after first start.
+Currently supported first-run variables are:
 
 | Variable | Setting |
 |----------|---------|
-| `CONFIG_DIR` | Configuration directory |
-| `DATA_DIR` | Data directory |
-| `CACHE_DIR` | Cache directory |
-| `LOG_DIR` | Log directory |
-| `BACKUP_DIR` | Backup directory |
-| `PORT` | `server.port` |
-| `LISTEN` | `server.address` |
-| `DOMAIN` | `server.fqdn` |
-| `MODE` | `server.mode`; `debug` selects development mode and enables debug output unless overridden |
-| `DEBUG` | `server.debug` |
+| Variable | Initial setting |
+|----------|-----------------|
+| `APPLICATION_NAME` | `server.branding.title` |
+| `APPLICATION_TAGLINE` | `server.branding.tagline` |
 | `I2P_ENABLED` | `server.i2p.enabled` |
-| `DATABASE_DRIVER` | `database.driver` |
-| `DATABASE_URL` | `database.url` |
-| `SMTP_HOST`, `SMTP_PORT` | `server.notifications.email.smtp.host` and `.port` |
-| `SMTP_USERNAME`, `SMTP_PASSWORD` | SMTP credentials |
+| `SMTP_HOST`, `SMTP_PORT`, `SMTP_USERNAME`, `SMTP_TLS` | SMTP connection settings |
+| `SMTP_PASSWORD` | SMTP password in `secrets.yml` |
 | `SMTP_FROM_NAME`, `SMTP_FROM_EMAIL` | Sender identity |
-| `SMTP_TLS` | SMTP transport mode: `auto`, `starttls`, `tls`, or `none` |
-| `PID_FILE` | PID file path |
 
-Use `SMTP_PASSWORD` through the service's secret-management facility. Do not
-put a real credential in shell history or a committed environment file.
+`I2P_ENABLED` and the SMTP variables are ignored after the first run. The
+SMTP password is stored in `secrets.yml` with mode `0600`. Do not put a real
+credential in shell history or a committed environment file.
+
+Database and cache connection variables (`DATABASE_URL`, `DB_*`, `CACHE_URL`,
+and `CACHE_*`) are specified as first-run settings in AI.md; their complete
+first-run parsing and protected persistence are still being implemented.
 
 ## Database
 
