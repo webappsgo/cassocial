@@ -95,6 +95,8 @@ preferences. A command is required when no interactive terminal is available.
 Version and help are flags (`--version`/`-v`, `--help`/`-h`), not commands.
 The version output uses the running binary name and includes the version,
 short commit, build date, Go version, and OS/architecture.
+The TUI prints the shared startup banner when it opens and uses the same lines
+in its header; one-shot commands do not print a startup banner.
 
 The client accepts `--help`, `--version`, `--color`, `--output`,
 `--lang`, `--debug`, `--shell`, `--server`, `--token`, `--token-file`,
@@ -104,7 +106,11 @@ The client accepts `--help`, `--version`, `--color`, `--output`,
 while PART 35 remains inactive in this project.
 Server URL resolution uses `--server`, then `CASSOCIAL_SERVER_PRIMARY`, then
 `server.primary` in `cli.yml`,
-then the compiled official-site default when available. Token resolution uses
+then the compiled `OfficialSite` only when it is an HTTP(S) website URL rather
+than a recognized code-host URL or repository path. A help screen shows this
+default when it is available. With no default, interactive startup opens the
+server setup prompt and a noninteractive command requires an explicit server.
+Token resolution uses
 `--token`, `--token-file`,
 `CASSOCIAL_TOKEN`, `auth.token`, `auth.token_file`, and the default token file,
 in that order. A relative `auth.token_file` path is resolved beside `cli.yml`.
@@ -121,10 +127,14 @@ and other client errors do not trigger failover.
 Response format precedence is `--output`,
 `CASSOCIAL_OUTPUT_FORMAT`, `output.format` in `cli.yml`, then `table`.
 Supported formats are `table`, `json`, and `plain`.
-Color precedence is `--color`, `CASSOCIAL_OUTPUT_COLOR`, `output.color` in
-`cli.yml`, `NO_COLOR`, then terminal detection. The environment variable and
-`output.color` accept `auto`, `yes`, or `no`; boolean values are also accepted
-in the configuration file for compatibility with the shared binary setting.
+Color and emoji output require a TTY. A non-empty `NO_COLOR` always disables
+both, including when `--color=on` is passed. On `TERM=dumb`, configured color
+and all emoji output remain disabled; an explicit `--color=on` can restore ANSI
+color only. Otherwise color precedence is `--color`,
+`CASSOCIAL_OUTPUT_COLOR`, `output.color` in `cli.yml`, then terminal detection.
+Emoji precedence is `CASSOCIAL_OUTPUT_EMOJI`, `output.emoji` in `cli.yml`, then
+terminal detection. Both flags accept `auto` or Boolean values (`on`/`off`,
+`yes`/`no`, `1`/`0`, and `true`/`false`).
 `CASSOCIAL_DEBUG` overrides `debug` in `cli.yml`, and `--debug` takes
 precedence over both. The client reads no other `CASSOCIAL_*` variables.
 
@@ -142,6 +152,10 @@ invalid, the client saves it as the primary server. When `--token` is supplied
 and `auth.token` is empty, the client saves the token to `cli.yml`; a configured
 token is never overwritten by the flag. Both writes preserve other config
 values and keep Unix permissions at `0600`.
+If a creation made without a token returns an `owner_token`, the client saves it
+to `auth.token` in the active `cli.yml`, uses it for later requests, and reports
+the save path once on stderr. It removes the token from the displayed response
+and never replaces a configured token or a token supplied for that run.
 
 | Command | Purpose |
 |---------|---------|
