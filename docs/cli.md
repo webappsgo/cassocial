@@ -104,12 +104,14 @@ The client accepts `--help`, `--version`, `--color`, `--output`,
 `--user` supplies the default profile target when `profile` has no slug;
 `@name` is accepted for that user target. An organization prefix is rejected
 while PART 35 remains inactive in this project.
-Server URL resolution uses `--server`, then `CASSOCIAL_SERVER_PRIMARY`, then
-`server.primary` in `cli.yml`,
-then the compiled `OfficialSite` only when it is an HTTP(S) website URL rather
-than a recognized code-host URL or repository path. A help screen shows this
-default when it is available. With no default, interactive startup opens the
-server setup prompt and a noninteractive command requires an explicit server.
+Server URL resolution tries `--server`, `CASSOCIAL_SERVER_PRIMARY`, `DOMAIN`
+with optional `PORT`, `server.primary` in `cli.yml`, configured cluster nodes,
+then the compiled `OfficialSite`. Each candidate must return this project's
+discovery document from `/api/autodiscover`; a repository page or another
+service is skipped. A rejected explicit flag or environment value is an error.
+When no candidate passes, interactive use opens the setup wizard and
+noninteractive use fails with the addresses it tried. Help shows the embedded
+`OfficialSite` as a default when it is set; it is still checked before use.
 Token resolution uses
 `--token`, `--token-file`,
 `CASSOCIAL_TOKEN`, `auth.token`, `auth.token_file`, and the default token file,
