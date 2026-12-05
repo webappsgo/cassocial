@@ -1,7 +1,7 @@
 # Configuration
 
 Cassocial reads `{config_dir}/server.yml` and the ordered YAML files in
-`{config_dir}/yaml.d/`. `server.yml` holds node-specific settings; shared
+`{config_dir}/server.d/`. `server.yml` holds node-specific settings; shared
 application settings live in their owning area file. Command-line flags
 override environment variables, which override file values and defaults. The
 default API version is `v1`; the default administration path is
@@ -25,12 +25,18 @@ overrides.
 ## Drop-in configuration
 
 Keep node-specific values in `server.yml` and put other configuration areas in
-`{config_dir}/yaml.d/`. The server reads `.yml` and `.yaml` files in
+`{config_dir}/server.d/`. The server reads `.yml` and `.yaml` files in
 byte-wise filename order after `server.yml`; later files override earlier
 values. Nested maps merge by key, while a scalar or list replaces the earlier
 value. Environment variables and command-line flags retain higher precedence.
 
-The account area is stored in `{config_dir}/yaml.d/accounts.yml`. It owns
+On startup, the previous `{config_dir}/yaml.d/` directory is renamed to
+`server.d/` when `server.d/` does not already exist. If both directories exist,
+`server.d/` is used and `yaml.d/` is ignored with a warning. On a read-only
+configuration mount, the server reads `yaml.d/` as `server.d/` and logs a
+warning.
+
+The account area is stored in `{config_dir}/server.d/accounts.yml`. It owns
 `server.auth`, `server.users`, `server.session`, `server.admin`, and
 `server.admin_path`. For example, an operator can enable Regular User accounts
 and choose registration mode in this file:
@@ -54,7 +60,7 @@ setting as read-only and identifies the overriding file; edit the owning
 configuration file instead.
 
 For example, an operator can enable I2P in
-`{config_dir}/yaml.d/50-i2p.yml`:
+`{config_dir}/server.d/50-i2p.yml`:
 
 ```yaml
 server:
@@ -63,12 +69,12 @@ server:
 ```
 
 CLI release distribution and minimum-version settings belong in
-`{config_dir}/yaml.d/maintenance.yml`. The server reads CLI release files from
+`{config_dir}/server.d/maintenance.yml`. The server reads CLI release files from
 `{data_dir}/cli` by default; operators provision `version.txt`, `sha256.txt`,
 and the platform-named binaries from a release. Downloads are public by
 default. Set `require_auth: true` to require a bearer token.
 
-All `server.update.*` settings also belong in `yaml.d/maintenance.yml`; they
+All `server.update.*` settings also belong in `server.d/maintenance.yml`; they
 are shared across cluster nodes and are never written to node-local
 `server.yml`. The release channel can also be changed with
 `cassocial --update branch {stable|beta|devel}`.
@@ -83,7 +89,7 @@ server:
     cli_min_version: ""
 ```
 
-The onion address exposure policy belongs in `{config_dir}/yaml.d/tor.yml`:
+The onion address exposure policy belongs in `{config_dir}/server.d/tor.yml`:
 
 ```yaml
 server:
@@ -92,8 +98,9 @@ server:
     contact_email: ""
 ```
 
-The `yaml.d` directory must be mode `0700`; `server.yml`, `secrets.yml`, and
-each drop-in must be mode `0600`. The server corrects these modes at startup.
+The active drop-in directory must be mode `0700`; `server.yml`, `secrets.yml`,
+and each drop-in must be mode `0600`. The server corrects these modes at
+startup.
 Hidden files, backup files, non-YAML files, and subdirectories are ignored.
 
 ## Main settings
@@ -206,7 +213,7 @@ web:
     exempt_paths: []
 ```
 
-Announcements are stored in `{config_dir}/yaml.d/web.yml`. Each message has a
+Announcements are stored in `{config_dir}/server.d/web.yml`. Each message has a
 stable `id`, a `type` (`warning`, `info`, `error`, or `success`), a `title`, a
 `message`, ISO 8601 `start` and `end` timestamps, and a `dismissible` flag.
 Visitors see active messages in configuration order; dismissals are stored in
@@ -229,7 +236,7 @@ activate account and profile features. In that mode, `open` is the default
 registration mode; `private` disables public self-registration while allowing
 Server Admin invitations and direct account creation.
 
-These settings belong in `{config_dir}/yaml.d/accounts.yml` (see the
+These settings belong in `{config_dir}/server.d/accounts.yml` (see the
 [account area-file example](#drop-in-configuration)). The admin settings page
 can enable accounts and select either mode unless a different file owns the
 effective setting; externally overridden values are read-only in the page.
@@ -268,13 +275,13 @@ defaults and unknown keys are rejected.
 | `server.address`, `server.port` | Listen address and port; the generated port is selected from 64000–64999. |
 | `server.fqdn`, `server.mode`, `server.debug` | Public hostname, `production` or `development` mode, and debug setting. `DOMAIN` and `MODE` can override the corresponding values. |
 | `server.api_version` | API version segment; stored in node-local `server.yml`. |
-| `server.admin_path` | Server Admin URL path segment; stored in `yaml.d/accounts.yml`. |
-| `server.admin.email` | Private fallback recipient for Server Admin notices; stored in `yaml.d/accounts.yml`. |
-| `server.users.enabled` | Enable Regular User accounts and multi-user features; defaults to `false`; stored in `yaml.d/accounts.yml`. |
-| `server.users.registration.mode` | Public self-registration mode: `open` (default when multi-user mode is enabled) or `private`; stored in `yaml.d/accounts.yml`. |
-| `server.users.registration.require_email_verification` | Require email verification only when enabled and SMTP is working; otherwise addresses are auto-verified. Stored in `yaml.d/accounts.yml`. |
-| `server.users.registration.allowed_domains`, `.blocked_domains` | Domain allow-list and block-list for open registration; an empty allow-list permits every domain. Stored in `yaml.d/accounts.yml`. |
-| `server.users.registration.invite_expiration_days` | Validity period for user invite and activation links; defaults to seven days. Stored in `yaml.d/accounts.yml`. |
+| `server.admin_path` | Server Admin URL path segment; stored in `server.d/accounts.yml`. |
+| `server.admin.email` | Private fallback recipient for Server Admin notices; stored in `server.d/accounts.yml`. |
+| `server.users.enabled` | Enable Regular User accounts and multi-user features; defaults to `false`; stored in `server.d/accounts.yml`. |
+| `server.users.registration.mode` | Public self-registration mode: `open` (default when multi-user mode is enabled) or `private`; stored in `server.d/accounts.yml`. |
+| `server.users.registration.require_email_verification` | Require email verification only when enabled and SMTP is working; otherwise addresses are auto-verified. Stored in `server.d/accounts.yml`. |
+| `server.users.registration.allowed_domains`, `.blocked_domains` | Domain allow-list and block-list for open registration; an empty allow-list permits every domain. Stored in `server.d/accounts.yml`. |
+| `server.users.registration.invite_expiration_days` | Validity period for user invite and activation links; defaults to seven days. Stored in `server.d/accounts.yml`. |
 | `server.baseurl` | URL path prefix for the installation, such as `/myproject`; defaults to `/`. Trusted reverse-proxy prefix headers take precedence per request. |
 | `server.trusted_proxies.additional`, `server.trusted_proxies.client_ip_header` | Explicit trusted proxy addresses/CIDRs and the forwarding header policy (`auto` or a supported header name). |
 | `server.healthz.root.enabled` | Mount `/healthz` as a direct alias of `/server/healthz`; disabled by default. |
@@ -292,8 +299,8 @@ defaults and unknown keys are rejected.
 | `server.privacy.cookies.*` | Named cookie categories with `enabled`, `description`, and sold/not-sold analytics suffix values. Essential cookies are always enabled. |
 | `server.privacy.third_party.services` | Third-party service disclosures; each item has `name`, `purpose`, `data_sent`, and an HTTPS `policy_url`. |
 | `server.branding.content.{header,about,privacy,footer,terms}` | Optional operator page content as `format` plus a string or language map under `body`; saved from the Server Admin Pages editor, except header/footer which have dedicated editors. Header/footer accept HTML only. About, Privacy, and Terms accept Markdown, HTML, or plain text; legacy scalar entries are read as Markdown. |
-| `server.compliance.gdpr`, `.ccpa`, `.hipaa`, `.soc2`, `.pci_dss`, `.iso27001`, `.fedramp`, `.lgpd`, `.pipeda`, `.appi`, `.pdpa` | Compliance standards stored in `yaml.d/privacy.yml`; all default to `false`. Enabling any standard requires encrypted backups. |
-| `server.tracking.type`, `.id`, `.url` | Consent-gated analytics provider settings stored in `yaml.d/privacy.yml`. Supported providers are `google`, `matomo`, `piwik`, `owa`, `fathom`, `plausible`, `umami`, `simple`, and `cloudflare`; empty or `none` disables tracking. Matomo, Piwik, OWA, and Umami require a URL; Fathom and Plausible allow an optional URL. |
+| `server.compliance.gdpr`, `.ccpa`, `.hipaa`, `.soc2`, `.pci_dss`, `.iso27001`, `.fedramp`, `.lgpd`, `.pipeda`, `.appi`, `.pdpa` | Compliance standards stored in `server.d/privacy.yml`; all default to `false`. Enabling any standard requires encrypted backups. |
+| `server.tracking.type`, `.id`, `.url` | Consent-gated analytics provider settings stored in `server.d/privacy.yml`. Supported providers are `google`, `matomo`, `piwik`, `owa`, `fathom`, `plausible`, `umami`, `simple`, and `cloudflare`; empty or `none` disables tracking. Matomo, Piwik, OWA, and Umami require a URL; Fathom and Plausible allow an optional URL. |
 | `server.security.reports.retention_days` | Retention period for security reports. |
 | `server.security.encryption_key`, `.encryption_key_version` | Managed encryption key metadata. The application provisions and rotates this key; operators should not set or copy key material manually. |
 | `server.security.allowlist` | Trusted IP/CIDR entries, each with `cidr` and a required `description`. |
@@ -302,8 +309,8 @@ defaults and unknown keys are rejected.
 | `server.geoip.deny_countries`, `.allow_countries`, `.presets` | Always-active local GeoIP lookups and ISO 3166-1 alpha-2 country filtering. Dataset refresh is controlled separately by the `geoip_update` scheduler task. An allow-list takes precedence over a deny-list. |
 | `server.i2p.enabled`, `.expose`, `.binary`, `.sam_address`, `.virtual_port`, `.inbound_length`, `.outbound_length`, `.inbound_quantity`, `.outbound_quantity`, `.signature_type`, `.bootstrap_timeout` | I2P provider, SAM bridge, tunnel, and bootstrap settings. The generated container default enables I2P; bare-metal defaults disable it. |
 | `server.tor.expose`, `.contact_email` | Opt in to publishing the running onion address through autodiscovery; Tor contact email is shown only on Tor responses. Both default to empty/false. |
-| `server.update.cli_min_version`, `.agent_min_version` | Minimum client versions included in autodiscovery responses when configured. Stored in the shared `{config_dir}/yaml.d/maintenance.yml` area file. |
-| `server.update.branch`, `.auto_install`, `.defer_days` | Server release channel (`stable`, `beta`, or `devel`; aliases normalize to `devel`), scheduled auto-install toggle (off by default), and stable/beta release age gate (0–365 days; scheduled checks only). Manual checks bypass deferral. Stored in the shared `{config_dir}/yaml.d/maintenance.yml` area file. |
+| `server.update.cli_min_version`, `.agent_min_version` | Minimum client versions included in autodiscovery responses when configured. Stored in the shared `{config_dir}/server.d/maintenance.yml` area file. |
+| `server.update.branch`, `.auto_install`, `.defer_days` | Server release channel (`stable`, `beta`, or `devel`; aliases normalize to `devel`), scheduled auto-install toggle (off by default), and stable/beta release age gate (0–365 days; scheduled checks only). Manual checks bypass deferral. Stored in the shared `{config_dir}/server.d/maintenance.yml` area file. |
 | `cli.binary_download.dir`, `.require_auth` | Operator-provisioned CLI release directory and whether downloads require a bearer token; default directory is `{data_dir}/cli`, downloads are public by default. |
 | `server.backup.retention.max_backups`, `.keep_weekly`, `.keep_monthly`, `.keep_yearly`, `.max_total_size` | Full-backup retention and storage cap. The size cap accepts bytes or a percentage of the backup volume. |
 | `server.backup.encryption.enabled` | Backup encryption state. The password is held in the protected secret store and is not a YAML value. |
@@ -338,7 +345,7 @@ version, button labels, and the optional preferences link. The policy version
 is recorded with account consent history and compliance audit events. The
 signed-in `/users/consents` page shows the account's append-only history.
 
-Analytics settings belong in `{config_dir}/yaml.d/privacy.yml`, alongside the
+Analytics settings belong in `{config_dir}/server.d/privacy.yml`, alongside the
 privacy disclosures. The provider is disabled by default. Example for a
 self-hosted Matomo instance:
 

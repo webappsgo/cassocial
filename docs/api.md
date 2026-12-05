@@ -79,6 +79,10 @@ Health output never includes credentials, private addresses, filesystem paths,
 or provider error details. The optional root alias is enabled with
 `server.healthz.root.enabled: true`.
 
+During maintenance, the health response includes the reason, operator-facing
+message, start time, and self-healing state. The server-rendered health page
+shows those values and the last and next recovery attempt times when present.
+
 The JSON feature flags `features.multi_user` and `features.organizations` are
 booleans. Multi-User reflects `server.users.enabled`; Organizations remains
 false unless the optional Organizations feature is configured. Machine-readable
@@ -97,7 +101,7 @@ yet.
 | `GET` | `/cli/binaries/{filename}` | None by default; optional bearer token | Streams a platform CLI binary only when its SHA-256 matches the operator-provisioned release manifest. |
 
 CLI files are read from `{data_dir}/cli` by default. See
-[Configuration](configuration.md) for the `yaml.d/maintenance.yml` settings.
+[Configuration](configuration.md) for the `server.d/maintenance.yml` settings.
 
 ## Authentication
 

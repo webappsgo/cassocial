@@ -72,7 +72,7 @@ settings include form availability, recipient address, CAPTCHA provider,
 success message, and a test message sent to the configured contact recipient.
 
 Account settings (`server.users`, `server.admin`, and `server.admin_path`) are
-owned by `{config_dir}/yaml.d/accounts.yml`. The Settings page writes these
+owned by `{config_dir}/server.d/accounts.yml`. The Settings page writes these
 values to their owning file. If a later drop-in or another configuration file
 overrides a value, the page identifies that file and makes the control
 read-only; edit the overriding file to change it.

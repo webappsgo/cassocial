@@ -9,7 +9,7 @@ only when `server.users.registration.require_email_verification` is `true` and
 SMTP is working. If verification is disabled or SMTP is unavailable, email
 addresses are auto-verified. There is no admin-approval step in the
 registration flow. The account settings live in
-`{config_dir}/yaml.d/accounts.yml`.
+`{config_dir}/server.d/accounts.yml`.
 
 ## Sign in and dashboard
 
