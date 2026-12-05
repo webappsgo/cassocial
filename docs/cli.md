@@ -83,8 +83,9 @@ With no command, `display.mode: auto` opens the Bubble Tea interface when
 stdin and stdout are interactive terminals. Use the filter input to search
 available actions, `↑`/`↓` to move, `Enter` to select, `?` for help, and `q` or
 `Ctrl+C` to quit. If no valid server is configured, the client first opens a
-setup screen to enter a server URL, test its health endpoint, and save it to
-`cli.yml`. Required action values are prompted after the menu closes.
+setup screen to enter a server URL, verify its project identity through
+`/api/autodiscover`, and save it to `cli.yml`. Required action values are
+prompted after the menu closes.
 Set `display.mode: tui` to require the TUI, or `display.mode: gui` to receive a
 `gui_unavailable` error because native GUI support is not built in. Set
 `tui.enabled: false` in `cli.yml` to keep command-only behavior. The TUI
@@ -96,7 +97,9 @@ Version and help are flags (`--version`/`-v`, `--help`/`-h`), not commands.
 The version output uses the running binary name and includes the version,
 short commit, build date, Go version, and OS/architecture.
 The TUI prints the shared startup banner when it opens and uses the same lines
-in its header; one-shot commands do not print a startup banner.
+in its header; when an account token is signed in, the banner includes that
+account's username. The `--user` profile target is not treated as the signed-in
+account. One-shot commands do not print a startup banner.
 
 The client accepts `--help`, `--version`, `--color`, `--output`,
 `--lang`, `--debug`, `--shell`, `--server`, `--token`, `--token-file`,

@@ -85,6 +85,10 @@ false unless the optional Organizations feature is configured. Machine-readable
 dotted text prints `true` or `false`, matching JSON. Human-readable health text
 and the HTML page use translated `enabled` or `disabled` labels.
 
+The JSON `features.cache.fallback` flag is present and `false` in the current
+build. External cache configuration and fallback behavior are not implemented
+yet.
+
 ## Autodiscovery and CLI downloads
 
 | Method | Path | Authentication | Description |
