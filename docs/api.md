@@ -101,7 +101,8 @@ yet.
 | `GET` | `/cli/binaries/{filename}` | None by default; optional bearer token | Streams a platform CLI binary only when its SHA-256 matches the operator-provisioned release manifest. |
 
 CLI files are read from `{data_dir}/cli` by default. See
-[Configuration](configuration.md) for the `server.d/maintenance.yml` settings.
+[Configuration](configuration.md) for the maintenance settings and their
+effective configuration source.
 
 ## Authentication
 

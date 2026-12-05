@@ -8,8 +8,8 @@ public self-registration defaults to `open`; the operator can set the mode to
 only when `server.users.registration.require_email_verification` is `true` and
 SMTP is working. If verification is disabled or SMTP is unavailable, email
 addresses are auto-verified. There is no admin-approval step in the
-registration flow. The account settings live in
-`{config_dir}/server.d/accounts.yml`.
+registration flow. Account settings live in `server.yml` by default; an
+operator may override them in a `server.d/` drop-in.
 
 ## Sign in and dashboard
 
