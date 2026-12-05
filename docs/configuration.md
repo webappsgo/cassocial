@@ -442,6 +442,11 @@ every start and override file values. `CONFIG_DIR`, `DATA_DIR`, `CACHE_DIR`,
 `LOG_DIR`, `DATABASE_DIR`, and `BACKUP_DIR` locate runtime files. `PORT`,
 `LISTEN`, `DOMAIN`, `MODE`, `DEBUG`, `PID_FILE`, `TZ`, `NO_COLOR`, and `TERM`
 are runtime settings. They are not written to configuration files.
+`CASSOCIAL_OUTPUT_COLOR` and `CASSOCIAL_OUTPUT_EMOJI` control server output
+preferences and take precedence over `server.output.color` and
+`server.output.emoji`. Output styling requires a TTY. A non-empty `NO_COLOR`
+always disables color and emoji; `TERM=dumb` blocks configured color and all
+emoji, while `--color=on` may enable ANSI color alone.
 
 Initialization variables are read only when `server.yml` does not yet exist.
 They seed the initial configuration; later changes have no effect. Change

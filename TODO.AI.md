@@ -55,7 +55,7 @@ AI.md template itself belong only in the parent `TODO.SERVER.md`.
 ## Client
 
 - [ ] Implement the updated shared startup banner contract: one `src/common/banner` renderer for server and CLI, no ASCII art or logos, width/TTY/color rules, single locked write, resize-aware width, correct server first-run line and CLI-only interactive banner/TUI header; add renderer and startup tests. Agent banner applies only if PART 33 enables an agent.
-- [ ] Complete required PART 33 CLI behavior: protected cross-platform `cli.yml`, token login and revocation, command coverage, output formats and exit codes, TUI, API-version discovery, cluster failover, verified self-update, embedded `OfficialSite` website default resolution, and durable owner-token capture/persistence without overwriting explicit credentials.
+- [ ] Complete required PART 33 CLI behavior: protected cross-platform `cli.yml`, token login and revocation, command coverage, output formats and exit codes, TUI, API-version discovery, cluster failover, verified self-update, and durable owner-token capture/persistence without overwriting explicit credentials. Resolve servers in AI.md priority order (`--server`, project environment, `DOMAIN`/`PORT`, `server.primary`, cluster nodes, embedded `OfficialSite`), require project-matching `/api/autodiscover` for every candidate, and open the checked setup wizard when interactive resolution fails.
 - [ ] Keep client routes and command coverage aligned with the IDEA.md API inventory and generated API contract.
 
 ## Build, operations, and CI
