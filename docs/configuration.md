@@ -31,6 +31,22 @@ filename order after `server.yml`; later files override earlier values. Nested
 maps merge by key, while a scalar or list replaces the earlier value. The
 server never creates area drop-ins or moves a setting between files.
 
+## Precedence
+
+Values are applied from lowest to highest priority: built-in defaults,
+`server.yml`, `server.d/` files in byte-wise filename order,
+`server.d/cluster.yml` in Cluster Mode, `secrets.yml`, every-start environment
+variables, then command-line flags. Maps merge recursively by key; a scalar or
+list replaces the lower value. A missing or `null` value does not override a
+lower layer. Empty values behave like missing unless the setting explicitly
+defines empty as meaningful. Invalid values are ignored with a warning that
+names the file and key.
+
+For example, `server.yml` may set `server.port: 64400`, a later drop-in may set
+`server.port: 64401`, and `PORT=64402` wins at runtime. A command-line port flag
+wins over all three. Removing the environment variable exposes the drop-in
+value again.
+
 On startup, the previous `{config_dir}/yaml.d/` directory is renamed to
 `server.d/` when `server.d/` does not already exist. If both directories exist,
 `server.d/` is used and `yaml.d/` is ignored with a warning. On a read-only
@@ -106,10 +122,10 @@ Hidden files, backup files, non-YAML files, and subdirectories are ignored.
 
 ## Main settings
 
-The following shows a merged view of canonical SMTP, network-security, and web
-settings; it is not a single-file template. Store each section in its owning
-area file as described above. See the complete setting reference below for
-every supported key.
+The following shows an illustrative merged view of canonical SMTP,
+network-security, and web settings; it is not a complete file template. Store
+base values in `server.yml` and operator overrides in drop-ins. See the setting
+reference below for supported keys.
 
 ```yaml
 server:
