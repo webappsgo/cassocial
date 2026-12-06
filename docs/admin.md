@@ -89,15 +89,20 @@ archive. Optional SSL files and other data-directory files can be included with
 `--include-ssl` and `--include-data`.
 
 Use the **Test a backup** form on `/server/{admin_path}/backup` to verify the
-newest full backup or choose another archive. Enter the backup password for an
-encrypted archive. Verification checks the archive, manifest, checksums,
-SQLite integrity, and an incremental's base without installing backup contents
-into live data directories.
+default restore set or choose one archive. The default set is the newest full
+backup by its UTC date in the filename plus the present daily and hourly
+incrementals; a named archive tests only that archive and its base, when it is
+incremental. Enter one password when any selected archive is encrypted. The
+report shows decryption, manifest, extraction, database, PGP keypair, and
+per-file SHA-256 results without installing backup contents into live data.
+The same form posts to `/server/{admin_path}/backup/test`.
 
-From the CLI, run `cassocial --maintenance backup test` to verify the newest
-full backup, or name a full or incremental archive with
-`cassocial --maintenance backup test <file>`. Encrypted archives prompt for the
-backup password; use `--password <value>` for non-interactive operation.
+From the CLI, run `cassocial --maintenance backup test` to verify the default
+restore set, or name one full or incremental archive with
+`cassocial --maintenance backup test <file>`. Encrypted archives use
+`CASSOCIAL_BACKUP_PASSWORD` when it is set and otherwise prompt interactively;
+the command has no password flag. The CLI reports archive checks and each
+content file's result.
 
 To restore while the server is running, use the **Restore backup** form on
 `/server/{admin_path}/backup`. Select an archive, enter its password when it is

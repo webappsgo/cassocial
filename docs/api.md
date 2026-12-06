@@ -336,6 +336,7 @@ token. The currently mounted API includes:
 - `GET /settings` and `PUT /settings`
 - `POST /restart` with `{ "confirm": "RESTART" }` requests a supervised restart and returns `202`; without a supported supervisor it returns `409 NO_SUPERVISOR`.
 - `GET /backup`, `POST /backup`, `GET /backup/{id}`, `DELETE /backup/{id}`, and `GET /backup/{id}/download`
+- `POST /backup/test` accepts optional `backup_file` and `password` fields. Without a filename it verifies the newest dated full backup and any present daily/hourly incrementals; with a filename it verifies that archive only, including its base when incremental. Encrypted selections require one password for the run. The response reports each archive check and each content file's SHA-256 result without modifying live data.
 - `POST /backup/restore` accepts `backup_file`, `confirm` (`RESTORE`), and an optional `password`; it verifies the archive before queueing a live restore and returns `202 Accepted`. Encrypted archives require `password`. The server enters maintenance mode, drains requests, restores the backup, and exits with the restart-required status so its supervisor can start it again.
 - `POST /services/import` and `POST /cache/clear`
 - `GET /email/config`, `PUT /email/config`, and `POST /email/test`
