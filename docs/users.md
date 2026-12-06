@@ -16,11 +16,11 @@ operator may override them in a `server.d/` drop-in.
 Use `/server/auth/register` to create an account when `server.users.enabled` is
 true and `server.users.registration.mode` is `open`, or use
 `/server/auth/login` to sign in. In `private` mode, existing users can still
-sign in, while public registration is disabled. Server Admin invite and
-direct-create onboarding are specified for this project but are not yet
-available. The dashboard at `/users/` lists profiles owned by the signed-in
-account. Browser pages are server-rendered and their core forms work without
-JavaScript.
+sign in, while public registration is disabled. Server Admin invitations are
+available from the administrator panel; administrator direct-create onboarding
+is not available. The dashboard at `/users/` lists profiles owned by the
+signed-in account. Browser pages are server-rendered and their core forms work
+without JavaScript.
 
 ## Profiles and links
 
@@ -45,9 +45,18 @@ submitted values before saving changes.
 |------|---------|
 | `/users/settings` | Account settings |
 | `/users/settings/privacy` | Profile visibility and privacy choices |
+| `/users/settings/email` | Manage the verified account email and optional notification email |
+| `/users/settings/email/account` | Submit an account email change with the current password and required second factor |
+| `/users/settings/email/notification` | Submit a notification email change with the current password |
+| `/users/settings/email/notification/remove` | Remove the optional notification email |
+| `/users/settings/email/use-account` | Use the account email for notifications |
+| `/server/auth/verify/{token}` | Confirm an email change after reviewing the address and submitting the CSRF-protected form |
 | `/users/settings/notifications` | Notification preferences |
 | `/users/settings/appearance` | Appearance preferences |
 | `/users/consents` | Update account consent choices and read append-only consent history |
+| `/users/data/export` | Request an export or account deletion and review request status |
+| `/users/data/export/{id}` | Download the authenticated user's ready export |
+| `/users/data/requests/{request_id}/status` | Submit the one-time capability to view a terminal deletion result |
 | `/users/notifications` | Notification history and read actions |
 | `/users/tokens` | Create, rotate, and revoke API tokens |
 | `/users/security` | Register, name, and revoke passkeys; save one-time recovery keys |
@@ -59,7 +68,22 @@ separate WebUI and email choices; required security events stay enabled and
 are not stored as user overrides. Email preferences apply only to events that
 have an email template, and delivery still depends on working SMTP. Session
 expiry, API token creation/revocation, and recovery-key use are WebUI events.
-Email verification messages belong to the account-verification flow.
+Account email changes require the current password and, when two-factor
+authentication is enabled, a current authenticator code. Notification email
+changes require the current password. When email verification is enabled and
+SMTP is available, the new address remains pending until its one-time link is
+confirmed. Opening the link only displays a confirmation form; the CSRF-
+protected submission applies the change. Without active email verification,
+the address change is applied immediately. Removing the optional notification
+email makes notifications use the account email. The email settings page and
+verification flow work without JavaScript.
+
+Data export and account deletion require the current password and, when
+multi-factor authentication is enabled, one fresh authenticator code or
+recovery key. Deletion has a 24-hour cooling-off period and can be cancelled
+while queued. The deletion request displays its status capability once; save
+it privately and submit it on the status page. The capability is never placed
+in a URL.
 
 Notification history is retained for 30 days and capped at 100 entries per
 account. The header bell and `/users/notifications` page show the stored

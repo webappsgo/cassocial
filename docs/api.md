@@ -124,6 +124,10 @@ token in the JSON body of the `POST` endpoint below.
 | `POST` | `/api/{api_version}/server/auth/login` | Sign in a Server Admin or Regular User |
 | `POST` | `/api/{api_version}/server/auth/login/2fa` | Complete a second-factor challenge |
 | `POST` | `/api/{api_version}/server/auth/register` | Register a Regular User when multi-user mode is enabled and registration mode is `open`; unavailable in `private` mode |
+| `GET` | `/api/{api_version}/server/auth/invite/user/{token}` | Validate a user invitation and return its fixed username; invalid or unavailable codes return the generic `404` response |
+| `POST` | `/api/{api_version}/server/auth/invite/user/{token}` | Accept a user invitation with `{ "email", "password" }`; creates the invited username atomically and returns a masked email and account status |
+| `GET` | `/api/{api_version}/server/auth/invite/server/{token}` | Validate a Server Admin invitation; invalid or unavailable codes return the generic `404` response |
+| `POST` | `/api/{api_version}/server/auth/invite/server/{token}` | Accept a Server Admin invitation with `{ "username", "email", "password" }` |
 | `POST` | `/api/{api_version}/server/auth/forgot-password` | Request password recovery |
 | `POST` | `/api/{api_version}/server/auth/reset-password` | Set a password using a recovery token |
 | `POST` | `/api/{api_version}/server/auth/verify` | Verify an email address with `{ "token": "…" }` |
@@ -155,7 +159,7 @@ cookie does not authorize API requests.
 | `GET`, `POST` | `/api/{api_version}/users/profiles` | Regular User | List or create profiles owned by the caller |
 | `GET`, `PATCH`, `DELETE` | `/api/{api_version}/users/profiles/{profile_id}` | Regular User | Read or update an owned profile; DELETE returns `204` |
 | `POST` | `/api/{api_version}/users/profiles/{id}/duplicate` | Regular User | Duplicate an owned profile |
-| `GET` | `/api/{api_version}/users/profiles/{id}/qr` | Regular User | Generate a QR image for an owned profile; accepts the documented `format` and `size` options |
+| `GET` | `/api/{api_version}/users/profiles/{id}/qr` | Regular User | Generate a QR image for an owned profile; uses its verified custom domain or the validated request origin, returns `503` when neither resolves, and accepts the documented `format` and `size` options |
 | `POST` | `/api/{api_version}/users/profiles/{id}/verify-domain` | Regular User | Verify ownership of a custom domain for an owned profile |
 | `GET`, `POST` | `/api/{api_version}/users/profiles/{profile_id}/links` | Regular User | List or add links to an owned profile |
 | `POST` | `/api/{api_version}/users/profiles/{profile_id}/links/order` | Regular User | Reorder links for an owned profile |
@@ -187,11 +191,16 @@ cookie does not authorize API requests.
 | `POST` | `/api/{api_version}/users/security/recovery-keys/ack` | Regular User | Acknowledge saved recovery keys and activate the pending passkey |
 | `POST` | `/api/{api_version}/users/reauthenticate` | Regular User | Verify the current account password and any required second factor |
 | `POST` | `/api/{api_version}/users/reauthenticate/passkey/challenge` | Regular User | Start passkey reauthentication |
+| `POST` | `/api/{api_version}/users/data/export` | Regular User | Queue an export request using fresh reauthentication bound to the current session or token |
+| `GET`, `HEAD` | `/api/{api_version}/users/data/export/{export_id}` | Regular User | Download an owned ready export; HEAD returns headers only |
+| `GET` | `/api/{api_version}/users/data/requests/{request_id}` | Regular User | Read an owned export or deletion request; other users receive 404 |
+| `POST` | `/api/{api_version}/users/data/delete` | Regular User | Queue account deletion with `confirm: true` and fresh reauthentication bound to the current session or token; returns a one-time status capability |
+| `POST` | `/api/{api_version}/users/data/delete/{request_id}/cancel` | Regular User | Cancel a queued deletion with fresh reauthentication bound to the current session or token |
 | `GET` | `/api/{api_version}/users/{username}` | Optional | Read a public account profile; private accounts return 404 to other callers |
 | `GET` | `/api/{api_version}/users/{username}.txt` | Optional | Read the same public account profile as plain text |
 | `GET` | `/api/{api_version}/profiles/{slug}` | Optional | Read public display fields (`slug`, `display_name`, `bio`, `avatar_url`, `header_image_url`, and `show_usernames`); private profiles return 404 to other users |
 | `GET` | `/api/{api_version}/profiles/{slug}/links` | Optional | Read active public card fields (`title`, `username`, `url`, icon/colors, and display order); owner IDs, service IDs, and analytics counters are omitted |
-| `GET` | `/api/{api_version}/profiles/{slug}/qr` | Optional | Generate a profile QR image; accepts `format=png` (default) or `format=svg`, and `size=128`, `256` (default), `512`, or `1024` |
+| `GET` | `/api/{api_version}/profiles/{slug}/qr` | Optional | Generate a profile QR image; uses its verified custom domain or the validated request origin, returns `503` when neither resolves, and accepts `format=png` (default) or `format=svg`, and `size=128`, `256` (default), `512`, or `1024` |
 | `GET` | `/api/{api_version}/services` | None | List the service catalog |
 | `GET` | `/api/{api_version}/services/search` | None | Search the service catalog |
 | `GET` | `/api/{api_version}/services/categories` | None | List service categories |
@@ -218,6 +227,25 @@ as an append-only history row. The import endpoint records the authenticated
 user's assertion about the current browser cookie and does not authenticate the
 cookie itself. The server-rendered `/users/consents` page provides the same
 controls without JavaScript.
+
+Privacy requests consume the fresh, server-side reauthentication proof bound to
+the current authenticated session or token; the proof handle is never returned
+to clients. `POST /api/{api_version}/users/reauthenticate` returns only
+`verified` and `expires_at`. Export and deletion requests return `202` with a
+`request_id` and `status_url`; deletion additionally requires `confirm: true`
+and returns a one-time `status_capability`. Cancellation also requires fresh
+reauthentication. Request state is visible only to its owner;
+another account receives the same `404` as an unknown request.
+
+The signed-in `/users/data/export` page provides server-rendered export and
+deletion forms. A terminal deletion result is checked at
+`/users/data/requests/{request_id}/status`; its form submits the one-time
+capability in the request body and never places it in the URL.
+
+Ready export files are downloaded from `/users/data/export/{id}` or
+`/api/{api_version}/users/data/export/{export_id}`. Both routes are
+owner-scoped, return only ready unexpired exports, and send private no-store
+headers.
 
 The public short-link redirect is `GET /s/{code}`. The click redirect is
 `GET /links/{id}/click`.
@@ -299,7 +327,11 @@ Server Admin endpoints use
 `/api/{api_version}/server/{admin_path}/...` and require an `adm_` bearer
 token. The currently mounted API includes:
 
-- `GET /users`, `GET /users/{id}`, `PUT /users/{id}`, and `DELETE /users/{id}`
+- `GET /users` lists Regular Users. `POST /users` creates an account from `{ "username", "email", "role" }`; role defaults to `user` and accepts `admin`, `moderator`, or `user`. The response masks the email and reports `pending_activation` with `delivery` set to `sent` or `unavailable`.
+- `GET /roles`, `POST /roles`, `GET /roles/{id}`, `PATCH /roles/{id}`, and `DELETE /roles/{id}` manage Regular User roles. Custom role deletion requires `{ "replacement_role_id": <id> }` and reassigns users in one transaction. Built-in roles are immutable; invalid permissions or IDs return `422`, duplicate names return `409`, and attempts to change built-ins return `403`.
+- Account creation requires a configured public activation origin before it writes anything. When SMTP is unavailable or delivery fails, the response includes a one-use activation URL that expires after 24 hours. With successful delivery, `activation_url` is `null`. Password setup happens at `/server/auth/activate/{token}`; a GET displays the form without consuming the token, and a POST sets the password and activates the account atomically.
+- `GET /users/invites`, `POST /users/invites`, `GET /users/invites/{id}`, and `DELETE /users/invites/{id}` manage Regular User invitations. Creation binds the selected username, defaults to one use and the configured invite lifetime, and returns the raw code once.
+- `POST /admins/invite` creates an anonymous Server Admin invitation. `GET /admins/invites` and `DELETE /admins/invites/{id}` are scoped to invitations created by the caller. Creation returns the one-time invite URL; `max_uses: 0` allows unlimited uses.
 - `GET /stats`
 - `GET /settings` and `PUT /settings`
 - `POST /restart` with `{ "confirm": "RESTART" }` requests a supervised restart and returns `202`; without a supported supervisor it returns `409 NO_SUPERVISOR`.

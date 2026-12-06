@@ -8,6 +8,12 @@ the file that currently supplies it. Command-line flags override every-start
 environment variables, which override files and built-in defaults. The default
 API version is `v1`; the default administration path is `administration`.
 
+Set `server.public_origin` to an absolute HTTPS origin when the deployment's
+public URL cannot be derived from `DOMAIN`. This value is used for account
+activation links and must not include a path, query, fragment, or credentials.
+On first run, `PUBLIC_ORIGIN` seeds this setting; after `server.yml` exists,
+change the setting in configuration instead.
+
 ## Paths
 
 On Linux and BSD, system installs use `/etc/casapps/cassocial` for
@@ -104,6 +110,28 @@ terminal output. They always override file values and are never saved:
 | `PORT`, `LISTEN`, `DOMAIN`, `HOSTNAME`, `MODE`, `DEBUG`, `PID_FILE`, `TZ` | Listener, hostname, mode, process, and timezone settings. `HOSTNAME` is a runtime-provided fallback. |
 | `CASSOCIAL_OUTPUT_COLOR`, `CASSOCIAL_OUTPUT_EMOJI`, `NO_COLOR`, `TERM` | Terminal output preferences and terminal capability. |
 
+### Public host and generated URLs
+
+`DOMAIN` accepts one host or a comma-separated list. The first valid entry is
+the primary public host; invalid entries are skipped with one startup warning.
+Production names must be DNS names with a recognized public suffix; IP literals,
+single-label hosts, and local names are rejected. Development mode also accepts
+`localhost`, the exact project name, `dev.local`, `app.test`, and
+`staging.internal`; IP literals and other single-label names remain invalid.
+For request URLs, forwarded host headers are honored
+only when the connecting peer is a trusted proxy. Otherwise the request `Host`
+is used only when it is valid and allowed by `DOMAIN`; a host that fails this
+check falls back to the first configured domain. With no `DOMAIN`, a valid
+request host can be used.
+
+When there is no request context, host resolution checks `DOMAIN`, the operating
+system hostname, the runtime-provided `HOSTNAME`, public IPv6, then public IPv4.
+Loopback, private, link-local, and app-managed `.onion`, `.i2p`, and `.exit`
+hosts are not public `DOMAIN` values. If no host resolves, the server logs one
+warning and leaves generated public URLs empty instead of guessing `localhost`.
+`server.fqdn` records the detected host for operator reference; it does not
+override these URL rules.
+
 Initialization variables are read only when `server.yml` does not exist. They
 seed the first configuration and later changes have no effect:
 
@@ -160,6 +188,12 @@ registration mode in `server.yml`:
 server:
   users:
     enabled: true
+    username_blocklist_extra: []
+    roles:
+      available: [admin, moderator, user, readonly]
+      default: user
+      permissions:
+        readonly: [read]
     registration:
       mode: open
       require_email_verification: true
@@ -231,6 +265,7 @@ server:
   address: "0.0.0.0"
   port: 64500
   fqdn: "YOUR_SERVER_HOSTNAME"
+  public_origin: "https://social.example.com"
   mode: production
   api_version: v1
   baseurl: /
@@ -360,18 +395,31 @@ effective setting; externally overridden values are read-only in the page.
 server:
   users:
     enabled: true
+    username_blocklist_extra: []
     registration:
       mode: open
       require_email_verification: true
       allowed_domains: []
       blocked_domains: []
-      invite_expiration_days: 7
+      invite_expiration: 7d
 ```
 
 When open registration is active, `allowed_domains` restricts email domains;
 an empty list permits all domains. `blocked_domains` excludes specific
-domains. User invite and activation links default to seven days; configure
-`invite_expiration_days` to change that validity period.
+domains. User invitation links default to seven days; configure
+`invite_expiration` as `1h`, `6h`, `24h`, `48h`, or `7d` to change that period.
+Direct admin-created account activation links expire after exactly 24 hours.
+`username_blocklist_extra` adds exact normalized username blocks after the
+built-in regular-user blocklist; it does not replace the shared reserved-name
+rules.
+
+The immutable built-in roles are `admin`, `moderator`, and `user`. Custom role
+names must be unique lowercase slugs and must define a permission list using
+only `read`, `write`, `delete`, and `moderate`. The selected default must be in
+`available`. Configuration seeds custom roles once; role edits made in the
+admin UI or API persist in the database and are not overwritten on restart.
+Built-in role permissions cannot be changed. The `admin` Regular User role does
+not grant Server Admin access.
 
 Email verification is required only when
 `server.users.registration.require_email_verification` is `true` and SMTP is
@@ -389,7 +437,7 @@ are ignored with a warning.
 | YAML path | Purpose and behavior |
 |-----------|----------------------|
 | `server.address`, `server.port` | Listen address and port; the generated port is selected from 64000–64999. |
-| `server.fqdn`, `server.mode`, `server.debug` | Public hostname, `production` or `development` mode, and debug setting. `DOMAIN` and `MODE` can override the corresponding values. |
+| `server.fqdn`, `server.mode`, `server.debug` | Detected hostname for operator reference, `production`, `development`, or explicit `debug` mode, and debug setting. `DOMAIN` selects the public host; `MODE` selects the run mode. |
 | `server.api_version` | API version segment; stored in node-local `server.yml`. |
 | `server.admin_path` | Server Admin URL path segment; stored in `server.yml` unless an operator drop-in supplies it. |
 | `server.admin.email` | Private fallback recipient for Server Admin notices; stored in `server.yml` unless an operator drop-in supplies it. |
@@ -397,8 +445,8 @@ are ignored with a warning.
 | `server.users.registration.mode` | Public self-registration mode: `open` (default when multi-user mode is enabled) or `private`. |
 | `server.users.registration.require_email_verification` | Require email verification only when enabled and SMTP is working; otherwise addresses are auto-verified. |
 | `server.users.registration.allowed_domains`, `.blocked_domains` | Domain allow-list and block-list for open registration; an empty allow-list permits every domain. |
-| `server.users.registration.invite_expiration_days` | Validity period for user invite and activation links; defaults to seven days. |
-| `server.baseurl` | URL path prefix for the installation, such as `/myproject`; defaults to `/`. Trusted reverse-proxy prefix headers take precedence per request. |
+| `server.users.registration.invite_expiration` | User invite lifetime: `1h`, `6h`, `24h`, `48h`, or `7d`; defaults to `7d`. |
+| `server.baseurl` | URL path prefix for the installation, such as `/myproject`; defaults to `/` and appears in startup URLs. Trusted reverse-proxy prefix headers take precedence per request. |
 | `server.trusted_proxies.additional`, `server.trusted_proxies.client_ip_header` | Explicit trusted proxy addresses/CIDRs and the forwarding header policy (`auto` or a supported header name). |
 | `server.healthz.root.enabled` | Mount `/healthz` as a direct alias of `/server/healthz`; disabled by default. |
 | `server.branding.title`, `.tagline`, `.description`, `.content.about`, `.content.privacy`, `.content.terms`, `.content.footer` | Site branding and operator-authored information-page content. Footer uses `{ format: html, body: ... }`; a body may be one string or a language map with an optional `default`. The sanitized fragment appears above the built-in application footer. |
@@ -426,7 +474,7 @@ are ignored with a warning.
 | `server.i2p.enabled`, `.expose`, `.binary`, `.sam_address`, `.virtual_port`, `.inbound_length`, `.outbound_length`, `.inbound_quantity`, `.outbound_quantity`, `.signature_type`, `.bootstrap_timeout` | I2P provider, SAM bridge, tunnel, and bootstrap settings. The generated container default enables I2P; bare-metal defaults disable it. |
 | `server.tor.expose`, `.contact_email` | Opt in to publishing the running onion address through autodiscovery; Tor contact email is shown only on Tor responses. Both default to empty/false. |
 | `server.update.cli_min_version`, `.agent_min_version` | Minimum client versions included in autodiscovery responses when configured. |
-| `server.update.branch`, `.auto_install`, `.defer_days` | Server release channel (`stable`, `beta`, or `devel`; aliases normalize to `devel`), scheduled auto-install toggle (off by default), and stable/beta release age gate (0–365 days; scheduled checks only). Manual checks bypass deferral. |
+| `server.update.branch`, `.auto_install`, `.defer_days` | Server release channel (`stable`, `beta`, or `devel`; aliases normalize to `devel`), scheduled auto-install toggle (off by default; installation requires a root-started server and is otherwise skipped with an admin notification), and stable/beta release age gate (0–365 days; scheduled checks only). Manual checks bypass deferral. |
 | `cli.binary_download.dir`, `.require_auth` | Operator-provisioned CLI release directory and whether downloads require a bearer token; default directory is `{data_dir}/cli`, downloads are public by default. |
 | `server.backup.retention.max_backups`, `.keep_weekly`, `.keep_monthly`, `.keep_yearly`, `.max_total_size` | Full-backup retention and storage cap. The size cap accepts bytes or a percentage of the backup volume. |
 | `server.backup.encryption.enabled` | Backup encryption state. The password is held in the protected secret store and is not a YAML value. |

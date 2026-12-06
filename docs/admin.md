@@ -61,6 +61,9 @@ The current browser administration interface includes these pages:
 | `/server/{admin_path}/security/tokens` | Inventory API-token metadata, create admin tokens, rotate credentials, and revoke tokens |
 | `/server/{admin_path}/security/auth` | Configure and test OIDC, LDAP, and SAML identity providers, including SAML service-provider certificate generation and upload |
 | `/server/{admin_path}/users` | Manage Regular User status and delete Regular User accounts |
+| `/server/{admin_path}/users/roles` | View built-in and custom Regular User roles, edit custom permissions, and reassign users before deleting a custom role |
+| `/server/{admin_path}/users/invites` | Create, list, and revoke username-bound, single-use Regular User invitations; newly issued codes are shown once |
+| `/server/{admin_path}/admins/invite` | Create and list the current Server Admin's invitations, reveal a new URL once, and revoke owned invitations |
 | `/server/{admin_path}/security/reports` | Review encrypted vulnerability reports and update triage status |
 | `POST /server/{admin_path}/{admin_username}/logout` | Revoke the authenticated Server Admin's browser session |
 
@@ -136,9 +139,12 @@ role never grants Server Admin access.
 ## Regular User management
 
 When multi-user support is active, Server Admins can review user accounts,
-change account status, and delete accounts from the Users page. The user
-management API is available under
-`/api/{api_version}/server/{admin_path}/users`. Users manage their own profiles
+change account status, and delete accounts from the Users page. Server Admins
+can also create a Regular User account through
+`POST /api/{api_version}/server/{admin_path}/users`; the account stays pending
+until its one-use activation link is completed. Server Admins can also issue
+username-bound invitations. The user management API is
+available under `/api/{api_version}/server/{admin_path}/users`. Users manage their own profiles
 under `/users/`; private profiles return 404 to other visitors, including
 through public API routes.
 
@@ -156,6 +162,8 @@ area provides:
 | `/users/settings` | Account settings |
 | `/users/settings/privacy` | Public profile and privacy preferences |
 | `/users/consents` | Update consent choices and view append-only account consent history |
+| `/users/data/export` | Request account data export or deletion and review requests |
+| `/users/data/requests/{request_id}/status` | Submit the one-time deletion status capability |
 | `/users/settings/notifications` | Notification preferences |
 | `/users/notifications` | Review stored notification history and mark entries read |
 | `/users/settings/appearance` | Theme and appearance preferences |

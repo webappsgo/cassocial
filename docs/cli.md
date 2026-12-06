@@ -43,9 +43,10 @@ cassocial --update branch {stable|beta|devel}
 cassocial --update yes
 ```
 
-`--update` without a subcommand is equivalent to `check`. A check uses the
-configured channel, stores the latest successful result in the server
-database, and reports whether a newer release is available. `branch` changes
+`--update` without a subcommand is equivalent to `yes`; use `--update check`
+to check without installing. A check uses the configured channel, stores the
+latest successful result in the server database, and reports whether a newer
+release is available. `branch` changes
 the shared `server.update.branch` setting in the server configuration.
 `yes` selects the configured channel's release for this operating system and
 architecture, verifies the downloaded binary against the release's SHA-256
@@ -54,8 +55,11 @@ system install applies the candidate during its supervised restart and checks
 readiness before finalizing it; on platforms without a supervisor, restart the
 service to apply the staged update. A user-owned install is updated only when
 the current user owns both the executable and its writable install directory;
-the updater never escalates privileges. Manual checks and updates are not
-blocked by the scheduled `defer_days` window.
+the updater never escalates privileges. On Windows, a service install requires
+an elevated prompt and is handed off through the Service Control Manager; a
+per-user install has no Windows service and uses the same-user readiness and
+rollback flow. Windows update flows wait up to 90 seconds for readiness.
+Manual checks and updates are not blocked by the scheduled `defer_days` window.
 
 ### Offline backup restore
 

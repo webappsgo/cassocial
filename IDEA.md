@@ -76,12 +76,14 @@ Use a `read` token for reads and `read-write` for permitted account changes. Del
 
 | Role | Description | Key Permissions |
 |------|-------------|-----------------|
-| **Server Admin** | Administrative account, separate from Regular Users | Full access: manage users and profiles, system settings, backups, and GeoIP |
-| **user** | Registered account holder | Create and manage own profiles and links; view own analytics; change own password/2FA |
-| **viewer** | Read-only account (future) | View own profile stats; cannot create links or profiles |
-| **public** (unauthenticated) | Anyone on the internet | View public profiles at `/{slug}`; follow redirect links; cannot access `/dashboard` or `/admin` |
+| **Server Admin** | Administrative account, separate from Regular Users | Manages installation settings and server operations; this account is stored separately and only Server Admin authentication grants access |
+| **admin** | Regular User role | `read`, `write`, `delete`, and `moderate` on authorized project resources; does not grant Server Admin access |
+| **moderator** | Regular User role | `read`, `write`, and `moderate` on authorized project resources; cannot delete other users' resources |
+| **user** | Default Regular User role | `read` on authorized project resources and the account self-service baseline |
+| **Custom Regular User role** | Operator-defined role | A configured subset of `read`, `write`, `delete`, and `moderate`; the account self-service baseline always remains available |
+| **public** (unauthenticated) | Anyone on the internet | View public profiles at `/{slug}` and follow redirect links; cannot access signed-in account or Server Admin routes |
 
-Server Admin accounts are separate from Regular User accounts. The first Server Admin is created by the setup wizard; additional Server Admins are managed through the admin panel.
+Server Admin accounts are separate from Regular User accounts. The first Server Admin is created by the setup wizard; additional Server Admins are managed through the admin panel. Built-in Regular User role permissions are immutable. Organization roles are defined separately by PART 35.
 
 An active user (`status = "active"`, `email_verified = true`) can log in. Suspended users (`status = "suspended"`) receive a clear error on login. Pending users (`status = "pending"`) must verify their email before the first login.
 
