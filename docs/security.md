@@ -41,12 +41,16 @@ and its issue time. It expires after 24 hours. The replay cache binds results
 to the submitted session and CSRF cookies, caps request bodies and cached
 responses, and validates CSRF before replay. An identical repeat returns the
 same result without running the action again; reusing an ID with different
-form data or from another session returns `409 Conflict`. The current replay
-records are process-local and do not survive a restart; durable records and
-expiry cleanup remain implementation work. GET forms do not receive an ID;
+form data or from another session returns `409 Conflict`. Replay records and
+encrypted outcomes are stored durably in the server database and are purged by
+the `session_cleanup` task after 24 hours. GET forms do not receive an ID;
 JavaScript prevents a second submit and shows the localized busy state for
 both GET and POST forms. Dialog-only forms and harmless contact review/edit
 steps are exempt.
+
+An invalid or expired ID never runs the form action. The server redirects back
+to the same page and preserves its query parameters; the page shows “This form
+expired. Please submit it again.” and renders a new ID.
 
 ## Private profiles and links
 
