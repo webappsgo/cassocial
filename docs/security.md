@@ -36,6 +36,13 @@ Do not disable `web.csrf.enabled` on deployments that serve browser forms.
 Use `web.csrf.exempt_paths` only for a required frontend exception; API routes
 are already outside the CSRF scope.
 
+Rendered state-changing forms also carry a random `submit_id`. The server keeps
+the ID's hash and response for 10 minutes, so an identical repeat returns the
+same result without running the action again. Reusing an ID with different
+form data returns `409 Conflict`. GET forms do not receive an ID; JavaScript
+prevents a second submit and shows the localized busy state for both GET and
+POST forms. Dialog-only forms are exempt.
+
 ## Private profiles and links
 
 Private Regular User profiles return 404 to other visitors. The owner can view
