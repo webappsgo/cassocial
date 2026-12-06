@@ -36,12 +36,17 @@ Do not disable `web.csrf.enabled` on deployments that serve browser forms.
 Use `web.csrf.exempt_paths` only for a required frontend exception; API routes
 are already outside the CSRF scope.
 
-Rendered state-changing forms also carry a random `submit_id`. The server keeps
-the ID's hash and response for 10 minutes, so an identical repeat returns the
-same result without running the action again. Reusing an ID with different
-form data returns `409 Conflict`. GET forms do not receive an ID; JavaScript
-prevents a second submit and shows the localized busy state for both GET and
-POST forms. Dialog-only forms are exempt.
+Rendered state-changing forms carry a `submit_id` signed with the CSRF secret
+and its issue time. It expires after 24 hours. The replay cache binds results
+to the submitted session and CSRF cookies, caps request bodies and cached
+responses, and validates CSRF before replay. An identical repeat returns the
+same result without running the action again; reusing an ID with different
+form data or from another session returns `409 Conflict`. The current replay
+records are process-local and do not survive a restart; durable records and
+expiry cleanup remain implementation work. GET forms do not receive an ID;
+JavaScript prevents a second submit and shows the localized busy state for
+both GET and POST forms. Dialog-only forms and harmless contact review/edit
+steps are exempt.
 
 ## Private profiles and links
 

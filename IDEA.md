@@ -19,7 +19,9 @@ maintainer_email:    casjay@yahoo.com
 - Description: `server.branding.tagline`, falling back to the project description
 - Actions: Sign Up at `/server/auth/register` when registration is open, then Log In at `/server/auth/login`
 - Sections:
-  - `explore`: About Cassocial (`/server/about`) and Help (`/server/help`)
+  - `explore` (title: Explore Cassocial):
+    - `about`: About Cassocial — Learn about the self-hosted social profile platform. `/server/about`
+    - `help`: Help — Find help for profiles, accounts, and using this server. `/server/help`
 
 ## Business logic
 
