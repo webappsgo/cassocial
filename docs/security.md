@@ -96,6 +96,19 @@ return credentials, private addresses, filesystem paths, or provider error
 details. Do not include administration, authentication, or account pages in
 public sitemaps.
 
+An invalid `server.token` is preserved and causes operator authentication to
+fail closed. Health reports `degraded` with the `server_token_invalid` reason;
+remove only `server.token` from `secrets.yml` and restart to generate a valid
+token.
+
+An unparseable `secrets.yml` is preserved exactly as found. The server starts
+with all secrets from that file unavailable, refuses operator authentication,
+and reports `degraded` with `secrets_unreadable` in JSON, plain-text, and HTML
+health output. A single error log names the file and parser line without
+including any secret value. Startup never writes defaults over the unreadable
+file. Since configuration file watching is not implemented yet, restart after
+repairing the file to load its secrets.
+
 ## Well-Known Namespace
 
 Cassocial defines `GET /.well-known/security.txt` and serves the generated

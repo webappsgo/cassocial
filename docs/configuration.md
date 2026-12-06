@@ -23,6 +23,21 @@ Set `CONFIG_DIR`, `DATA_DIR`, or `LOG_DIR` to override the corresponding
 directory. The server accepts `--config`, `--data`, and `--log` as command-line
 overrides.
 
+## Files
+
+| File | Purpose |
+|------|---------|
+| `{config_dir}/server.yml` | Base configuration; any non-secret setting may live here. First run creates it with generated values and a fixed header comment. |
+| `{config_dir}/server.d/*.yml`, `*.yaml` | Optional operator-managed overrides, applied in byte-wise filename order. |
+| `{config_dir}/secrets.yml` | The single credential store; credentials are encrypted where supported and the file is mode `0600`. |
+
+Drop-in filenames may describe an operator's own grouping, such as
+`10-network.yml` or `20-mail.yaml`. Hidden files, backups (`*.bak`, `*~`,
+`*.orig`), other extensions, and subdirectories are ignored. Symlinked
+drop-in files are read through their links, but the server does not write
+through them. The active `server.d/` directory is mode `0700` and each
+drop-in is mode `0600`.
+
 ## Drop-in configuration
 
 Put base values in `server.yml` and optional operator overrides in any
@@ -46,6 +61,90 @@ For example, `server.yml` may set `server.port: 64400`, a later drop-in may set
 `server.port: 64401`, and `PORT=64402` wins at runtime. A command-line port flag
 wins over all three. Removing the environment variable exposes the drop-in
 value again.
+
+## Missing, empty, and invalid values
+
+A missing or `null` value does not override a lower layer. Empty values
+(`""`, `[]`, `{}`) also fall through unless a setting defines an empty value
+as meaningful: an empty `web.cors` disables CORS, an empty
+`web.security.keyservers` publishes the key nowhere, an empty registration
+allow-list permits every domain, and empty tracking type disables analytics.
+Invalid values are ignored and the next lower value applies. Configuration
+files that cannot be parsed contribute nothing at startup; the error is logged
+and the file is left in place. An unparseable `server.yml` contributes nothing
+and falls back to defaults. An unparseable `secrets.yml` is never replaced:
+the server starts with every secret unavailable, operator authentication fails
+closed, and health reports `degraded` with `secrets_unreadable`. One error log
+names the secrets file and parser line. Fix the file and restart to load it.
+A malformed operator token is
+preserved, fails operator authentication closed, and reports
+`server_token_invalid`; it does not stop startup. An unusable
+`server.yml`/`secrets.yml` permission state remains a startup error.
+
+## Where changes are saved
+
+The admin panel, CLI, setup flow, and API write each changed setting to the file
+that currently supplies its effective value: the drop-in that defines it,
+`server.yml` when the base file defines it or only a built-in default applies,
+and `secrets.yml` for credentials. The write updates only that key, preserves
+the surrounding order and comments, and replaces the file atomically with
+mode `0600`. A read-only owner file makes the change fail with that filename;
+the server never writes the setting to a different file. A value controlled by
+an environment variable or command-line flag is read-only and identifies its
+source.
+
+## Environment variables
+
+Every-start variables locate files, select the listener/host/mode, or control
+terminal output. They always override file values and are never saved:
+
+| Variables | Purpose |
+|-----------|---------|
+| `CONFIG_DIR`, `DATA_DIR`, `CACHE_DIR`, `LOG_DIR`, `DATABASE_DIR`, `BACKUP_DIR` | Runtime paths; flags take precedence where available. |
+| `PORT`, `LISTEN`, `DOMAIN`, `HOSTNAME`, `MODE`, `DEBUG`, `PID_FILE`, `TZ` | Listener, hostname, mode, process, and timezone settings. `HOSTNAME` is a runtime-provided fallback. |
+| `CASSOCIAL_OUTPUT_COLOR`, `CASSOCIAL_OUTPUT_EMOJI`, `NO_COLOR`, `TERM` | Terminal output preferences and terminal capability. |
+
+Initialization variables are read only when `server.yml` does not exist. They
+seed the first configuration and later changes have no effect:
+
+| Variables | Initial settings |
+|-----------|------------------|
+| `APPLICATION_NAME`, `APPLICATION_TAGLINE` | `server.branding.title`, `server.branding.tagline` |
+| `DATABASE_URL`, `DB_TYPE`, `DB_HOST`, `DB_PORT`, `DB_NAME`, `DB_USER`, `DB_PASSWORD`, `DB_TOKEN` | Database connection; credentials belong in `secrets.yml`. `DATABASE_DRIVER` is a deprecated `DB_TYPE` alias. |
+| `CACHE_URL`, `CACHE_TYPE`, `CACHE_HOST`, `CACHE_PORT`, `CACHE_DB`, `CACHE_USER`, `CACHE_PASSWORD` | Cache connection; credentials belong in `secrets.yml`. |
+| `I2P_ENABLED` | Initial I2P setting. `--i2p` is the runtime override. |
+| `SMTP_HOST`, `SMTP_PORT`, `SMTP_USERNAME`, `SMTP_PASSWORD`, `SMTP_TLS`, `SMTP_FROM_NAME`, `SMTP_FROM_EMAIL` | Initial SMTP transport, credential, and sender settings. |
+
+`CLUSTER_API_KEY` and `CLUSTER_API_SERVER` are read while a node has not yet
+joined a cluster and ignored after it joins. Command-line flags have the
+highest priority; every-start environment variables override files; init-only
+variables are ignored after first-run seeding. If `secrets.yml` is unparseable,
+credential-bearing `DATABASE_URL` values and `SMTP_PASSWORD` are ignored rather
+than written to either configuration file; a non-credential database URL may
+still seed the first-run configuration.
+
+## Cluster Mode
+
+Cluster-shared settings are synchronized through the database and the generated
+`server.d/cluster.yml`, which is always applied after every operator drop-in.
+Node-local settings stay in each node's `server.yml` or operator drop-ins. A
+local edit to a shared setting has no effect while the cluster value is active.
+Backups include `server.yml`, `server.d/`, and `secrets.yml` when present.
+
+## Upgrading
+
+If `server.yaml` exists and `server.yml` does not, startup renames it to
+`server.yml`. The former `yaml.d/` directory is renamed to `server.d/` once
+when the new directory is absent. If both drop-in directories exist,
+`server.d/` wins and `yaml.d/` is ignored with one warning. If the configuration
+mount is read-only, Cassocial reads `yaml.d/` as `server.d/` and warns once.
+
+Legacy setting names are migrated in place in the file where they were found;
+the server never moves settings between files. Before changing a legacy key,
+startup saves a byte-for-byte `.bak` beside that file, then atomically rewrites
+only the affected keys while preserving other content and comments. `.bak`
+files are never loaded. On a read-only mount, the legacy spelling remains
+readable for that run and Cassocial warns once.
 
 On startup, the previous `{config_dir}/yaml.d/` directory is renamed to
 `server.d/` when `server.d/` does not already exist. If both directories exist,
@@ -453,48 +552,19 @@ the default is false. API health JSON is available at
 `/api/{api_version}/server/healthz`, with dotted text at its `.txt` alias.
 
 The I2P eepsite is disabled on bare metal and in VMs. Application containers
-enable it by default; `I2P_ENABLED` or `--i2p=false` can opt out. When enabled,
-the server prefers its own managed `i2pd` process and otherwise tries the
-configured SAM bridge. The destination key is stored under `{data_dir}/i2p/site`
-with mode `0600`; the generated `.b32.i2p` address remains stable across
-restarts. Manage the provider at `/server/{admin_path}/network/i2p`.
+enable it by default; `I2P_ENABLED` seeds the first run and `--i2p=false` can
+disable it at runtime. When enabled, the server prefers its own managed `i2pd`
+process and otherwise tries the configured SAM bridge. The destination key is
+stored under `{data_dir}/i2p/site` with mode `0600`; the generated `.b32.i2p`
+address remains stable across restarts. Manage the provider at
+`/server/{admin_path}/network/i2p`.
 
-## Environment variables
+## Terminal output controls
 
-Directory, listener, host, mode, debug, PID, and timezone variables are read at
-every start and override file values. `CONFIG_DIR`, `DATA_DIR`, `CACHE_DIR`,
-`LOG_DIR`, `DATABASE_DIR`, and `BACKUP_DIR` locate runtime files. `PORT`,
-`LISTEN`, `DOMAIN`, `MODE`, `DEBUG`, `PID_FILE`, `TZ`, `NO_COLOR`, and `TERM`
-are runtime settings. They are not written to configuration files.
 `CASSOCIAL_OUTPUT_COLOR` and `CASSOCIAL_OUTPUT_EMOJI` control server output
-preferences and take precedence over `server.output.color` and
-`server.output.emoji`. Output styling requires a TTY. A non-empty `NO_COLOR`
-always disables color and emoji; `TERM=dumb` blocks configured color and all
-emoji, while `--color=on` may enable ANSI color alone.
-
-Initialization variables are read only when `server.yml` does not yet exist.
-They seed the initial configuration; later changes have no effect. Change
-these settings in the configuration files or admin panel after first start.
-Currently supported first-run variables are:
-
-| Variable | Setting |
-|----------|---------|
-| Variable | Initial setting |
-|----------|-----------------|
-| `APPLICATION_NAME` | `server.branding.title` |
-| `APPLICATION_TAGLINE` | `server.branding.tagline` |
-| `I2P_ENABLED` | `server.i2p.enabled` |
-| `SMTP_HOST`, `SMTP_PORT`, `SMTP_USERNAME`, `SMTP_TLS` | SMTP connection settings |
-| `SMTP_PASSWORD` | SMTP password in `secrets.yml` |
-| `SMTP_FROM_NAME`, `SMTP_FROM_EMAIL` | Sender identity |
-
-`I2P_ENABLED` and the SMTP variables are ignored after the first run. The
-SMTP password is stored in `secrets.yml` with mode `0600`. Do not put a real
-credential in shell history or a committed environment file.
-
-Database and cache connection variables (`DATABASE_URL`, `DB_*`, `CACHE_URL`,
-and `CACHE_*`) are specified as first-run settings in AI.md; their complete
-first-run parsing and protected persistence are still being implemented.
+preferences. Output styling requires a TTY. A non-empty `NO_COLOR` always
+disables color and emoji; `TERM=dumb` blocks configured color and all emoji,
+while `--color=on` may enable ANSI color alone.
 
 ## Database
 

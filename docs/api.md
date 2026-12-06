@@ -83,6 +83,12 @@ During maintenance, the health response includes the reason, operator-facing
 message, start time, and self-healing state. The server-rendered health page
 shows those values and the last and next recovery attempt times when present.
 
+When health is `degraded` for a reason that is not represented by a component
+check, JSON includes a `degraded_reasons` array. Plain text prints the codes on
+a `degraded_reasons:` line immediately after `status`; the HTML page renders
+localized descriptions. An invalid `server.token` is reported as
+`server_token_invalid` and is refused by operator authentication.
+
 The JSON feature flags `features.multi_user` and `features.organizations` are
 booleans. Multi-User reflects `server.users.enabled`; Organizations remains
 false unless the optional Organizations feature is configured. Machine-readable
