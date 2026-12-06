@@ -71,7 +71,10 @@ status. The health field converts dynamic checks and statistics into lists of
 | `GET` | `/api/healthz.txt` | None | Unversioned dotted key/value API health text |
 
 Health responses include public project and build information, runtime mode,
-overlay feature state, component checks, and aggregate request statistics. A
+overlay feature state, the current validated public IP snapshot when available,
+component checks, and aggregate request statistics. Public IP discovery runs at
+startup and every 12 hours; IPv4 uses the ordered external lookup services,
+while local interfaces provide only the IPv6 fallback. A
 `healthy`, `degraded`, or `restart_required` response uses HTTP 200;
 `unhealthy`, `maintenance`, and `shutting_down` use HTTP 503. Overlay feature
 statuses are limited to `disabled`, `starting`, `healthy`, or `unavailable`.
@@ -337,7 +340,7 @@ token. The currently mounted API includes:
 - `POST /restart` with `{ "confirm": "RESTART" }` requests a supervised restart and returns `202`; without a supported supervisor it returns `409 NO_SUPERVISOR`.
 - `GET /backup`, `POST /backup`, `GET /backup/{id}`, `DELETE /backup/{id}`, and `GET /backup/{id}/download`
 - `POST /backup/test` accepts optional `backup_file` and `password` fields. Without a filename it verifies the newest dated full backup and any present daily/hourly incrementals; with a filename it verifies that archive only, including its base when incremental. Encrypted selections require one password for the run. The response reports each archive check and each content file's SHA-256 result without modifying live data.
-- `POST /backup/restore` accepts `backup_file`, `confirm` (`RESTORE`), and an optional `password`; it verifies the archive before queueing a live restore and returns `202 Accepted`. Encrypted archives require `password`. The server enters maintenance mode, drains requests, restores the backup, and exits with the restart-required status so its supervisor can start it again.
+- `POST /backup/restore` accepts `backup_file` and `confirm` (`RESTORE`). Encrypted archives require `password` to decrypt the archive and a separate `scheduled_backup_password` to configure future scheduled backups; a missing scheduled password returns `400 SCHEDULED_BACKUP_PASSWORD_REQUIRED`. Both values are validated before the live restore is queued, and the new scheduled password is stored encrypted at rest. The server returns `202 Accepted`, enters maintenance mode, drains requests, restores the backup, and exits with the restart-required status so its supervisor can start it again.
 - `POST /services/import` and `POST /cache/clear`
 - `GET /email/config`, `PUT /email/config`, and `POST /email/test`
 - `GET /ssl` returns editable settings and sanitized certificate status; it never returns private keys or certificate PEM.
@@ -345,6 +348,7 @@ token. The currently mounted API includes:
 - `POST /security/auth/saml/providers/{provider}/certificate` accepts JSON `{ "mode": "generate" }` or multipart `mode=upload` with PEM `certificate` and `private_key` file parts. Uploaded keys must match a currently valid certificate.
 - `GET /announcements` returns `{ "web": { "announcements": { "enabled", "messages" } } }`; `PATCH /announcements` replaces that configuration and returns `422` for invalid IDs, types, or time windows.
 - `GET /privacy` returns the editable `server.privacy.*` configuration. `PATCH /privacy` validates and saves those settings without a restart; invalid values return `400 VALIDATION_FAILED` naming the setting. Audit events list changed keys only, never text values.
+- `GET /url` returns `server.public_origin`, its configuration-file owner, the effective link scheme, domain-learning settings, detected hosts, and the inferred wildcard. `PATCH /url` accepts `public_origin`, `learning`, `min_samples`, `sample_window`, `log_changes`, and `live_reload`; an empty `public_origin` restores the DOMAIN fallback. Invalid values return `422` naming the setting. Origin and detection configuration changes take effect immediately; `live_reload` controls when newly learned hosts and samples enter URL and CORS resolution. Audit events list changed keys only.
 - `POST /ssl/renew` renews an app-managed certificate synchronously; system-managed and user-managed certificates return `409`.
 - `GET /ssl/dns-credentials` reports the configured DNS-01 provider, known credential variable names and `set` status, and the server-written validation timestamp. It never returns credential values.
 - `PATCH /ssl/dns-credentials` requires `{ "current_password": "…" }` and accepts `{ "credentials": { "VARIABLE": "value", "OTHER": null }, "clear": false }`. Values are encrypted in `secrets.yml`; `null` removes one variable and `clear: true` removes all. The response contains variable names and provider validation warnings only.

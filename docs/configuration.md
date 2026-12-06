@@ -8,11 +8,20 @@ the file that currently supplies it. Command-line flags override every-start
 environment variables, which override files and built-in defaults. The default
 API version is `v1`; the default administration path is `administration`.
 
-Set `server.public_origin` to an absolute HTTPS origin when the deployment's
-public URL cannot be derived from `DOMAIN`. This value is used for account
-activation links and must not include a path, query, fragment, or credentials.
-On first run, `PUBLIC_ORIGIN` seeds this setting; after `server.yml` exists,
-change the setting in configuration instead.
+Set `server.public_origin` when an activation link must use a fixed public
+origin instead of the first valid `DOMAIN` host. It is an absolute origin with
+an optional port and no path, query, fragment, or credentials. Clearnet origins
+must use HTTPS; HTTP is allowed only for loopback, private, or overlay hosts.
+Set it in the URL Detection admin page or `server.yml`; there is no environment
+variable for this setting.
+
+`DOMAIN` entries are normalized on load: HTTP or HTTPS, ports, paths, queries,
+fragments, trailing dots, and case are removed, Unicode names are converted to
+ASCII IDNA, and duplicate normalized hosts collapse. Unsupported schemes and
+entries with user information are ignored. A scheme-less activation link uses
+the configured origin when present, then the server's HTTPS listener, then the
+last scheme reported by a trusted proxy, and otherwise HTTP. Trusted proxy
+scheme learning persists across restarts.
 
 ## Paths
 
@@ -126,12 +135,30 @@ check falls back to the first configured domain. With no `DOMAIN`, a valid
 request host can be used.
 
 When there is no request context, host resolution checks `DOMAIN`, the operating
-system hostname, the runtime-provided `HOSTNAME`, public IPv6, then public IPv4.
+system hostname, the runtime-provided `HOSTNAME`, the cached externally
+discovered public IPv6, then cached public IPv4. Discovery runs on startup and
+every 12 hours, trying `ifcfg.us`, `ifconfig.co`, `ifconfig.me`, `api.ipify.org`,
+`icanhazip.com`, then `checkip.amazonaws.com` over each address family. A public
+IPv6 address on a local interface is used only when no external IPv6 lookup
+succeeds; local IPv4 addresses are not used as a public-address fallback.
 Loopback, private, link-local, and app-managed `.onion`, `.i2p`, and `.exit`
 hosts are not public `DOMAIN` values. If no host resolves, the server logs one
 warning and leaves generated public URLs empty instead of guessing `localhost`.
 `server.fqdn` records the detected host for operator reference; it does not
 override these URL rules.
+
+`server.url_detection` controls trusted-proxy learning. Defaults are learning
+enabled, three request samples, a five-minute analysis window, change logging,
+and live reload. Two or more explicit `DOMAIN` entries skip learning. With one
+entry, only its strict subdomains are learned; with none, trusted-proxy hosts
+are learned. A wildcard is inferred only for an eTLD+1 with its apex and at
+least one strict subdomain; learned hosts also need the configured sample
+count within the analysis window. These settings and current learned domains
+are available on the URL Detection admin page. With `live_reload: true`, newly
+learned hosts and samples are visible to URL and CORS resolution immediately;
+with it disabled, those values are loaded from the database at startup and new
+observations take effect after restart. Expired samples leave inference after
+the configured analysis window in either mode.
 
 Initialization variables are read only when `server.yml` does not exist. They
 seed the first configuration and later changes have no effect:
@@ -482,6 +509,7 @@ are ignored with a warning.
 | `server.restore.max_archive_size`, `.max_expanded_size`, `.max_files`, `.max_file_size`, `.max_ratio` | Limits checked before and during backup archive extraction. |
 | `scheduler.tasks.backup_daily.enabled`, `.schedule` | Daily full backup and differential task state and schedule. Retention remains under `server.backup.retention`. |
 | `scheduler.tasks.backup_hourly.enabled`, `.schedule` | Optional cumulative hourly differential task; disabled by default. |
+| `scheduler.tasks.public_ip_refresh.enabled`, `.schedule` | Refresh the validated public IP snapshot on startup and every 12 hours; external lookups are tried per address family, with local IPv6 as the only interface fallback. |
 | `server.notifications.webui.position` | Toast placement: `top-right`, `top-left`, `bottom-right`, or `bottom-left`. |
 | `server.notifications.webui.duration`, `.warning_duration` | Success/info and warning toast lifetime in seconds; `0` means manual dismissal. Error toasts always require manual dismissal. |
 | `server.notifications.email.smtp.host`, `.port`, `.username`, `.password`, `.tls`, `.from.name`, `.from.email` | Canonical SMTP relay and sender configuration. A legacy YAML password is migrated to `{config_dir}/secrets.yml`; the admin UI never returns it. |

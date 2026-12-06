@@ -39,6 +39,7 @@ The current browser administration interface includes these pages:
 | `/server/{admin_path}/{admin_username}/notifications` | Review the authenticated admin's stored notification history and mark entries read |
 | `/server/{admin_path}/{admin_username}/notifications/preferences` | Update the authenticated admin's WebUI and email notification preferences |
 | `/server/{admin_path}/settings` | Update exposed server settings, including WebUI toast placement and durations, enabling Regular User accounts, selecting `open` or `private` registration, and requesting a supervised restart |
+| `/server/{admin_path}/url` | Set the fixed public origin used by activation links, configure trusted-proxy domain learning, and view detected hosts and the inferred wildcard |
 | `/server/{admin_path}/pages` | Open the public-page content editors |
 | `/server/{admin_path}/pages/{about|privacy|contact|terms}` | Edit About, Privacy, or Terms content, or configure the Contact form and send a test message; Privacy and Terms can be reset to their built-in defaults |
 | `/server/{admin_path}/pages/help` | Edit the public Help page content |
@@ -106,7 +107,8 @@ content file's result.
 
 To restore while the server is running, use the **Restore backup** form on
 `/server/{admin_path}/backup`. Select an archive, enter its password when it is
-encrypted, and type `RESTORE` exactly. The server verifies the archive first,
+encrypted, provide a separate scheduled-backup password for future encrypted
+backups, and type `RESTORE` exactly. The server verifies the archive first,
 returns `202 Accepted`, enters read-only maintenance mode, drains requests,
 installs the backup, and restarts through the service supervisor. For offline
 recovery, stop the server and run `cassocial --maintenance restore <file>`;
@@ -126,8 +128,11 @@ rotation, I2P, blocklists, and allowlists. GeoIP is currently managed through it
 browser page; no GeoIP admin API is mounted. See the
 [API reference](api.md#server-admin-api) for the route list.
 
-The backup restore API accepts `backup_file`, `confirm: "RESTORE"`, and a
-`password` for encrypted archives. It verifies before queueing the restore and
+The backup restore API accepts `backup_file`, `confirm: "RESTORE"`, and, for
+encrypted archives, both `password` and `scheduled_backup_password`. The first
+decrypts the archive; the second is stored encrypted for future scheduled
+backups. A missing scheduled password returns
+`400 SCHEDULED_BACKUP_PASSWORD_REQUIRED`. It verifies before queueing the restore and
 returns `202 Accepted`; the server then enters read-only maintenance mode,
 restores the archive after draining requests, and restarts through its
 supervisor.

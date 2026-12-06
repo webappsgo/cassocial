@@ -105,9 +105,11 @@ deployment.
 The public health endpoints include `GET /server/healthz`,
 `GET /api/{api_version}/server/healthz`, and the versionless `GET /api/healthz`.
 The root `GET /healthz` alias is disabled unless `server.healthz.root.enabled`
-is true. Health reports public service state and aggregate counters; they never
-return credentials, private addresses, filesystem paths, or provider error
-details. Do not include administration, authentication, or account pages in
+is true. Health reports public service state, aggregate counters, and validated
+public IP addresses when available; it never returns credentials, private
+addresses, filesystem paths, or provider error details. Public IP discovery
+uses only the configured lookup endpoints and falls back to local IPv6, never
+local IPv4. Do not include administration, authentication, or account pages in
 public sitemaps.
 
 An invalid `server.token` is preserved and causes operator authentication to

@@ -26,6 +26,9 @@ directory; paths containing `..` segments or control characters are rejected.
 `--backup` overrides the platform backup location, while `--cache` selects the
 cache directory. Equivalent `CONFIG_DIR`, `DATA_DIR`, `CACHE_DIR`, `LOG_DIR`,
 and `BACKUP_DIR` environment variables are supported.
+`--port` accepts one port or an `HTTP,HTTPS` pair such as `8090,8443`; the pair
+requires SSL to be enabled and starts both listeners, with HTTP redirecting to
+HTTPS. `PORT` and `server.port` use the same pair syntax.
 `--baseurl` sets the installation URL prefix. Trusted reverse-proxy prefix
 headers take precedence when a request arrives through a trusted proxy.
 
@@ -64,18 +67,17 @@ Manual checks and updates are not blocked by the scheduled `defer_days` window.
 ### Offline backup restore
 
 ```text
-cassocial --maintenance restore [backup-file] [--password PASS]
+cassocial --maintenance restore [backup-file]
 ```
 
 With no filename, the server selects the newest dated full backup. Restore
 requires typing `RESTORE` at an interactive terminal. Encrypted archives
-prompt for the backup password without echo when `--password` is omitted.
+prompt without echo for the archive password and a separate scheduled-backup
+password, which must be entered twice. Set `CASSOCIAL_BACKUP_PASSWORD` and
+`CASSOCIAL_BACKUP_PASSWORD_NEW` for non-interactive restore.
 Authorization is granted to root, on a first-run database with no Server
 Admins, or to the service account after valid Server Admin credentials (and
-2FA when enabled). The server must be stopped before an offline restore. The
-`--password` may be supplied explicitly when the command line is protected,
-but shell history and process listings may expose its value; typed confirmation
-still requires an interactive terminal.
+2FA when enabled). The server must be stopped before an offline restore.
 
 ## Companion client
 
