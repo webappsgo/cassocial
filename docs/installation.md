@@ -104,8 +104,13 @@ data, cache, logs, backups, and managed service account. Back up data first.
 
 ## First run
 
-On first start, Cassocial writes its default configuration, chooses a port in
-the 64000–64999 range, initializes the database, and prints startup details.
+On first start, Cassocial writes its default configuration and initializes the
+database. Outside an application container, it selects an unused port in the
+64000–64999 range unless `--port`, `PORT`, or `server.port` supplies one. In an
+application container, the default listening port is `80`; the Compose files
+set `PORT: 80`. A randomly selected port is saved in `server.yml`; a supplied
+flag or environment value takes precedence at runtime. Cassocial prints its
+startup details after initialization.
 If no working SMTP relay is available, the server continues running with
 email-dependent flows unavailable.
 

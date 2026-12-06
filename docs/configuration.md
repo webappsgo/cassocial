@@ -114,10 +114,11 @@ terminal output. They always override file values and are never saved:
 
 `DOMAIN` accepts one host or a comma-separated list. The first valid entry is
 the primary public host; invalid entries are skipped with one startup warning.
-Production names must be DNS names with a recognized public suffix; IP literals,
-single-label hosts, and local names are rejected. Development mode also accepts
-`localhost`, the exact project name, `dev.local`, `app.test`, and
-`staging.internal`; IP literals and other single-label names remain invalid.
+Production names must be DNS names with an ICANN-recognized public suffix; IP
+literals, single-label hosts, and local names are rejected. Development mode
+also accepts `localhost`, `dev.local`, `app.test`, and `staging.internal`; the
+exact project name is accepted only as a `DOMAIN` entry. IP literals and other
+single-label names remain invalid.
 For request URLs, forwarded host headers are honored
 only when the connecting peer is a trusted proxy. Otherwise the request `Host`
 is used only when it is valid and allowed by `DOMAIN`; a host that fails this
