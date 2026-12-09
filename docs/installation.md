@@ -109,20 +109,25 @@ database. Outside an application container, it selects an unused port in the
 64000–64999 range unless `--port`, `PORT`, or `server.port` supplies one. In an
 application container, the default listening port is `80`; the Compose files
 set `PORT: 80`. A randomly selected port is saved in `server.yml`; a supplied
-flag or environment value takes precedence at runtime. Cassocial prints its
-startup details after initialization.
+flag or environment value takes precedence at runtime. The port setting may be
+a single port or an `HTTP,HTTPS` pair; a pair requires SSL and redirects HTTP
+requests to HTTPS. Cassocial prints its startup details after initialization.
 If no working SMTP relay is available, the server continues running with
 email-dependent flows unavailable.
 
 The first-run setup token is shown once on an interactive operator TTY via
-stdout; it is never logged or written to a file for web access. Open the
-configured `/server/{admin_path}` URL and submit the token to enter the
-server-rendered setup wizard. The six steps create the primary Server Admin,
-generate an API token, configure branding and server settings, configure
-security, choose optional services, and complete setup. The raw API token and
-optional TOTP recovery codes are shown once. Completion invalidates the setup
-token and signs the primary admin in. Keep the setup token private. Server
-Admin credentials are separate from Regular User accounts.
+stdout; its SHA-256 hash is stored in the owner-only
+`{config_dir}/setup_token.txt` file. Open `/server/{admin_path}` and submit the
+token in the initial form. The setup token is not placed in a cookie or URL.
+The six steps create the primary Server Admin, generate an API token, configure
+branding and server settings, display the process timezone read-only, configure
+security, choose optional services, and complete setup. API requests use
+`Authorization: Bearer <setup-token>`. Each successful step is saved so setup
+can resume after a restart. Web forms
+carry the token in a hidden field and include CSRF protection after the initial
+token-entry form. An unacknowledged web API token is replaced if generated
+again. Completion enables primary-admin sign-in and invalidates the setup
+token. Server Admin credentials are separate from Regular User accounts.
 
 ## Platform paths
 

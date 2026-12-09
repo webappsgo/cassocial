@@ -12,6 +12,22 @@ logs. The authorized first-run setup flow displays a newly generated API token
 and optional TOTP recovery codes exactly once so the operator can save them.
 A Regular User role does not grant access to Server Admin routes.
 
+The configured password policy applies to registration, password resets,
+invites, and profile changes. When password history is enabled, the server
+keeps only the configured number of previous Argon2id hashes per account kind
+and account ID, and rejects reuse with `Password was used recently`. Expired
+passwords require a forced change before the account can use other protected
+features. Server Admin profile password changes also revoke the admin's other
+browser sessions.
+
+Password-reset links are single-use, expire after one hour by default, and are
+stored as SHA-256 hashes. Operators can change the lifetime with
+`server.auth.password_reset_ttl`. Admin-initiated resets use a separate email
+template; the admin never receives the link or the user's new password.
+The CSRF signing secret rotates after 180 days and after a Server Admin password
+change; the previous secret remains valid for one hour so existing forms can
+finish safely.
+
 ## Tokens and sessions
 
 API tokens are sent in the `Authorization: Bearer` header. Server Admin tokens

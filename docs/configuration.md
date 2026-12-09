@@ -1,8 +1,9 @@
 # Configuration
 
 Cassocial reads `{config_dir}/server.yml` and optional YAML overrides in
-`{config_dir}/server.d/`. Every setting may be stored in either file. The first
-run creates `server.yml` and `secrets.yml`; the server creates no other file in
+`{config_dir}/server.d/`. Non-secret settings may be stored in either file;
+credentials belong in `secrets.yml`. The first run creates `server.yml` and
+`secrets.yml`; the server creates no other file in
 `server.d/` except `cluster.yml` in Cluster Mode. A setting change stays in
 the file that currently supplies it. Command-line flags override every-start
 environment variables, which override files and built-in defaults. The default
@@ -83,7 +84,11 @@ A missing or `null` value does not override a lower layer. Empty values
 (`""`, `[]`, `{}`) also fall through unless a setting defines an empty value
 as meaningful: an empty `web.cors` disables CORS, an empty
 `web.security.keyservers` publishes the key nowhere, an empty registration
-allow-list permits every domain, and empty tracking type disables analytics.
+allow-list permits every domain, empty tracking type disables analytics, and an
+empty or whitespace-only effective `web.security.policy` value selects the
+built-in disclosure policy. A custom policy is Markdown limited to 65,536
+UTF-8 bytes and is saved to its current configuration owner, including
+`server.yml` when that file owns the setting.
 Invalid values are ignored and the next lower value applies. Configuration
 files that cannot be parsed contribute nothing at startup; the error is logged
 and the file is left in place. An unparseable `server.yml` contributes nothing
@@ -141,6 +146,9 @@ every 12 hours, trying `ifcfg.us`, `ifconfig.co`, `ifconfig.me`, `api.ipify.org`
 `icanhazip.com`, then `checkip.amazonaws.com` over each address family. A public
 IPv6 address on a local interface is used only when no external IPv6 lookup
 succeeds; local IPv4 addresses are not used as a public-address fallback.
+Each external lookup uses its configured plain-HTTP endpoint and accepts only
+an HTTP 200 response containing a bare public address; a failed or non-200
+service is skipped in order for that address family.
 Loopback, private, link-local, and app-managed `.onion`, `.i2p`, and `.exit`
 hosts are not public `DOMAIN` values. If no host resolves, the server logs one
 warning and leaves generated public URLs empty instead of guessing `localhost`.
@@ -179,6 +187,26 @@ credential-bearing `DATABASE_URL` values and `SMTP_PASSWORD` are ignored rather
 than written to either configuration file; a non-credential database URL may
 still seed the first-run configuration.
 
+## Cache
+
+The default `server.cache.type` is `memory`, which works for a single instance.
+Use `valkey` or `redis` for a shared cache; cluster and mixed database modes
+require one. `none` disables cache operations. Configure the connection with
+either `server.cache.url` or the individual `host`, `port`, `username`,
+`password`, and `db` settings. A URL takes precedence over those fields, and a
+credential-bearing URL or password is stored in `secrets.yml`.
+
+Redis URLs use `redis://` or `rediss://`; Valkey URLs use `valkey://` or
+`valkeys://`. The secure schemes enable TLS. A local Valkey socket can be set
+as `server.cache.host: unix:///run/valkey/valkey.sock` or, on first run, through
+`CACHE_URL=unix:///run/valkey/valkey.sock`. The Unix socket form does not use
+TLS. For field-based TLS, set `tls: true`; `tls_skip_verify` defaults to true.
+Set `tls_ca` to a file under `{config_dir}/ssl/` to verify the server with that
+CA, and set `tls_cert` and `tls_key` together for client-certificate
+authentication. `pool_size`, `min_idle`, `timeout`, `prefix`, and `ttl` control
+connection pooling and cache key behavior. Redis Cluster uses `cluster: true`
+and `cluster_nodes`.
+
 ## Cluster Mode
 
 Cluster-shared settings are synchronized through the database and the generated
@@ -201,12 +229,6 @@ startup saves a byte-for-byte `.bak` beside that file, then atomically rewrites
 only the affected keys while preserving other content and comments. `.bak`
 files are never loaded. On a read-only mount, the legacy spelling remains
 readable for that run and Cassocial warns once.
-
-On startup, the previous `{config_dir}/yaml.d/` directory is renamed to
-`server.d/` when `server.d/` does not already exist. If both directories exist,
-`server.d/` is used and `yaml.d/` is ignored with a warning. On a read-only
-configuration mount, the server reads `yaml.d/` as `server.d/` and logs a
-warning.
 
 Account settings may be placed in `server.yml` or in an operator-managed
 drop-in. For example, an operator can enable Regular User accounts and choose
@@ -334,6 +356,14 @@ server:
     default_language: en
     available_languages: [en, es, fr, de, it, ar, ja, zh]
   security:
+    password:
+      min_length: 8
+      require_uppercase: false
+      require_lowercase: false
+      require_number: false
+      require_special: false
+      max_age_days: 0
+      history_count: 0
     reports:
       retention_days: 365
     allowlist: []
@@ -371,10 +401,9 @@ server:
       from:
         name: Cassocial
         email: "no-reply@YOUR_SERVER_HOSTNAME"
-
-database:
-  driver: sqlite
-  name: "{data_dir}/db/server.db"
+  database:
+    driver: sqlite
+    name: "{data_dir}/db/server.db"
 
 web:
   ui:
@@ -437,6 +466,9 @@ an empty list permits all domains. `blocked_domains` excludes specific
 domains. User invitation links default to seven days; configure
 `invite_expiration` as `1h`, `6h`, `24h`, `48h`, or `7d` to change that period.
 Direct admin-created account activation links expire after exactly 24 hours.
+Password-reset links expire after one hour by default; set
+`server.auth.password_reset_ttl` to a positive Go duration such as `30m` or
+`2h` to change that lifetime.
 `username_blocklist_extra` adds exact normalized username blocks after the
 built-in regular-user blocklist; it does not replace the shared reserved-name
 rules.
@@ -464,7 +496,7 @@ are ignored with a warning.
 
 | YAML path | Purpose and behavior |
 |-----------|----------------------|
-| `server.address`, `server.port` | Listen address and port; the generated port is selected from 64000–64999. |
+| `server.address`, `server.port` | Listen address and port; the generated port is selected from 64000–64999. A port may be one value or an `HTTP,HTTPS` pair (for example, `8090,8443`); the pair requires SSL and redirects HTTP requests to HTTPS. `PORT` uses the same syntax. |
 | `server.fqdn`, `server.mode`, `server.debug` | Detected hostname for operator reference, `production`, `development`, or explicit `debug` mode, and debug setting. `DOMAIN` selects the public host; `MODE` selects the run mode. |
 | `server.api_version` | API version segment; stored in node-local `server.yml`. |
 | `server.admin_path` | Server Admin URL path segment; stored in `server.yml` unless an operator drop-in supplies it. |
@@ -515,10 +547,10 @@ are ignored with a warning.
 | `server.notifications.email.smtp.host`, `.port`, `.username`, `.password`, `.tls`, `.from.name`, `.from.email` | Canonical SMTP relay and sender configuration. A legacy YAML password is migrated to `{config_dir}/secrets.yml`; the admin UI never returns it. |
 | `server.notifications.email.events.{event}` | Server default email preference for each named notification event. User preferences can override these defaults for events with an email template; required security events remain enabled. |
 | `server.admin.email` | Default Server Admin contact address. Account credentials are stored in the database, not here. |
-| `server.i18n.default_language`, `.available_languages` | Default locale and enabled translation locales. |
+| `server.i18n.default_language`, `.available_languages` | Default locale and enabled locales from the embedded language registry. The default enables all eight shipped locales; operators may narrow the list but must retain Arabic, German, English, Spanish, French, and Italian. Locale files are embedded in the binary and are not loaded from disk at runtime. |
 | `server.user`, `server.group` | Operating-system user and group used by service operations. |
 | `server.pidfile`, `server.daemonize` | Enable PID-file creation and configure daemon startup behavior. |
-| `database.driver`, `.url`, `.host`, `.port`, `.name`, `.user`, `.password`, `.ssl_mode`, `.max_connections`, `.max_idle_connections` | Database driver and connection pool. A configured `url` takes precedence over individual connection fields. |
+| `server.database.driver`, `.url`, `.host`, `.port`, `.name`, `.user`, `.password`, `.ssl_mode`, `.max_connections`, `.max_idle_connections` | Database driver and connection pool. A configured `url` takes precedence over individual connection fields. |
 | `logging.level`, `logging.format` | Log threshold (`debug`, `info`, `warn`, `error`) and format (`text`, `json`). |
 | `ssl.enabled`, `.cert_file`, `.key_file`, `.letsencrypt`, `.domain` | HTTPS certificate settings. Certificate files and private keys require restrictive permissions. |
 | `email.enabled`, `.host`, `.port`, `.username`, `.password`, `.from_name`, `.from`, `.tls`, `.tls_mode` | Legacy SMTP settings accepted during migration to `server.notifications.email`; use the canonical `server.notifications` keys for new configuration. Passwords are moved into the protected secret file. |
@@ -580,13 +612,17 @@ and `OPTIONS`. Allowed request headers are `Content-Type`, `Accept`,
 cached for 24 hours.
 
 Learned hosts are lowercased RFC 1123 domain names; IP literals and invalid
-hosts are ignored. A host is refreshed at most once per minute, expires after
-30 days without observation, and the table retains at most 1,000 hosts.
+hosts are ignored. A host is refreshed at most once per minute, except that a
+trusted-proxy scheme change updates its observation immediately. The stored
+scheme is associated with each host, and the newest observation determines the
+scheme used for URLs when no request is available. Hosts expire after 30 days
+without observation, and the table retains at most 1,000 hosts.
 
-The built-in scheduler currently provides `geoip_update`, `blocklist_update`,
-`cve_update`, `log_rotation`, `session_cleanup`, `backup`, `ssl_renewal`,
-`health_check`, and `tor_health`. Each task can be enabled, disabled, or
-rescheduled in `scheduler.tasks`.
+The built-in scheduler includes `health_probe`, which refreshes cached
+database, cache, disk, scheduler, and registered dataset checks every 30
+seconds. Health requests read those results instead of probing the database,
+data volume, or datasets. Task schedules and enablement are managed in the
+administration Scheduler page.
 
 SMTP credentials are not written into `server.yml`. The SMTP password is
 stored in `{config_dir}/secrets.yml` with restricted permissions. The web
@@ -647,7 +683,7 @@ while `--color=on` may enable ANSI color alone.
 
 SQLite is the default and stores the database under `{data_dir}/db/`. The
 configuration also accepts the `pgx`/`postgres` and `mysql` drivers. Use
-`database.url` or the corresponding connection fields for a remote database.
+`server.database.url` or the corresponding connection fields for a remote database.
 Back up the data directory before changing database settings.
 
 ## Web security
@@ -666,9 +702,10 @@ investigation and abuse blocking; access is restricted to administrators.
 ## TLS and administration
 
 TLS may use operator-provided certificate and key files or the automatic
-certificate service for a domain the operator controls. Certificate and
-private-key files belong in the configuration directory with restrictive
-permissions.
+certificate service for a domain the operator controls. The admin SSL page
+edits manual certificate and key paths and the minimum TLS version (TLS 1.2 or
+TLS 1.3). Certificate and private-key files belong in the configuration
+directory with restrictive permissions.
 
 Server Admins can change the settings exposed by the current interface at
 `/server/{admin_path}/settings` and SMTP at

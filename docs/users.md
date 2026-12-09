@@ -59,8 +59,9 @@ submitted values before saving changes.
 | `/users/data/requests/{request_id}/status` | Submit the one-time capability to view a terminal deletion result |
 | `/users/notifications` | Notification history and read actions |
 | `/users/tokens` | Create, rotate, and revoke API tokens |
-| `/users/security` | Register, name, and revoke passkeys; save one-time recovery keys |
+| `/users/security` | Enroll or disable TOTP, regenerate recovery keys, and register, name, or revoke passkeys |
 | `/users/security/passkeys` | Passkey-management alias for `/users/security` |
+| `/users/security/recovery` | Review recovery-key status and regenerate keys |
 | `/users/security/sessions` | Review and revoke active browser sessions |
 
 Notification preferences are set per event and channel. Optional events have
@@ -90,15 +91,19 @@ account. The header bell and `/users/notifications` page show the stored
 history; read actions work through ordinary POST forms without JavaScript.
 
 The server stores passwords using Argon2id. API tokens are displayed once at
-creation; keep the raw token private and revoke it if it is exposed. Browser
-sessions and API bearer tokens are separate authentication mechanisms.
+creation; keep the raw token private and revoke it if it is exposed. Saved
+token metadata displays the first eight characters, a masked middle, and the
+last four characters. Browser sessions and API bearer tokens are separate
+authentication mechanisms.
 Passkeys use WebAuthn for passwordless sign-in or an additional factor. Each
 passkey registration returns a fresh recovery-key set once; save the keys and
-acknowledge the prompt before the passkey becomes active. The server stores
-only hashes of recovery keys, and each key works once. Revoke a lost passkey
-from `/users/security` and keep an independent recovery key available. The
+acknowledge the prompt before the passkey becomes active. TOTP enrollment also
+keeps the credential pending until its recovery keys are acknowledged. The
+server stores only hashes of recovery keys, and each key works once. Recovery
+key replacement requires the current password and, when enabled, a TOTP code
+or passkey assertion. Revoke a lost passkey from `/users/security`. The
 browser passkey ceremony requires JavaScript and the browser's WebAuthn API;
-TOTP enrollment remains available through the server-rendered security page.
+TOTP setup and recovery work through server-rendered forms.
 Date and time formats are part of `/users/settings/appearance` alongside the
 theme, font size, and reduced-motion preference.
 

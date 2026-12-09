@@ -8,7 +8,7 @@ Open a pull request with one locale file, `src/common/i18n/locales/{lang}.json`.
 
 ## Translation rules
 
-- Keep UTF-8 JSON and English keys in the same structure and order as `en.json`, with two-space indentation and no trailing commas or comments. Locale files may add CLDR plural-category keys required by their language.
+- Keep UTF-8 JSON and message keys in the same structure and order as `en.json`, with two-space indentation and no trailing commas or comments. Plural messages live under `plurals` as nested family, unit, and category objects. Each locale uses its required CLDR categories; categories do not create additional message keys.
 - Translate values only. Keep keys, product names, technical names, code, file names, config keys, URLs, and literal values such as `dark` and `auto` unchanged.
 - Preserve every `{placeholder}` exactly, including its spelling and braces. Its position may change to fit the translated sentence.
 - Include every plural category required for the language. Use complete natural sentences and consistent, neutral wording.
@@ -22,7 +22,7 @@ Open a pull request with one locale file, `src/common/i18n/locales/{lang}.json`.
 
 ## Review checklist
 
-Maintainers check that the locale includes every English message key with matching placeholders, includes all CLDR plural categories required by its language, has no empty values, uses consistent glossary terms, and fits the interface. Locale-specific CLDR categories may add keys beyond English. Native-speaker review is welcome but is not required before merging. When English strings change, update every shipped locale in the same change where a reliable translation is available; request human translation rather than guessing when it is not. A retired locale is removed only at its maintainer's request.
+Maintainers check that the locale has exactly the same message-key set as English, preserves non-count placeholders, includes all required CLDR categories inside each plural message, has no empty values, uses consistent glossary terms, and fits the interface. An explicit `zero` form is optional in languages that do not require it. Native-speaker review is welcome but is not required before merging. When English strings change, update every shipped locale in the same change with clear, idiomatic translations; AI-assisted translation is expected. A retired locale is removed only at its maintainer's request.
 
 ## Supported locales and credits
 

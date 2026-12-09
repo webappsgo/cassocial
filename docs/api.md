@@ -70,6 +70,16 @@ status. The health field converts dynamic checks and statistics into lists of
 | `GET` | `/api/healthz` | None | Unversioned JSON health alias |
 | `GET` | `/api/healthz.txt` | None | Unversioned dotted key/value API health text |
 
+Health routes use the standard exact `Accept` parser. Frontend routes prefer
+`application/json`, then `text/html`, then `text/plain`; API routes prefer
+`application/json`, then `text/plain`. Media types are matched exactly, so
+lookalikes such as `application/jsonp` do not match, and a media range with
+`q=0` is ignored. `.txt` API paths always return text.
+
+The database, cache, disk, scheduler, and registered dataset health checks are
+refreshed by the built-in `health_probe` task every 30 seconds; health requests
+read their cached results.
+
 Health responses include public project and build information, runtime mode,
 overlay feature state, the current validated public IP snapshot when available,
 component checks, and aggregate request statistics. Public IP discovery runs at
@@ -98,9 +108,11 @@ false unless the optional Organizations feature is configured. Machine-readable
 dotted text prints `true` or `false`, matching JSON. Human-readable health text
 and the HTML page use translated `enabled` or `disabled` labels.
 
-The JSON `features.cache.fallback` flag is present and `false` in the current
-build. External cache configuration and fallback behavior are not implemented
-yet.
+The JSON `features.cache.fallback` flag is `true` while a configured external
+cache is unavailable and the in-process counters are serving requests; it is
+`false` otherwise. `checks.cache` reports the backend health separately. A
+fallback preserves rate-limit behavior locally while the remote backend is
+unavailable; it does not indicate that external-cache configuration is absent.
 
 ## Autodiscovery and CLI downloads
 
@@ -131,9 +143,9 @@ token in the JSON body of the `POST` endpoint below.
 | `POST` | `/api/{api_version}/server/auth/invite/user/{token}` | Accept a user invitation with `{ "email", "password" }`; creates the invited username atomically and returns a masked email and account status |
 | `GET` | `/api/{api_version}/server/auth/invite/server/{token}` | Validate a Server Admin invitation; invalid or unavailable codes return the generic `404` response |
 | `POST` | `/api/{api_version}/server/auth/invite/server/{token}` | Accept a Server Admin invitation with `{ "username", "email", "password" }` |
-| `POST` | `/api/{api_version}/server/auth/forgot-password` | Request password recovery |
-| `POST` | `/api/{api_version}/server/auth/reset-password` | Set a password using a recovery token |
-| `POST` | `/api/{api_version}/server/auth/verify` | Verify an email address with `{ "token": "…" }` |
+| `POST` | `/api/{api_version}/server/auth/password/forgot` | Request password recovery |
+| `POST` | `/api/{api_version}/server/auth/password/reset` | Set a password using a recovery token in the JSON body; the token is never placed in the API URL |
+| `POST` | `/api/{api_version}/server/auth/verify` | Verify an email address with `{ "token": "…" }`; returns `{ "verified": true }` on success |
 | `POST` | `/api/{api_version}/server/auth/logout` | Revoke the authenticated API session |
 | `POST` | `/api/{api_version}/server/auth/refresh` | Refresh the authenticated API session |
 | `POST` | `/api/{api_version}/server/auth/2fa/enable` | Enable TOTP for the authenticated account |
@@ -141,6 +153,23 @@ token in the JSON body of the `POST` endpoint below.
 | `POST` | `/api/{api_version}/server/auth/2fa/disable` | Disable TOTP for the authenticated account |
 | `POST` | `/api/{api_version}/server/auth/passkey/challenge` | Start a passwordless Regular User passkey sign-in |
 | `POST` | `/api/{api_version}/server/auth/passkey/verify` | Verify the passkey sign-in response |
+| `GET` | `/api/{api_version}/server/auth/ldap` | List enabled LDAP providers |
+| `POST` | `/api/{api_version}/server/auth/ldap/{provider}` | Sign in with LDAP; first-time accounts receive a browser username-confirmation handoff |
+| `POST` | `/api/{api_version}/server/auth/ldap/{provider}/exchange` | Exchange the completed browser handoff for the API session |
+| `GET` | `/api/{api_version}/server/auth/oidc/{provider}` | Start OIDC sign-in in the system browser and return a request ID |
+| `POST` | `/api/{api_version}/server/auth/oidc/{provider}/callback` | Poll and exchange the completed browser sign-in for the API session |
+| `GET` | `/api/{api_version}/server/auth/saml` | List enabled SAML providers |
+| `GET` | `/api/{api_version}/server/auth/saml/{provider}` | Start SAML sign-in in the system browser and return a request ID |
+| `POST` | `/api/{api_version}/server/auth/saml/{provider}/exchange` | Exchange the completed browser sign-in for the API session |
+
+When OIDC, LDAP, or SAML creates a new local account, the user must choose or
+confirm the username in the browser at `/server/auth/external/username`. This
+step is a CSRF-protected browser form and has no API mirror. Native clients
+continue polling their protocol-specific exchange endpoint; the server returns
+the API session only after browser confirmation succeeds. LDAP API login
+returns `202` with `status: username_required`, `request_id`, and a
+`redirect_url`. Opening that URL binds the short-lived handoff to the browser
+and removes the request ID from the address bar before rendering the form.
 
 Registration depends on `server.users.enabled` and
 `server.users.registration.mode`. Email verification and password recovery
@@ -187,11 +216,17 @@ cookie does not authorize API requests.
 | `GET`, `POST` | `/api/{api_version}/users/tokens` | Regular User | List or create API tokens |
 | `GET`, `DELETE` | `/api/{api_version}/users/tokens/{token_id}` | Regular User | Read or revoke an owned token |
 | `POST` | `/api/{api_version}/users/tokens/{token_id}/rotate` | Regular User | Rotate an owned token |
+| `GET` | `/api/{api_version}/users/security/2fa` | Regular User | Read authenticator and recovery-key status |
+| `POST` | `/api/{api_version}/users/security/2fa/start` | Regular User | Start a 15-minute TOTP enrollment after current-password verification; returns the secret and `otpauth` QR payload |
+| `POST` | `/api/{api_version}/users/security/2fa/verify` | Regular User | Verify the pending TOTP and return one-time recovery keys plus an acknowledgement ID; activation waits for acknowledgement |
+| `POST` | `/api/{api_version}/users/security/recovery-keys/ack` | Regular User | Acknowledge saving recovery keys and activate the bound TOTP credential or passkey |
+| `POST` | `/api/{api_version}/users/security/2fa/disable` | Regular User | Disable TOTP with the current password and exactly one TOTP code or unused recovery key |
+| `GET` | `/api/{api_version}/users/security/recovery` | Regular User | Read whether recovery keys are configured and how many remain |
+| `POST` | `/api/{api_version}/users/security/recovery/regenerate` | Regular User | Replace recovery keys after password and required second-factor verification; returns the new keys once |
 | `GET` | `/api/{api_version}/users/security/passkeys` | Regular User | List the caller's passkeys |
 | `DELETE` | `/api/{api_version}/users/security/passkeys/{passkey_id}` | Regular User | Revoke an owned passkey |
 | `POST` | `/api/{api_version}/users/security/passkeys/registration/start` | Regular User | Begin WebAuthn registration; reauthentication is required |
 | `POST` | `/api/{api_version}/users/security/passkeys/registration/complete` | Regular User | Complete registration and receive the one-time recovery keys and acknowledgement ID |
-| `POST` | `/api/{api_version}/users/security/recovery-keys/ack` | Regular User | Acknowledge saved recovery keys and activate the pending passkey |
 | `POST` | `/api/{api_version}/users/reauthenticate` | Regular User | Verify the current account password and any required second factor |
 | `POST` | `/api/{api_version}/users/reauthenticate/passkey/challenge` | Regular User | Start passkey reauthentication |
 | `POST` | `/api/{api_version}/users/data/export` | Regular User | Queue an export request using fresh reauthentication bound to the current session or token |
@@ -212,6 +247,11 @@ cookie does not authorize API requests.
 | `GET`, `POST` | `/api/{api_version}/users/shortlinks` | Regular User | List or create the caller's short links |
 | `DELETE` | `/api/{api_version}/users/shortlinks/{code}` | Regular User | Delete an owned short link; returns `204` |
 | `GET` | `/api/{api_version}/shortlinks/{code}` | None | Read public short-link information |
+
+Token list and detail responses include only owner-scoped metadata. The first
+eight characters and last four characters are stored separately from the
+SHA-256 digest and rendered with a masked middle; the raw token is returned
+only once at creation or rotation.
 
 Public account profiles omit email unless the user explicitly enables
 `show_email` in privacy settings. Private account profiles return `404` to
@@ -268,6 +308,9 @@ server-rendered information pages:
 | `GET` | `/api/{api_version}/server/terms` | Read localized Terms source content and its format |
 | `GET` | `/api/{api_version}/server/security` | Read security information |
 | `GET` | `/api/{api_version}/server/security/policy` | Read the security reporting policy |
+| `GET` | `/api/{api_version}/server/{admin_path}/security/policy` | Read the effective disclosure policy Markdown source and default-state flag; placeholders are filled in |
+| `PUT` | `/api/{api_version}/server/{admin_path}/security/policy` | Set `{ "policy": "..." }` (UTF-8, at most 65,536 bytes); requires an admin bearer token and returns the updated source |
+| `DELETE` | `/api/{api_version}/server/{admin_path}/security/policy` | Clear the custom policy and restore the built-in default; requires an admin bearer token |
 | `GET` | `/api/{api_version}/server/security/thanks` | Read the security report receipt page |
 
 Unauthenticated browser telemetry is accepted only by
@@ -330,10 +373,14 @@ Server Admin endpoints use
 `/api/{api_version}/server/{admin_path}/...` and require an `adm_` bearer
 token. The currently mounted API includes:
 
+- `GET` and `PATCH /{admin_username}/profile` read and update only the authenticated admin's profile. Address changes require `current_password`; account-email changes also require `totp_code` when 2FA is enabled. Email verification is pending only when configured and SMTP is working. `POST /{admin_username}/profile/password` requires `current_password`, `new_password`, and `confirm_password`; it enforces policy and password history and revokes other browser sessions. `GET /{admin_username}/profile/token` returns the dedicated profile token metadata or `404`; `POST` creates it (`201`) or regenerates it in place (`200`) after current-password and conditional `totp_code` verification, and returns the new secret once. The browser page can adopt an existing active token owned by that admin; this web-only action preserves scopes and expiry and never echoes the pasted credential.
+
 - `GET /users` lists Regular Users. `POST /users` creates an account from `{ "username", "email", "role" }`; role defaults to `user` and accepts `admin`, `moderator`, or `user`. The response masks the email and reports `pending_activation` with `delivery` set to `sent` or `unavailable`.
+- User moderation is separate from account creation: `GET /moderation/users` lists users with username-prefix search and status filters; `GET /moderation/users/{id}` returns read-only profile details with a masked email, login history, daily API usage, and organization ownership. `POST /moderation/users/{id}/disable` disables login and revokes sessions; `POST /moderation/users/{id}/enable` restores active or pending-verification status; `POST /moderation/users/{id}/sessions/revoke` returns the number of ended sessions. These three POST routes accept no body. `PUT /moderation/users/{id}/role` assigns an existing role.
+- `POST /moderation/users/{id}/password-reset` requires a 10–500 character audit reason and sends a one-use reset email only to a verified address; the token is SHA-256 hashed at rest and expires according to `server.auth.password_reset_ttl` (one hour by default). It returns `202 { "sent": true }` and never returns a password or link. `DELETE /moderation/users/{id}` requires `{ "confirm": true, "username": "…", "reason": "…" }`, disables login and revokes sessions, then returns `202` with a purge date 30 days later. It returns `409 ORG_OWNERSHIP_TRANSFER_REQUIRED` with owned organization slugs until ownership is resolved.
 - `GET /roles`, `POST /roles`, `GET /roles/{id}`, `PATCH /roles/{id}`, and `DELETE /roles/{id}` manage Regular User roles. Custom role deletion requires `{ "replacement_role_id": <id> }` and reassigns users in one transaction. Built-in roles are immutable; invalid permissions or IDs return `422`, duplicate names return `409`, and attempts to change built-ins return `403`.
 - Account creation requires a configured public activation origin before it writes anything. When SMTP is unavailable or delivery fails, the response includes a one-use activation URL that expires after 24 hours. With successful delivery, `activation_url` is `null`. Password setup happens at `/server/auth/activate/{token}`; a GET displays the form without consuming the token, and a POST sets the password and activates the account atomically.
-- `GET /users/invites`, `POST /users/invites`, `GET /users/invites/{id}`, and `DELETE /users/invites/{id}` manage Regular User invitations. Creation binds the selected username, defaults to one use and the configured invite lifetime, and returns the raw code once.
+- `GET /users/invites`, `POST /users/invites`, `GET /users/invites/{id}`, and `DELETE /users/invites/{id}` manage Regular User invitations. Creation accepts a normalized username under the regular-user validation rules, optional `role` (an existing Regular User role, default `user`), and optional `expires_at`; it binds the username and role, defaults to one use and the configured invite lifetime, and returns the raw code once. Invalid role slugs return `422`.
 - `POST /admins/invite` creates an anonymous Server Admin invitation. `GET /admins/invites` and `DELETE /admins/invites/{id}` are scoped to invitations created by the caller. Creation returns the one-time invite URL; `max_uses: 0` allows unlimited uses.
 - `GET /stats`
 - `GET /settings` and `PUT /settings`
@@ -344,11 +391,11 @@ token. The currently mounted API includes:
 - `POST /services/import` and `POST /cache/clear`
 - `GET /email/config`, `PUT /email/config`, and `POST /email/test`
 - `GET /ssl` returns editable settings and sanitized certificate status; it never returns private keys or certificate PEM.
-- `PATCH /ssl` accepts only writable SSL settings, validates the merged configuration, and reports whether a TLS listener restart is required.
+- `PATCH /ssl` accepts only writable SSL settings and rejects `cert`, `key`, and `min_version`, which are editable on the server-rendered admin page only. It validates the merged configuration and reports whether a TLS listener restart is required.
 - `POST /security/auth/saml/providers/{provider}/certificate` accepts JSON `{ "mode": "generate" }` or multipart `mode=upload` with PEM `certificate` and `private_key` file parts. Uploaded keys must match a currently valid certificate.
 - `GET /announcements` returns `{ "web": { "announcements": { "enabled", "messages" } } }`; `PATCH /announcements` replaces that configuration and returns `422` for invalid IDs, types, or time windows.
 - `GET /privacy` returns the editable `server.privacy.*` configuration. `PATCH /privacy` validates and saves those settings without a restart; invalid values return `400 VALIDATION_FAILED` naming the setting. Audit events list changed keys only, never text values.
-- `GET /url` returns `server.public_origin`, its configuration-file owner, the effective link scheme, domain-learning settings, detected hosts, and the inferred wildcard. `PATCH /url` accepts `public_origin`, `learning`, `min_samples`, `sample_window`, `log_changes`, and `live_reload`; an empty `public_origin` restores the DOMAIN fallback. Invalid values return `422` naming the setting. Origin and detection configuration changes take effect immediately; `live_reload` controls when newly learned hosts and samples enter URL and CORS resolution. Audit events list changed keys only.
+- `GET /url/settings` returns URL settings in `data.settings`, including `public_origin`, nested `url_detection` controls, `detected_domains`, and `inferred_wildcard`. `PATCH /url/settings` accepts a partial `{ "settings": { ... } }` body; unknown and read-only keys return `400`, invalid values return `422` naming the setting, and successful responses return updated settings. An empty `public_origin` restores the DOMAIN fallback. Changes take effect immediately and audit events list changed keys only.
 - `POST /ssl/renew` renews an app-managed certificate synchronously; system-managed and user-managed certificates return `409`.
 - `GET /ssl/dns-credentials` reports the configured DNS-01 provider, known credential variable names and `set` status, and the server-written validation timestamp. It never returns credential values.
 - `PATCH /ssl/dns-credentials` requires `{ "current_password": "…" }` and accepts `{ "credentials": { "VARIABLE": "value", "OTHER": null }, "clear": false }`. Values are encrypted in `secrets.yml`; `null` removes one variable and `clear: true` removes all. The response contains variable names and provider validation warnings only.
@@ -358,7 +405,7 @@ token. The currently mounted API includes:
 - `GET` and `PATCH /{admin_username}/notifications/preferences` for the authenticated admin's notification settings
 - `GET /security/allowlist`, `POST /security/allowlist`, `DELETE /security/allowlist/{id}`, and `GET /security/allowlist/check/{ip}`
 - `GET /security/ratelimit` and `PATCH /security/ratelimit`
-- `GET /security/tokens`, `DELETE /security/tokens/{id}`, and `POST /security/tokens/{id}/rotate`
+- `GET /security/tokens`, `DELETE /security/tokens/{id}`, and `POST /security/tokens/{id}/rotate` are scoped to the authenticated admin's own token records. Listing returns metadata only; revocation returns `204`; rotation preserves name, scopes, and expiry, and returns the replacement secret once. Missing and foreign IDs both return `404`.
 - `GET /network/blocklists`, `PATCH /network/blocklists`, and `GET /network/blocklists/stats`
 - `POST /network/blocklists/sources`, `PATCH /network/blocklists/sources/{name}`, and `DELETE /network/blocklists/sources/{name}`
 - `POST /network/blocklists/update`, `POST /network/blocklists/update/{name}`, and `GET /network/blocklists/check/{ip}`
@@ -368,23 +415,28 @@ token. The currently mounted API includes:
 
 The setup API is under `/api/{api_version}/server/{admin_path}/setup/`. On
 first run, the one-time setup token is shown once on an interactive operator
-TTY via stdout and is never logged or written to a file for web access;
-`POST /setup/verify`
-validates it and issues a short-lived setup session cookie. That cookie
-authorizes the remaining setup steps until completion. The server-rendered
-forms post to same-origin CSRF-protected routes which call the same step
-handlers.
+TTY via stdout; only its SHA-256 hash is stored in
+`{config_dir}/setup_token.txt`. API callers send it in
+`Authorization: Bearer <setup-token>` on every setup request. The token is
+never accepted in a JSON body, cookie, query parameter, or server-side session.
+The HTML entry form posts it once as `setup_token`; later server-rendered forms
+carry it in a hidden field and include CSRF protection. Setup has no session
+cookie, and completed step status is persisted so setup resumes after a restart.
 
 | Method | Path suffix | Step |
 |--------|-------------|------|
-| `GET` | `/setup` | Read setup status |
-| `POST` | `/setup/verify` | Verify the one-time setup token |
-| `POST` | `/setup/account` | Create the primary Server Admin |
+| `GET` | `/setup` | Read persisted step status (Bearer setup token required) |
+| `POST` | `/setup/verify` | Verify the one-time setup token from the Bearer header |
+| `POST` | `/setup/account` | Create the primary Server Admin; requires the first-run step |
 | `POST` | `/setup/token` | Create an admin-bound API token; raw value returned once |
-| `POST` | `/setup/config` | Save app branding, domain, mode, and timezone |
-| `POST` | `/setup/security` | Save optional backup encryption and admin TOTP settings |
+| `POST` | `/setup/config` | Save app branding, domain, and mode; timezone is displayed read-only from process `TZ` and is never persisted. The web form must acknowledge saving its token |
+| `POST` | `/setup/security` | Save backup encryption and security settings |
 | `POST` | `/setup/services` | Save HTTPS and Regular User registration settings |
-| `POST` | `/setup/complete` | Invalidate setup token and create the admin browser session |
+| `POST` | `/setup/complete` | Require all earlier steps, mark setup complete, invalidate the setup token, and create the admin browser session |
+
+Calling a step before its prerequisites returns `409 SETUP_STEP_ORDER` with the
+remaining step names. Setup token rotation is available only through
+`cassocial --maintenance setup-token` as root on an interactive TTY.
 
 Setup pages and the operations available after setup are described in
 [Administration](admin.md).

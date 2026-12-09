@@ -111,8 +111,8 @@ canonical prefix in SQLite and in remote databases.
 
 | SQLite database | Tables | Ownership |
 |-----------------|--------|-----------|
-| `users.db` | `admins`, `users`, `profiles`, `links`, `profile_themes`, `qr_code_settings`, `footer_items`, `profile_tags`, `profile_maintenance`, `profile_verification`, `featured_profiles`, `import_jobs`, `data_exports`, `user_consent`, `api_keys`, `api_webhooks`, `analytics`, `analytics_sessions`, `analytics_hourly`, `profile_views`, `link_clicks`, `shortlinks`, `user_preferences`, `tokens`, `two_factor_backup_codes`, `email_verification_tokens`, `password_reset_tokens`, `user_notifications`, `user_sessions`, `custom_domains`, `custom_domain_audit`, `server_admin_backup_codes`, `admin_preferences`, `admin_notifications`, `totp_secrets`, `passkeys`, `trusted_devices` | Regular User or Server Admin owned credentials, content, preferences, activity, or account records |
-| `server.db` | `services`, `themes`, `settings`, `audit_log`, `learned_origins`, `cluster_nodes`, `srv_cluster_state`, `health_statistics`, `health_request_hours`, `app_secrets`, `captcha_challenges`, `security_reports`, `security_thanks`, `ip_allowlist`, `blocked_patterns`, `reported_content`, `admin_sessions`, `rate_limits`, `scheduler_tasks`, `scheduler_history`, `backups`, `srv_config`, `srv_config_meta`, `app_secret_revocations` | Shared catalogs, server configuration, security, operational state, and system history |
+| `users.db` | `admins`, `users`, `profiles`, `links`, `profile_themes`, `qr_code_settings`, `footer_items`, `profile_tags`, `profile_maintenance`, `profile_verification`, `featured_profiles`, `import_jobs`, `data_exports`, `user_consent`, `api_keys`, `api_webhooks`, `analytics`, `analytics_sessions`, `analytics_hourly`, `profile_views`, `link_clicks`, `shortlinks`, `user_preferences`, `tokens`, `two_factor_backup_codes`, `email_verifications` (canonical), `email_verification_tokens` (legacy migration compatibility), `password_resets` (canonical), `password_reset_tokens` (legacy migration compatibility), `password_history`, `user_activity`, `user_notifications`, `user_sessions`, `custom_domains`, `custom_domain_audit`, `server_admin_backup_codes`, `admin_preferences`, `admin_notifications`, `totp_secrets`, `passkeys`, `trusted_devices` | Regular User or Server Admin owned credentials, content, preferences, activity, or account records |
+| `server.db` | `services`, `themes`, `settings`, `audit_log`, `learned_origins`, `cluster_nodes`, `srv_cluster_state`, `health_statistics`, `health_request_hours`, `update_check_state`, `app_secrets`, `captcha_challenges`, `security_reports`, `security_thanks`, `ip_allowlist`, `blocked_patterns`, `reported_content`, `admin_sessions`, `rate_limits`, `scheduler_tasks`, `scheduler_history`, `backups`, `srv_config`, `srv_config_meta`, `app_secret_revocations` | Shared catalogs, server configuration, security, operational state, and system history |
 
 The legacy SQLite schema uses `server_admins` and a mixed `sessions` table.
 Startup migration preserves all existing account and session data while
@@ -122,7 +122,7 @@ moving accounts to `admins` and separating admin sessions from `user_sessions`.
 
 | Sensitivity | Fields |
 |-------------|--------|
-| Secret | `password_hash`, `two_factor_secret`, `password_reset_token`, `smtp_password`, `bypass_token` |
+| Secret | `password_hash`, `two_factor_secret`, legacy `password_reset_token`, `smtp_password`, `bypass_token` |
 | Private | `email`, `last_login`, `two_factor_enabled` |
 | Internal | `role`, `status`, `created_at`, settings keys, profile and link owner IDs, link and profile IDs, service IDs, profile visibility/domain-verification settings, and view/click counters |
 | Public | `username`, `slug`, `display_name`, `bio`, `avatar_url`, `header_image_url`, `show_usernames`, and public link-card title, destination, displayed username, icon, colors, and order |
@@ -153,6 +153,7 @@ themes. The `/debug/components` gallery renders each component and its states.
 | Code block | `.code-block-pre`, `.code-block-code` | None | Copy action |
 | Data table | Existing `.data-table` block | `.data-table-sm` | `[aria-sort]` |
 | Administration shell | `.admin-container`, `.admin-sidebar`, `.admin-nav`, `.admin-nav-section`, `.admin-nav-heading`, `.admin-nav-list`, `.admin-nav-link`, `.admin-nav-icon`, `.admin-main`, `.admin-page-header`, `.admin-section-header`, `.admin-actions`, `.admin-stats-grid` | None | `[aria-current="page"]` |
+| Moderation metadata | `.moderation-definition-list`, `.moderation-definition-list__term`, `.moderation-definition-list__value` | None | Long values wrap |
 | Administration footer | `.admin-footer-content`, `.admin-footer-separator`, `.admin-footer-status`, `.admin-footer-version`, `.admin-footer-docs` | None | Long content wraps |
 | Notification menu | `.notification-dropdown`, `.notification-dropdown-list`, `.notification-dropdown-footer`, `.bell-button`, `.notification-badge` | None | Open and unread states |
 | Contact and status details | `.status-indicator`, `.contact-review`, `.contact-honeypot` | None | Honeypot remains off-screen and out of keyboard navigation |
@@ -170,18 +171,18 @@ profiles and their links return `404` to callers other than the owner.
 | Method | Route | Authentication | GraphQL field | Request and response |
 |--------|-------|----------------|---------------|----------------------|
 | `GET` | `/api/{api_version}/users/profiles` | Regular User bearer token (`usr_`) | `-` (Regular User auth) | No body; returns the caller's profiles. |
-| `POST` | `/api/{api_version}/users/profiles` | Regular User bearer token (`usr_`) | JSON profile fields: `slug`, `display_name`, optional `bio`, `avatar_url`, `header_image_url`, `show_usernames`, `visibility`, `meta_title`, and `meta_description`; returns the created profile. |
+| `POST` | `/api/{api_version}/users/profiles` | Regular User bearer token (`usr_`) | `-` (Regular User auth) | JSON profile fields: `slug`, `display_name`, optional `bio`, `avatar_url`, `header_image_url`, `show_usernames`, `visibility`, `meta_title`, and `meta_description`; returns the created profile. |
 | `GET` | `/api/{api_version}/users/profiles/{profile_id}` | Regular User bearer token (`usr_`) | `-` (Regular User auth) | No body; returns the caller-owned profile. |
-| `PATCH` | `/api/{api_version}/users/profiles/{profile_id}` | Regular User bearer token (`usr_`) | JSON object containing fields to update; returns the updated profile. |
-| `DELETE` | `/api/{api_version}/users/profiles/{profile_id}` | Regular User bearer token (`usr_`) | No body; deletes the caller-owned profile and returns `204`. |
+| `PATCH` | `/api/{api_version}/users/profiles/{profile_id}` | Regular User bearer token (`usr_`) | `-` (Regular User auth) | JSON object containing fields to update; returns the updated profile. |
+| `DELETE` | `/api/{api_version}/users/profiles/{profile_id}` | Regular User bearer token (`usr_`) | `-` (Regular User auth) | No body; deletes the caller-owned profile and returns `204`. |
 | `GET` | `/api/{api_version}/profiles/{slug}` | None | `publicProfile` | No body; returns the public profile representation or `404`. |
 | `GET` | `/api/{api_version}/profiles/{slug}/links` | None | `publicProfileLinks` | No body; returns active public links in display order or `404`. |
 | `GET` | `/api/{api_version}/profiles/{slug}/qr` | None for a public profile; owner token for a private profile | `-` (Binary) | Optional `format` (`png` or `svg`) and `size` query values; returns the generated QR image. |
 | `GET` | `/api/{api_version}/users/profiles/{profile_id}/links` | Regular User bearer token (`usr_`) | `-` (Regular User auth) | No body; returns the caller-owned profile's ordered links. |
-| `POST` | `/api/{api_version}/users/profiles/{profile_id}/links` | Regular User bearer token (`usr_`) | JSON link fields: `title`, `url`, optional `service_id`, `username`, `icon_url`, `background_color`, and `text_color`; returns the created link. |
-| `PUT` | `/api/{api_version}/users/links/{link_id}` | Regular User bearer token (`usr_`) | JSON object containing link fields to update; returns the updated link. |
-| `DELETE` | `/api/{api_version}/users/links/{link_id}` | Regular User bearer token (`usr_`) | No body; deletes the caller-owned link and returns `204`. |
-| `POST` | `/api/{api_version}/users/profiles/{profile_id}/links/order` | Regular User bearer token (`usr_`) | JSON `{ "link_ids": ["..."] }`; returns the updated link order. |
+| `POST` | `/api/{api_version}/users/profiles/{profile_id}/links` | Regular User bearer token (`usr_`) | `-` (Regular User auth) | JSON link fields: `title`, `url`, optional `service_id`, `username`, `icon_url`, `background_color`, and `text_color`; returns the created link. |
+| `PUT` | `/api/{api_version}/users/links/{link_id}` | Regular User bearer token (`usr_`) | `-` (Regular User auth) | JSON object containing link fields to update; returns the updated link. |
+| `DELETE` | `/api/{api_version}/users/links/{link_id}` | Regular User bearer token (`usr_`) | `-` (Regular User auth) | No body; deletes the caller-owned link and returns `204`. |
+| `POST` | `/api/{api_version}/users/profiles/{profile_id}/links/order` | Regular User bearer token (`usr_`) | `-` (Regular User auth) | JSON `{ "link_ids": ["..."] }`; returns the updated link order. |
 | `GET` | `/api/{api_version}/users/profiles/{profile_id}/analytics` | Regular User bearer token (`usr_`) | `-` (Regular User auth) | Optional `period` query value (`day`, `week`, `month`, `year`, or `all`); returns view, click, geography, device, and referrer aggregates. |
 | `GET` | `/api/{api_version}/users/profiles/{profile_id}/analytics/links` | Regular User bearer token (`usr_`) | `-` (Regular User auth) | No body; returns click counts by link. |
 | `GET` | `/api/{api_version}/users/profiles/{profile_id}/analytics/export` | Regular User bearer token (`usr_`) | `-` (Regular User auth) | Returns the profile analytics export in the requested supported format. |
@@ -191,8 +192,8 @@ profiles and their links return `404` to callers other than the owner.
 | `GET` | `/api/{api_version}/services/popular` | None | `popularServices` | No body; returns popular active services. |
 | `GET` | `/api/{api_version}/services/{service_id}` | None | `service` | No body; returns one active service or `404`. |
 | `GET` | `/api/{api_version}/users/shortlinks` | Regular User bearer token (`usr_`) | `-` (Regular User auth) | No body; returns the caller's short links. |
-| `POST` | `/api/{api_version}/users/shortlinks` | Regular User bearer token (`usr_`) | JSON `{ "profile_id": "...", "url": "https://...", "custom_code": "...", "expires_in": 0 }`; returns the created short link and its public short URL. |
-| `DELETE` | `/api/{api_version}/users/shortlinks/{code}` | Regular User bearer token (`usr_`) | No body; deletes the caller-owned short link and returns `204`. |
+| `POST` | `/api/{api_version}/users/shortlinks` | Regular User bearer token (`usr_`) | `-` (Regular User auth) | JSON `{ "profile_id": "...", "url": "https://...", "custom_code": "...", "expires_in": 0 }`; returns the created short link and its public short URL. |
+| `DELETE` | `/api/{api_version}/users/shortlinks/{code}` | Regular User bearer token (`usr_`) | `-` (Regular User auth) | No body; deletes the caller-owned short link and returns `204`. |
 | `GET` | `/api/{api_version}/shortlinks/{code}` | None | `shortlink` | No body; returns public short-link metadata or `404`. |
 | `GET` | `/api/{api_version}/links/{link_id}/click` | None | `-` (Internal) | No body; records an allowed click and redirects to the validated link destination. |
 
@@ -210,23 +211,23 @@ These are Cassocial-specific profile, link-tracking, QR, and short-link pages
 and actions. Account, authentication, preference, and Server Admin pages
 defined by AI.md are inventoried there.
 
-| Path | Method | Description |
-|------|--------|-------------|
-| `/{slug}` | `GET` | Render the public profile or return `404` for a private profile viewed by anyone other than its owner. |
-| `/{slug}/qr` | `GET` | Return a QR image for a public profile; private profiles require the owner's session. |
-| `/links/{id}/click` | `GET` | Record an allowed profile-link click and redirect to its validated destination. |
-| `/s/{code}` | `GET` | Resolve a public short link and redirect to its validated destination. |
-| `/users/{username}` | `GET` | Render a public user's profile. |
-| `/users/{username}.txt` | `GET` | Return the public user's profile as text. |
-| `/users/profiles/new` | `GET` | Render the create-profile form. |
-| `/users/profiles/new` | `POST` | Create a profile; submits to `POST /api/{api_version}/users/profiles`. |
-| `/users/profiles/{id}` | `GET` | Render an owned profile's edit form. |
-| `/users/profiles/{id}` | `POST` | Update an owned profile; submits to `PATCH /api/{api_version}/users/profiles/{profile_id}`. |
-| `/users/profiles/{id}/delete` | `POST` | Delete an owned profile; submits to `DELETE /api/{api_version}/users/profiles/{profile_id}`. |
-| `/users/profiles/{id}/links` | `GET` | Render an owned profile's link-management page. |
-| `/users/profiles/{id}/links` | `POST` | Add a link to an owned profile; submits to `POST /api/{api_version}/users/profiles/{profile_id}/links`. |
-| `/users/links/{id}` | `POST` | Update an owned link; submits to `PUT /api/{api_version}/users/links/{link_id}`. |
-| `/users/links/{id}/delete` | `POST` | Delete an owned link; submits to `DELETE /api/{api_version}/users/links/{link_id}`. |
+| Method | Path | Page or action | Authentication | Purpose | Form fields | Paired API route |
+|--------|------|----------------|----------------|---------|-------------|------------------|
+| `GET` | `/{slug}` | Public profile page | Public; the owner's session is required to view a private profile | Render the profile and its active links, or return `404` when the viewer cannot access a private profile. | N/A | N/A |
+| `GET` | `/{slug}/qr` | Profile QR image | Public; the owner's session is required for a private profile | Return a QR image for a public profile or the authenticated owner's private profile. | N/A | N/A |
+| `GET` | `/links/{id}/click` | Link click redirect action | Public; optional user session for attribution | Record an allowed profile-link click and redirect to its validated destination. | N/A | `GET /api/{api_version}/links/{link_id}/click` |
+| `GET` | `/s/{code}` | Short-link redirect action | Public | Resolve a public short link and redirect to its validated destination. | N/A | N/A |
+| `GET` | `/users/{username}` | Public user profile page | Public; optional user session | Render the user's public profile. | N/A | N/A |
+| `GET` | `/users/{username}.txt` | Public user profile text | Public; optional user session | Return the user's public profile as text. | N/A | N/A |
+| `GET` | `/users/profiles/new` | Create-profile page | Signed-in Regular User session | Render the profile creation form. | N/A | N/A |
+| `POST` | `/users/profiles/new` | Create profile action | Signed-in Regular User session | Create a profile owned by the signed-in user. | `csrf_token`, `slug`, `display_name`, `bio`, `avatar_url`, `header_image_url`, `meta_title`, `meta_description`, `is_public`, `show_usernames` | `POST /api/{api_version}/users/profiles` |
+| `GET` | `/users/profiles/{id}` | Edit-profile page | Signed-in profile owner | Render the profile edit form. | N/A | N/A |
+| `POST` | `/users/profiles/{id}` | Update profile action | Signed-in profile owner | Update the owned profile. | `csrf_token`, `slug`, `display_name`, `bio`, `avatar_url`, `header_image_url`, `meta_title`, `meta_description`, `is_public`, `show_usernames` | `PATCH /api/{api_version}/users/profiles/{profile_id}` |
+| `POST` | `/users/profiles/{id}/delete` | Delete profile action | Signed-in profile owner | Delete the owned profile. | `csrf_token` | `DELETE /api/{api_version}/users/profiles/{profile_id}` |
+| `GET` | `/users/profiles/{id}/links` | Profile link-management page | Signed-in profile owner | Render the owned profile's link-management page. | N/A | N/A |
+| `POST` | `/users/profiles/{id}/links` | Add profile link action | Signed-in profile owner | Add a link to the owned profile. | `csrf_token`, `title`, `url`, `username`, `icon_url` | `POST /api/{api_version}/users/profiles/{profile_id}/links` |
+| `POST` | `/users/links/{id}` | Update profile link action | Signed-in profile owner | Update a link belonging to the signed-in user's profile. | `csrf_token`, `title`, `url`, `username` | `PUT /api/{api_version}/users/links/{link_id}` |
+| `POST` | `/users/links/{id}/delete` | Delete profile link action | Signed-in profile owner | Delete a link belonging to the signed-in user's profile. | `csrf_token` | `DELETE /api/{api_version}/users/links/{link_id}` |
 
 ### Trust boundaries & external services
 

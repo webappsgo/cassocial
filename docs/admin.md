@@ -8,19 +8,25 @@ route is `/server/{admin_path}`; `server.admin_path` defaults to
 ## First Server Admin
 
 On first start, Cassocial shows the one-time setup token once on an interactive
-operator TTY via stdout. It is never logged or written to a file for web
-access. Open `/server/{admin_path}` and submit the token. The server then guides you
-through creating the primary Server Admin, generating an admin-bound API
-token, setting the app name/domain/mode/timezone, optionally configuring
-encrypted scheduled backups and admin TOTP, choosing HTTPS and Regular User
-registration, and completing setup. Regular User accounts are disabled by
-default; when enabled, `server.users.registration.mode` controls whether
+operator TTY via stdout and stores only its SHA-256 hash in
+`{config_dir}/setup_token.txt`. Open `/server/{admin_path}` and submit the token
+in the initial form. The server then guides you through creating the primary
+Server Admin, generating an admin-bound API token, setting the app
+name/domain/mode, viewing the process timezone read-only, configuring backup
+security, choosing HTTPS and Regular User registration, and completing setup.
+Regular User accounts are disabled by default; when enabled,
+`server.users.registration.mode` controls whether
 public registration is `open` or `private`. In either mode, Server Admins can
-manage existing Regular User accounts; invitation and direct-create onboarding
-are not yet exposed. See the [Regular User guide](users.md) and
-[configuration reference](configuration.md#regular-user-registration). Setup forms are server-rendered and include
-CSRF protection; JavaScript only enhances token copying. The API token and TOTP
-recovery codes are displayed once. Completion invalidates the setup token and
+manage existing Regular User accounts. The user invitation workflow is
+available from the administration panel; it issues username-bound,
+single-use invitations. See the [Regular User guide](users.md) and
+[configuration reference](configuration.md#regular-user-registration). Setup
+forms are server-rendered and include CSRF protection after the initial token
+form; JavaScript only enhances token copying. There is no setup session cookie.
+API calls use `Authorization: Bearer <setup-token>`, and completed step state is
+stored so setup can resume after a restart. The API token is shown once; an
+unacknowledged web token is replaced if generated again. Admin sign-in remains
+disabled until setup completes. Completion invalidates the setup token and
 signs the new primary admin into the browser. The primary account cannot be
 deleted.
 
@@ -35,6 +41,8 @@ The current browser administration interface includes these pages:
 | Path | Purpose |
 |------|---------|
 | `/server/{admin_path}` | Server dashboard and overview (canonical path; a trailing slash redirects here) |
+| `/server/{admin_path}/{admin_username}/profile` | Update the authenticated admin's username, account email, and optional notification email; create or regenerate the dedicated profile API token or adopt an existing owned non-agent token after current-password and, when enabled, 2FA verification |
+| `/server/{admin_path}/{admin_username}/profile/password` | Change the authenticated admin's password and revoke other browser sessions |
 | `/server/{admin_path}/{admin_username}/preferences` | Update the authenticated admin's theme, font size, motion, date, and time preferences |
 | `/server/{admin_path}/{admin_username}/notifications` | Review the authenticated admin's stored notification history and mark entries read |
 | `/server/{admin_path}/{admin_username}/notifications/preferences` | Update the authenticated admin's WebUI and email notification preferences |
@@ -48,7 +56,7 @@ The current browser administration interface includes these pages:
 | `/server/{admin_path}/scheduler` | View built-in task schedules and current-process run counts, update schedules, enable or disable tasks, and queue a task to run now |
 | `/server/{admin_path}/logs` | View bounded recent tails of access, error, audit, security, and server logs |
 | `/server/{admin_path}/email` | Configure and test SMTP |
-| `/server/{admin_path}/ssl` | Configure the TLS listener, certificate domains, ACME challenge and provider; DNS credentials are write-only and encrypted in `secrets.yml` |
+| `/server/{admin_path}/ssl` | Configure the TLS listener, manual certificate and key paths, minimum TLS version, certificate domains, ACME challenge and provider; listener changes show a restart notice, and DNS credentials are write-only and encrypted in `secrets.yml` |
 | `/server/{admin_path}/tracking` | Configure consent-gated analytics providers and test configured endpoints |
 | `/server/{admin_path}/privacy` | Configure consent text, data handling disclosures, cookie categories, retention, and third-party services; preview both sold and not-sold variants |
 | `/server/{admin_path}/announcements` | Schedule site-wide messages, edit active windows, and allow visitor dismissal |
@@ -61,11 +69,12 @@ The current browser administration interface includes these pages:
 | `/server/{admin_path}/security/ratelimit` | Configure always-on read, write, health, strict-action, failed bearer-authentication, login, password reset, and registration limits |
 | `/server/{admin_path}/security/tokens` | Inventory API-token metadata, create admin tokens, rotate credentials, and revoke tokens |
 | `/server/{admin_path}/security/auth` | Configure and test OIDC, LDAP, and SAML identity providers, including SAML service-provider certificate generation and upload |
-| `/server/{admin_path}/users` | Manage Regular User status and delete Regular User accounts |
+| `/server/{admin_path}/moderation/users` | Search Regular Users, review masked profile/security activity, assign roles, manage account access and schedule confirmed deletion |
 | `/server/{admin_path}/users/roles` | View built-in and custom Regular User roles, edit custom permissions, and reassign users before deleting a custom role |
-| `/server/{admin_path}/users/invites` | Create, list, and revoke username-bound, single-use Regular User invitations; newly issued codes are shown once |
+| `/server/{admin_path}/users/invites` | Create username- and role-bound, single-use Regular User invitations, list and revoke them; newly issued codes are shown once |
 | `/server/{admin_path}/admins/invite` | Create and list the current Server Admin's invitations, reveal a new URL once, and revoke owned invitations |
 | `/server/{admin_path}/security/reports` | Review encrypted vulnerability reports and update triage status |
+| `/server/{admin_path}/security/policy` | Edit the public coordinated disclosure policy in Markdown; save validates UTF-8 and the 65,536-byte limit, while Reset restores the built-in policy |
 | `POST /server/{admin_path}/{admin_username}/logout` | Revoke the authenticated Server Admin's browser session |
 
 The shared pages `/server/about`, `/server/privacy`, `/server/contact`,
@@ -74,6 +83,10 @@ information. Terms and contact details are controlled by the server operator.
 The Pages section edits About, Privacy, Contact, Help, and Terms. Contact
 settings include form availability, recipient address, CAPTCHA provider,
 success message, and a test message sent to the configured contact recipient.
+The public disclosure policy at `/server/security/policy` uses the built-in
+safe-harbor text when the effective policy is empty. Its editor is under
+Security; the public renderer drops raw HTML and renders external links as
+text.
 
 Account settings (`server.users`, `server.admin`, and `server.admin_path`) are
 stored in `server.yml` unless an operator drop-in supplies the effective value.
@@ -121,6 +134,7 @@ The administration API is under
 `/api/{api_version}/server/{admin_path}/...` and requires a Server Admin bearer
 token beginning with `adm_`. Admin self-preference routes are scoped to the
 authenticated username at `/api/{api_version}/server/{admin_path}/{admin_username}/preferences`.
+The self-profile API at `/api/{api_version}/server/{admin_path}/{admin_username}/profile` is similarly scoped to the authenticated admin; `GET` returns the current and pending email state, while `PATCH` updates the username and email addresses. `POST /profile/password` requires `current_password`, `new_password`, and `confirm_password`, enforces configured password policy and history, and revokes the admin's other browser sessions. Its `/token` endpoint reads the dedicated `profile` token metadata and creates or regenerates that token after current-password and conditional 2FA verification; the replacement secret is returned once. The browser profile page can also adopt an existing active token owned by that admin, preserving its scope and expiry without displaying the secret.
 The currently mounted endpoints cover Regular
 User management, settings, statistics, backup creation and inventory, service import, cache
 clearing, SMTP, DNS-01 credential status and updates, privacy settings, public-page content, notification preferences, rate limits, API-token inventory and
@@ -178,13 +192,16 @@ area provides:
 | `/users/notifications` | Review stored notification history and mark entries read |
 | `/users/settings/appearance` | Theme and appearance preferences |
 | `/users/tokens` | Create, rotate, and revoke API tokens |
-| `/users/security` | Register, name, and revoke passkeys; acknowledge one-time recovery keys |
+| `/users/security` | Enroll or disable TOTP, regenerate recovery keys, and register, name, or revoke passkeys |
 | `/users/security/passkeys` | Passkey-management alias for `/users/security` |
+| `/users/security/recovery` | Review recovery-key status and regenerate keys |
 | `/users/security/sessions` | Review and revoke browser sessions |
 | `/users/{username}` | Public account profile, when visible |
 
 Forms work without JavaScript and use session authentication and CSRF
 protection. API tokens are shown only once when created; store them securely.
+Saved token metadata displays the first eight characters, a masked middle, and
+the last four characters. It never contains the complete credential.
 
 ## Configuration safety
 
