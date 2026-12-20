@@ -1,7 +1,7 @@
 # Development
 
 Cassocial builds and tests inside the project Go toolchain container. Docker,
-Git, and Make are required; installing Go on the host is not required.
+Git, and Make are required; installing Go on the local machine is not required.
 
 ## Checkout and build
 
@@ -12,14 +12,14 @@ make build
 make test
 ```
 
-`make build` creates debug server and CLI binaries for the host platform and
+`make build` creates debug server and CLI binaries for the local platform and
 all eight Linux, macOS, Windows, and FreeBSD amd64/arm64 combinations under
 `$PROJECT_TMP_DIR/go/bin/`. `make release` creates optimized binaries, a
 source archive, and checksums under `$PROJECT_TMP_DIR/go/release/` without
 tagging or publishing. CGO is disabled for every build. The Makefile keeps its
 Go module and build caches under the same project-scoped temporary root.
 
-`make docker` builds and loads the host-platform container image locally, then
+`make docker` builds and loads the local-platform container image, then
 checks the required runtime commands and waits for the image's Tor health to
 become healthy. A runner without outbound network access reports a skip unless
 `REQUIRE_OVERLAY=1` is set. Publishing images and release artifacts is handled

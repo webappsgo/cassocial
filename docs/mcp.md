@@ -42,7 +42,7 @@ Set the token in your shell without putting it in a command history:
 export MCP_TOKEN='your-existing-api-token'
 ```
 
-Add the endpoint to Claude Code, replacing the host and API version with the
+Add the endpoint to Claude Code, replacing the server address and API version with the
 values shown on `/server/help/mcp`. The examples use the default API version
 `v1`; substitute the configured `server.api_version` when it differs:
 

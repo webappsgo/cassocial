@@ -16,7 +16,7 @@ Thank you for your interest in contributing to Cassocial!
 git clone https://github.com/webappsgo/cassocial.git
 cd cassocial
 
-# Build debug binaries for the host and all eight platforms
+# Build debug binaries for the local platform and all eight platforms
 make build
 
 # Run the required lint, security, test, and binary checks
@@ -37,10 +37,10 @@ tests/        Integration test scripts
 
 | Command | Purpose |
 |---------|---------|
-| `make build` | Debug server and CLI binaries for the host and all 8 platforms |
+| `make build` | Debug server and CLI binaries for the local platform and all 8 platforms |
 | `make test` | Lint, vulnerability scan, unit tests with coverage, and binary checks |
 | `make release` | Optimized binaries, source archive, and checksums; no publish |
-| `make docker` | Build and load the host-platform Docker image locally |
+| `make docker` | Build and load the local-platform Docker image |
 | `make clean` | Remove only project-scoped local binaries and releases |
 | `make help` | List the supported targets |
 

@@ -17,7 +17,7 @@ docker compose up -d
 
 The container listens on port 80 and publishes it on the Docker bridge at
 `172.17.0.1:64580`. Put a reverse proxy on the same network for external
-access. The host-side configuration and data persist under the deployment
+access. The configuration and data outside the container persist under the deployment
 directory's `volumes/` tree.
 
 ### All-in-One image
