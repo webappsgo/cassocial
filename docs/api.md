@@ -147,7 +147,7 @@ token in the JSON body of the `POST` endpoint below.
 | `POST` | `/api/{api_version}/server/auth/password/reset` | Set a password using a recovery token in the JSON body; the token is never placed in the API URL |
 | `POST` | `/api/{api_version}/server/auth/verify` | Verify an email address with `{ "token": "…" }`; returns `{ "verified": true }` on success |
 | `POST` | `/api/{api_version}/server/auth/logout` | Revoke the authenticated API session |
-| `POST` | `/api/{api_version}/server/auth/refresh` | Refresh the authenticated API session |
+| `POST` | `/api/{api_version}/server/auth/refresh` | Refresh exactly one browser session supplied by its `admin_session` or `user_session` cookie; rotates the session ID, invalidates the old ID, and returns `expires_at`. Bearer tokens cannot be refreshed and receive `400`. |
 | `POST` | `/api/{api_version}/server/auth/2fa/enable` | Enable TOTP for the authenticated account |
 | `POST` | `/api/{api_version}/server/auth/2fa/verify` | Verify a TOTP code |
 | `POST` | `/api/{api_version}/server/auth/2fa/disable` | Disable TOTP for the authenticated account |
@@ -174,7 +174,9 @@ and removes the request ID from the address bar before rendering the form.
 Registration depends on `server.users.enabled` and
 `server.users.registration.mode`. Email verification and password recovery
 depend on their settings and working SMTP delivery. Browser forms use the
-server-rendered pages and session cookies; API routes use bearer tokens.
+server-rendered pages and session cookies; API routes use bearer tokens, except
+`POST /api/{api_version}/server/auth/refresh`, which requires exactly one
+`admin_session` or `user_session` cookie and rejects bearer tokens.
 Requests using a revoked opaque API token return HTTP `401` with
 `{"error":"TOKEN_REVOKED", ...}`; expired tokens return `TOKEN_EXPIRED`.
 Clients should discard the cached credential and require an explicit sign-in.
@@ -213,7 +215,7 @@ cookie does not authorize API requests.
 | `GET` | `/api/{api_version}/users/notifications` | Regular User | List stored notifications; add `?unread=true` to filter unread entries |
 | `POST` | `/api/{api_version}/users/notifications/{id}/read` | Regular User | Mark an owned notification as read |
 | `POST` | `/api/{api_version}/users/notifications/read-all` | Regular User | Mark all of the caller's notifications as read |
-| `GET`, `POST` | `/api/{api_version}/users/tokens` | Regular User | List or create API tokens |
+| `GET`, `POST` | `/api/{api_version}/users/tokens` | Regular User | List or create API tokens; creation reserves the names `login` and the `login-` prefix for temporary login tokens |
 | `GET`, `DELETE` | `/api/{api_version}/users/tokens/{token_id}` | Regular User | Read or revoke an owned token |
 | `POST` | `/api/{api_version}/users/tokens/{token_id}/rotate` | Regular User | Rotate an owned token |
 | `GET` | `/api/{api_version}/users/security/2fa` | Regular User | Read authenticator and recovery-key status |
@@ -377,7 +379,7 @@ token. The currently mounted API includes:
 
 - `GET /users` lists Regular Users. `POST /users` creates an account from `{ "username", "email", "role" }`; role defaults to `user` and accepts `admin`, `moderator`, or `user`. The response masks the email and reports `pending_activation` with `delivery` set to `sent` or `unavailable`.
 - User moderation is separate from account creation: `GET /moderation/users` lists users with username-prefix search and status filters; `GET /moderation/users/{id}` returns read-only profile details with a masked email, login history, daily API usage, and organization ownership. `POST /moderation/users/{id}/disable` disables login and revokes sessions; `POST /moderation/users/{id}/enable` restores active or pending-verification status; `POST /moderation/users/{id}/sessions/revoke` returns the number of ended sessions. These three POST routes accept no body. `PUT /moderation/users/{id}/role` assigns an existing role.
-- `POST /moderation/users/{id}/password-reset` requires a 10–500 character audit reason and sends a one-use reset email only to a verified address; the token is SHA-256 hashed at rest and expires according to `server.auth.password_reset_ttl` (one hour by default). It returns `202 { "sent": true }` and never returns a password or link. `DELETE /moderation/users/{id}` requires `{ "confirm": true, "username": "…", "reason": "…" }`, disables login and revokes sessions, then returns `202` with a purge date 30 days later. It returns `409 ORG_OWNERSHIP_TRANSFER_REQUIRED` with owned organization slugs until ownership is resolved.
+- `POST /moderation/users/{id}/password-reset` requires a 10–500 character audit reason and sends a one-use reset email only to a verified address; the token is SHA-256 hashed at rest and expires according to `user.password_reset_ttl` (one hour by default). It returns `202 { "sent": true }` and never returns a password or link. `DELETE /moderation/users/{id}` requires `{ "confirm": true, "username": "…", "reason": "…" }`, disables login and revokes sessions, then returns `202` with a purge date 30 days later. It returns `409 ORG_OWNERSHIP_TRANSFER_REQUIRED` with owned organization slugs until ownership is resolved.
 - `GET /roles`, `POST /roles`, `GET /roles/{id}`, `PATCH /roles/{id}`, and `DELETE /roles/{id}` manage Regular User roles. Custom role deletion requires `{ "replacement_role_id": <id> }` and reassigns users in one transaction. Built-in roles are immutable; invalid permissions or IDs return `422`, duplicate names return `409`, and attempts to change built-ins return `403`.
 - Account creation requires a configured public activation origin before it writes anything. When SMTP is unavailable or delivery fails, the response includes a one-use activation URL that expires after 24 hours. With successful delivery, `activation_url` is `null`. Password setup happens at `/server/auth/activate/{token}`; a GET displays the form without consuming the token, and a POST sets the password and activates the account atomically.
 - `GET /users/invites`, `POST /users/invites`, `GET /users/invites/{id}`, and `DELETE /users/invites/{id}` manage Regular User invitations. Creation accepts a normalized username under the regular-user validation rules, optional `role` (an existing Regular User role, default `user`), and optional `expires_at`; it binds the username and role, defaults to one use and the configured invite lifetime, and returns the raw code once. Invalid role slugs return `422`.
@@ -432,7 +434,7 @@ cookie, and completed step status is persisted so setup resumes after a restart.
 | `POST` | `/setup/config` | Save app branding, domain, and mode; timezone is displayed read-only from process `TZ` and is never persisted. The web form must acknowledge saving its token |
 | `POST` | `/setup/security` | Save backup encryption and security settings |
 | `POST` | `/setup/services` | Save HTTPS and Regular User registration settings |
-| `POST` | `/setup/complete` | Require all earlier steps, mark setup complete, invalidate the setup token, and create the admin browser session |
+| `POST` | `/setup/complete` | Require all earlier steps, mark setup complete, invalidate the setup token, and redirect the browser to login without creating a session |
 
 Calling a step before its prerequisites returns `409 SETUP_STEP_ORDER` with the
 remaining step names. Setup token rotation is available only through

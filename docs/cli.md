@@ -107,7 +107,7 @@ in its header; when an account token is signed in, the banner includes that
 account's username. The `--user` profile target is not treated as the signed-in
 account. One-shot commands do not print a startup banner.
 
-The client accepts `--help`, `--version`, `--color`, `--output`,
+The client accepts `--help`, `--version`, `--color`, `--format`,
 `--lang`, `--debug`, `--shell`, `--server`, `--token`, `--token-file`,
 `--config`, `--user`, and `--update`.
 `--user` supplies the default profile target when `profile` has no slug;
@@ -134,8 +134,8 @@ and requests that may change server data are not repeated against the same
 node. If the node returns a server error or a connection failure, the client
 tries the next configured cluster URL once with a fresh request; authentication
 and other client errors do not trigger failover.
-`--output` works before the command or after its arguments.
-Response format precedence is `--output`,
+`--format` works before the command or after its arguments.
+Response format precedence is `--format`,
 `CASSOCIAL_OUTPUT_FORMAT`, `output.format` in `cli.yml`, then `table`.
 Supported formats are `table`, `json`, and `plain`.
 Color and emoji output require a TTY. A non-empty `NO_COLOR` always disables
@@ -179,7 +179,7 @@ and never replaces a configured token or a token supplied for that run.
 | `shortlink delete --code CODE` | Delete one of the user's short links |
 
 `sl` is an alias for `shortlink`. Responses default to table output; choose a
-machine-readable format with `--output json`. Login stores
+machine-readable format with `--format json`. Login stores
 the bearer token in the platform's default token file. When a token from a
 cached source is revoked or expired, that source is cleared and the command
 exits with status `77` and directs the user to sign in again.
@@ -199,9 +199,11 @@ Configure automatic non-interactive installation in the protected client
 ```yaml
 update:
   auto: false
-  check_interval: per_invocation
-  channel: stable
 ```
+
+The CLI checks for updates on each invocation and follows the release channel
+published by its connected server; there is no `check_interval` or client-side
+channel setting.
 
 When `server.cluster` contains URLs, the client retries connection failures
 and server errors against those nodes, including replayable mutations. It does

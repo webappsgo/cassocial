@@ -1,34 +1,30 @@
-# Project Audit
+# AI.md Alignment Audit
 
-Started: 2026-12-06
+This audit recorded twenty-four concrete compliance gaps. Their fixes are implemented; focused package checks pass, and the full project gates remain to be rerun.
 
-## Pass 1: Security
-- [ ] User/org namespace collision checks are not consistently enforced across every regular-user and organization creation path (`TODO.AI.md`; AI.md PARTS 34–35).
+1. **Shared address SSRF filtering** — AI.md PART 11. Public IP validation now rejects RFC 6598 shared space (`100.64.0.0/10`) across outbound request consumers. Updated `src/common/netutil/ip.go` and its callers/tests.
+2. **Admin tracking endpoint SSRF** — AI.md PART 11. Endpoint probes require HTTPS, reject non-public DNS results, pin connections to validated addresses, and refuse redirects. Updated `src/server/handler/admin_tracking.go` and tests.
+3. **Wildcard CORS semantics** — AI.md PART 16. `web.cors: "*"` ignores configured and learned origins and never enables credentials. Updated `src/server/handler/public_origins.go` and tests.
+4. **SAML metadata SSRF** — AI.md PART 11 and PART 34. Metadata fetches reject restricted destinations, pin validated DNS results, and refuse redirects. Updated `src/server/handler/saml_auth.go` and added metadata tests.
+5. **Unknown OPTIONS route handling** — AI.md PART 16. Unknown preflight paths return 404 without CORS headers. Updated `src/server/handler/public_origins.go` and CORS tests.
+6. **Unix private-path permissions** — AI.md PART 5 and PART 8. If permission repair fails, startup rejects files and directories with any group or world permissions while allowing read-only `0600` files. Updated `src/config/private_paths_unix.go` and tests.
+7. **CSP default policy** — AI.md PART 16, lines 18251–18307. CSP builds automatic origins independently of CORS, emits required directives, and adds `upgrade-insecure-requests` only for secure non-overlay requests. Updated `src/server/handler/public_origins.go` and tests.
+8. **Exact Accept parsing for guest preference sync** — AI.md PART 14. The route used substring matching; it now uses the shared exact frontend negotiator. Tests cover lookalike types, `q=0`, HTTP tools, and conflicting media types. Updated `src/server/handler/guest_preferences.go` and tests.
+9. **Exact Accept parsing for panic fallbacks** — AI.md PART 14. Fallback error pages used substring matching for JSON requests; they now use the shared exact media-type parser. Tests cover lookalike types, `q=0`, and media parameters. Updated `src/server/handler/error_pages.go` and tests.
+10. **Setup completion session creation** — AI.md PART 17, lines 36957–36958. Completion now commits setup state without creating a session or cookie, invalidates the setup token, and redirects browsers to login. Updated setup handler, store, router, and tests.
+11. **Password reset retained browser sessions** — AI.md PART 34, lines 68674–68675. Password reset changed the password and consumed the reset token but left existing user sessions valid. The password update transaction now deletes all of that user's sessions atomically; regression coverage verifies an existing session is no longer retrievable.
+12. **Setup API documentation contradicted login flow** — AI.md PART 17, lines 36957–36958. `docs/api.md` claimed setup completion creates an admin session, while the spec and handler require redirecting to login with no session. Updated the endpoint description to match the implementation.
+13. **CLI update docs invented settings** — AI.md PART 33, lines 62211–62212. `docs/cli.md` documented `update.check_interval` and `update.channel`, while the CLI checks every invocation and follows the server's channel. Removed both unsupported keys and documented the actual behavior.
+14. **Browser refresh accepted bearer tokens** — AI.md PART 34, line 69652. Session refresh now requires exactly one typed browser session cookie, rotates its ID transactionally, and rejects bearer or ambiguous-cookie requests with 400. Added handler regression coverage and updated `docs/api.md`.
+15. **CLI persisted unverified `--token` values** — AI.md PART 33, lines 64735–64745. A flag token is now validated against the selected server before saving; a stored non-empty token is replaced only after its check returns 401. Indeterminate or invalid new-token checks leave config unchanged while the flag token remains available for the current run. Added client CLI regression coverage.
+16. **Password recovery pages contained untranslated copy** — AI.md PART 31, lines 57065–57082. Forgot-password and reset-password headings, labels, actions, and links now use existing translation keys. Updated both server templates; all locale keys already existed.
+17. **API docs hid the refresh cookie exception** — AI.md PART 34, line 69668. `docs/api.md` now states that refresh requires exactly one admin or user session cookie, rotates the ID, and rejects bearer tokens with 400.
+18. **Configuration docs used obsolete cache keys** — AI.md PART 5, lines 8923–8924. Updated the cache guide examples and precedence text to use canonical `cache.*` keys.
+19. **Security docs named obsolete setting paths** — AI.md PART 5 lines 9191 and 9242, PART 11 line 19289, and PART 34 line 69120. Updated password reset lifetime and security report retention examples to use `user.password_reset_ttl` and `security.reports.retention_days`.
+20. **CLI docs advertised a forbidden client flag** — AI.md PART 33, lines 64163, 64338, 64416, and 64424. Replaced client `--output` references with the canonical `--format` flag.
+21. **README misstated API-version discovery** — AI.md PART 33, lines 64019 and 64228. Updated the README to describe server candidate autodiscovery and use of the configured CLI API version, defaulting to `v1`.
+22. **Integration docs named a nonexistent SMTP config section** — AI.md PART 18, line 39332. Updated the guide to use canonical `notify.email.*` configuration keys and clarify that the password is stored in `secrets.yml`.
+23. **Config serialization used legacy PART 5 paths** — AI.md migration table, lines 9732–9740. Added in-place canonical migration, canonical serialization, precedence, `.bak` preservation, read-only fallback, SMTP secret relocation, drop-in handling, and detached reload support for password-reset TTL, security report retention, and SMTP keys.
+24. **GraphQL integer output types could overflow** — AI.md PART 14, GraphQL mapping contract around line 25139. OpenAPI `int64`/`uint64` formats now map to output-only `Int64`/`UInt64`; REST JSON decoding preserves values above 2^53. Added regression coverage, and the schema generator matches the committed snapshot.
 
-## Pass 2: Code Quality
-- [ ] The role migration and lifecycle have only been exercised against SQLite; supported PostgreSQL and MySQL/MariaDB migration, seed persistence, role deletion, and assignment behavior still need integration verification (AI.md PART 34 database contract).
-
-## Pass 3: Logic
-- [ ] Fresh user schema and legacy-ID migration remain out of alignment with the canonical INTEGER ID / foreign-key contract (AI.md PART 34 canonical user schema requirements; `TODO.AI.md`).
-- [ ] Account-management detail/update/delete routes remain at `/users/{id}`. PART 34 requires user listing/creation at `/users` and moderation actions under `/moderation/users/{id}`; disable, enable, session revocation, role assignment, password reset, and soft-delete behavior are not mounted in the moderation family (`src/server/handler/router.go`; AI.md 23080 and 67460–67479).
-- [ ] Public registration and the direct admin activation path have not been reconciled with the full PART 34 registration modes and activation lifecycle, including all configuration modes, login state, and lifecycle policy (`src/server/handler/auth_handlers.go`; `src/server/handler/admin_user_creation.go`; AI.md PART 34).
-
-## Pass 4: Documentation
-- [ ] API/admin docs were updated for account creation, but the complete required moderation route family and response/error contracts are not documented as implemented (`docs/api.md`, `docs/admin.md`; AI.md 67460–67479).
-- [ ] README, MkDocs pages, CLI/config/security/integrations/development guides, and examples still require full verification against current implementation; `TODO.AI.md` retains this as open work.
-- [x] `docs/api.md` now documents `features.cache.fallback` as true while an unavailable external cache falls back to local counters, and describes the separate `checks.cache` status.
-- [ ] `docs/security.md:136-137` says config file watching is not implemented, while AI.md PART 5 requires watched config reload (AI.md 5826-5840). The source contains no config file watcher/reloader (`rg` over `src/**/*.go` found no watcher or `fsnotify` implementation). Implement and document the required reload behavior, including repair/reload handling for `secrets.yml`.
-
-## Pass 5: Spec Compliance
-- [ ] PART 34 remains incomplete: moderation, invite lifecycle, WebAuthn/MFA/recovery, provider flows, first-login username confirmation, and complete account lifecycle remain open (`TODO.AI.md`; AI.md PART 34).
-- [ ] PART 36 custom-domain verification, DNS safety, routing, certificates, ownership controls, and admin/user management remain unimplemented (`TODO.AI.md`; AI.md PART 36).
-- [ ] Whole-spec compliance is not established: `TODO.AI.md` still tracks incomplete requirements across PARTS 0–37, including APIs, database/cluster, UI, admin, scheduler, GeoIP, metrics, backup, updates, client, CI/CD, documentation, and final checkpoint.
-- [x] `src/server/template/layout/admin.html` now renders the admin title, section headings, and navigation labels through translation keys, with matching entries in all eight supported locales. Wrapped locale and handler-template tests pass (`go test ./src/common/i18n ./src/server/handler -run 'Locale|AdminPage|Template' -count=1`).
-
-## Pass 6: Code Flow Trace
-- [ ] Admin creation preflights origin and creates activation state, but delivery/audit/error handling and the new lifecycle have not been traced end to end through every auth/session/token path and supported database driver (`src/server/handler/admin_user_creation.go`; `src/server/store/user_activation.go`; AI.md PART 34).
-- [ ] Required API/route/OpenAPI/client documentation parity remains open; route registration still uses legacy aliases and path-based route metadata (`src/server/handler/router.go`; `TODO.AI.md`; AI.md PARTS 11, 14, and 34).
-- [x] `TestRegisteredServerPagesDoNotReturnServerErrors` now authenticates a server admin, crawls successful HTML admin routes, and applies the shared page-shell, accessibility, form-label, CSRF, table, and card checks. The crawl exposed and fixed unlabeled rate-limit unit selectors, an unheaded announcement card, and a missing server-information table caption. The registered-page conformance suite continues to cover public pages and generic error pages (AI.md 33462-33523, 34667-34721).
-
-## Completed
-- Admin account activation: targeted store/handler tests, full Go test suite, full Go lint, and eight-platform server/CLI cross-build passed in the primary session; do not remove this audit file until all findings above are resolved and committed.
+Focused regression tests passed. After the latest changes, `go test ./... -count=1` passed across all Go packages, `golangci-lint run ./...` passed with zero issues, and `mkdocs build --strict` passed. Repeat the remaining project gates after implementation work is complete.

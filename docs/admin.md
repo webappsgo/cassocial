@@ -200,6 +200,8 @@ area provides:
 
 Forms work without JavaScript and use session authentication and CSRF
 protection. API tokens are shown only once when created; store them securely.
+The names `login` and names beginning with `login-` are reserved for temporary
+API login tokens.
 Saved token metadata displays the first eight characters, a masked middle, and
 the last four characters. It never contains the complete credential.
 

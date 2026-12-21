@@ -8,8 +8,8 @@ platform app-link verification are not implemented.
 ## SMTP email
 
 SMTP supports email verification, password recovery, and notification mail.
-Settings are stored under `server.notifications.email.smtp` in `server.yml`;
-the password is stored separately in `{config_dir}/secrets.yml`.
+Settings use the canonical `notify.email.*` keys in `server.yml`; the SMTP
+password is stored separately in `{config_dir}/secrets.yml`.
 
 Server Admins can review and update SMTP settings at
 `/server/{admin_path}/email`. The JSON API is:

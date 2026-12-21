@@ -179,6 +179,14 @@ seed the first configuration and later changes have no effect:
 | `I2P_ENABLED` | Initial I2P setting. `--i2p` is the runtime override. |
 | `SMTP_HOST`, `SMTP_PORT`, `SMTP_USERNAME`, `SMTP_PASSWORD`, `SMTP_TLS`, `SMTP_FROM_NAME`, `SMTP_FROM_EMAIL` | Initial SMTP transport, credential, and sender settings. |
 
+`server.branding.tagline` and `server.branding.description` each accept either
+one string for every language or a map such as `{en: "English", fr:
+"Français"}`. Map keys must be in `server.i18n.available_languages`; unknown
+keys are ignored with a warning. Requests use the selected language, then
+`server.i18n.default_language`, then `en`, then the first map entry. The title
+remains a single untranslated brand name. `APPLICATION_TAGLINE` seeds a scalar
+tagline on first run.
+
 `CLUSTER_API_KEY` and `CLUSTER_API_SERVER` are read while a node has not yet
 joined a cluster and ignored after it joins. Command-line flags have the
 highest priority; every-start environment variables override files; init-only
@@ -189,16 +197,16 @@ still seed the first-run configuration.
 
 ## Cache
 
-The default `server.cache.type` is `memory`, which works for a single instance.
+The default `cache.type` is `memory`, which works for a single instance.
 Use `valkey` or `redis` for a shared cache; cluster and mixed database modes
 require one. `none` disables cache operations. Configure the connection with
-either `server.cache.url` or the individual `host`, `port`, `username`,
+either `cache.url` or the individual `host`, `port`, `username`,
 `password`, and `db` settings. A URL takes precedence over those fields, and a
 credential-bearing URL or password is stored in `secrets.yml`.
 
 Redis URLs use `redis://` or `rediss://`; Valkey URLs use `valkey://` or
 `valkeys://`. The secure schemes enable TLS. A local Valkey socket can be set
-as `server.cache.host: unix:///run/valkey/valkey.sock` or, on first run, through
+as `cache.host: unix:///run/valkey/valkey.sock` or, on first run, through
 `CACHE_URL=unix:///run/valkey/valkey.sock`. The Unix socket form does not use
 TLS. For field-based TLS, set `tls: true`; `tls_skip_verify` defaults to true.
 Set `tls_ca` to a file under `{config_dir}/ssl/` to verify the server with that
@@ -467,7 +475,7 @@ domains. User invitation links default to seven days; configure
 `invite_expiration` as `1h`, `6h`, `24h`, `48h`, or `7d` to change that period.
 Direct admin-created account activation links expire after exactly 24 hours.
 Password-reset links expire after one hour by default; set
-`server.auth.password_reset_ttl` to a positive Go duration such as `30m` or
+`user.password_reset_ttl` to a positive Go duration such as `30m` or
 `2h` to change that lifetime.
 `username_blocklist_extra` adds exact normalized username blocks after the
 built-in regular-user blocklist; it does not replace the shared reserved-name
@@ -525,7 +533,7 @@ are ignored with a warning.
 | `server.branding.content.{header,about,privacy,footer,terms}` | Optional operator page content as `format` plus a string or language map under `body`; saved from the Server Admin Pages editor, except header/footer which have dedicated editors. Header/footer accept HTML only. About, Privacy, and Terms accept Markdown, HTML, or plain text; legacy scalar entries are read as Markdown. |
 | `server.compliance.gdpr`, `.ccpa`, `.hipaa`, `.soc2`, `.pci_dss`, `.iso27001`, `.fedramp`, `.lgpd`, `.pipeda`, `.appi`, `.pdpa` | Compliance standards; all default to `false`. Enabling any standard requires encrypted backups. |
 | `server.tracking.type`, `.id`, `.url` | Consent-gated analytics provider settings. Supported providers are `google`, `matomo`, `piwik`, `owa`, `fathom`, `plausible`, `umami`, `simple`, and `cloudflare`; empty or `none` disables tracking. Matomo, Piwik, OWA, and Umami require a URL; Fathom and Plausible allow an optional URL. |
-| `server.security.reports.retention_days` | Retention period for security reports. |
+| `security.reports.retention_days` | Retention period for security reports. |
 | `server.security.encryption_key`, `.encryption_key_version` | Managed encryption key metadata. The application provisions and rotates this key; operators should not set or copy key material manually. |
 | `server.security.allowlist` | Trusted IP/CIDR entries, each with `cidr` and a required `description`. |
 | `server.security.blocklists.enabled`, `.auto_update`, `.action`, `.reject_message`, `.log_blocked` | Blocklist enforcement policy. `action` is `reject` or `drop`; the built-in FireHOL Level 1 source remains available. |
@@ -544,13 +552,13 @@ are ignored with a warning.
 | `scheduler.tasks.public_ip_refresh.enabled`, `.schedule` | Refresh the validated public IP snapshot on startup and every 12 hours; external lookups are tried per address family, with local IPv6 as the only interface fallback. |
 | `server.notifications.webui.position` | Toast placement: `top-right`, `top-left`, `bottom-right`, or `bottom-left`. |
 | `server.notifications.webui.duration`, `.warning_duration` | Success/info and warning toast lifetime in seconds; `0` means manual dismissal. Error toasts always require manual dismissal. |
-| `server.notifications.email.smtp.host`, `.port`, `.username`, `.password`, `.tls`, `.from.name`, `.from.email` | Canonical SMTP relay and sender configuration. A legacy YAML password is migrated to `{config_dir}/secrets.yml`; the admin UI never returns it. |
+| `notify.email.smtp_host`, `notify.email.smtp_port`, `notify.email.smtp_username`, `notify.email.smtp_password`, `notify.email.smtp_tls`, `notify.email.from_name`, `notify.email.from_email` | Canonical SMTP relay and sender configuration. The SMTP password is stored in `{config_dir}/secrets.yml`; the admin UI never returns it. |
 | `server.notifications.email.events.{event}` | Server default email preference for each named notification event. User preferences can override these defaults for events with an email template; required security events remain enabled. |
 | `server.admin.email` | Default Server Admin contact address. Account credentials are stored in the database, not here. |
 | `server.i18n.default_language`, `.available_languages` | Default locale and enabled locales from the embedded language registry. The default enables all eight shipped locales; operators may narrow the list but must retain Arabic, German, English, Spanish, French, and Italian. Locale files are embedded in the binary and are not loaded from disk at runtime. |
 | `server.user`, `server.group` | Operating-system user and group used by service operations. |
 | `server.pidfile`, `server.daemonize` | Enable PID-file creation and configure daemon startup behavior. |
-| `server.database.driver`, `.url`, `.host`, `.port`, `.name`, `.user`, `.password`, `.ssl_mode`, `.max_connections`, `.max_idle_connections` | Database driver and connection pool. A configured `url` takes precedence over individual connection fields. |
+| `server.database.driver`, `.url`, `.host`, `.port`, `.name`, `.user`, `.password`, `.ssl_mode`, `.max_connections`, `.max_idle_connections` | Database driver and connection pool. A configured `url` takes precedence over individual connection fields. The libSQL auth token is stored only as `server.database.token` in `secrets.yml`. |
 | `logging.level`, `logging.format` | Log threshold (`debug`, `info`, `warn`, `error`) and format (`text`, `json`). |
 | `ssl.enabled`, `.cert_file`, `.key_file`, `.letsencrypt`, `.domain` | HTTPS certificate settings. Certificate files and private keys require restrictive permissions. |
 | `email.enabled`, `.host`, `.port`, `.username`, `.password`, `.from_name`, `.from`, `.tls`, `.tls_mode` | Legacy SMTP settings accepted during migration to `server.notifications.email`; use the canonical `server.notifications` keys for new configuration. Passwords are moved into the protected secret file. |
@@ -682,9 +690,17 @@ while `--color=on` may enable ANSI color alone.
 ## Database
 
 SQLite is the default and stores the database under `{data_dir}/db/`. The
-configuration also accepts the `pgx`/`postgres` and `mysql` drivers. Use
-`server.database.url` or the corresponding connection fields for a remote database.
-Back up the data directory before changing database settings.
+configuration accepts the `pgx`/`postgres`, `mysql`, and remote-only `libsql`
+drivers (`turso` is an alias for `libsql`). A libSQL URL uses `libsql://` or
+`https://`; self-hosted HTTP is accepted only for loopback or private-network
+addresses. URL-carried `authToken`, `auth_token`, or `jwt` credentials move to
+`secrets.yml` and are removed from the URL; all other libSQL URL query keys are
+also removed with one warning that names the keys. The `DB_TOKEN` first-run
+variable seeds the same secret when `DB_TYPE=libsql` or `turso`; `DB_HOST` and
+an optional `DB_PORT` build the `libsql://` URL. Back up the data
+directory before changing database settings. For libSQL, database `ssl_ca`,
+`ssl_cert`, and `ssl_key` settings are ignored; private CAs must be installed
+in the host system trust store.
 
 ## Web security
 

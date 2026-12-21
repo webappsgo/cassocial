@@ -22,7 +22,7 @@ browser sessions.
 
 Password-reset links are single-use, expire after one hour by default, and are
 stored as SHA-256 hashes. Operators can change the lifetime with
-`server.auth.password_reset_ttl`. Admin-initiated resets use a separate email
+`user.password_reset_ttl`. Admin-initiated resets use a separate email
 template; the admin never receives the link or the user's new password.
 The CSRF signing secret rotates after 180 days and after a Server Admin password
 change; the previous secret remains valid for one hour so existing forms can
@@ -158,7 +158,7 @@ link in the acknowledgment email to check triage updates at
 `GET /server/security/report/{tracking_id}`; the URL includes a one-time token
 that must be kept private. Administrators review
 reports at `/server/{admin_path}/security/reports`; closed reports are retained
-for the configured `server.security.reports.retention_days` period (365 days
+for the configured `security.reports.retention_days` period (365 days
 by default).
 
 Use [GitHub private vulnerability reporting](https://github.com/webappsgo/cassocial/security/advisories/new).

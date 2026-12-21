@@ -94,7 +94,8 @@ The server stores passwords using Argon2id. API tokens are displayed once at
 creation; keep the raw token private and revoke it if it is exposed. Saved
 token metadata displays the first eight characters, a masked middle, and the
 last four characters. Browser sessions and API bearer tokens are separate
-authentication mechanisms.
+authentication mechanisms. The names `login` and names beginning with
+`login-` are reserved for temporary API login tokens.
 Passkeys use WebAuthn for passwordless sign-in or an additional factor. Each
 passkey registration returns a fresh recovery-key set once; save the keys and
 acknowledge the prompt before the passkey becomes active. TOTP enrollment also
@@ -126,3 +127,6 @@ another device. Open the shared link or paste its URL, query string, or code
 into the import form. Import applies valid values additively and respects the
 destination device's consent choice. Reset removes this site's noncredential
 browser storage while leaving authentication cookies alone.
+The sync page returns HTML by default, JSON for an exact
+`Accept: application/json`, and plain text for an exact `Accept: text/plain` or
+a recognized HTTP tool without an explicit format request.
