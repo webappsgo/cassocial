@@ -106,13 +106,13 @@ System settings may contain SMTP credentials and other secrets. These values are
 **Project-owned table placement:** user-owned records live in `users.db` in
 SQLite and use the `usr_` prefix in a remote database. Server-owned records
 live in `server.db` and use the `srv_` prefix remotely. The schema names below
-are unprefixed SQLite names except `srv_cluster_state`, which keeps its
-canonical prefix in SQLite and in remote databases.
+are the SQLite names; cluster registry tables exist only in shared remote
+databases and use their `srv_` names.
 
 | SQLite database | Tables | Ownership |
 |-----------------|--------|-----------|
 | `users.db` | `admins`, `users`, `profiles`, `links`, `profile_themes`, `qr_code_settings`, `footer_items`, `profile_tags`, `profile_maintenance`, `profile_verification`, `featured_profiles`, `import_jobs`, `data_exports`, `user_consent`, `api_keys`, `api_webhooks`, `analytics`, `analytics_sessions`, `analytics_hourly`, `profile_views`, `link_clicks`, `shortlinks`, `user_preferences`, `tokens`, `two_factor_backup_codes`, `email_verifications` (canonical), `email_verification_tokens` (legacy migration compatibility), `password_resets` (canonical), `password_reset_tokens` (legacy migration compatibility), `password_history`, `user_activity`, `user_notifications`, `user_sessions`, `custom_domains`, `custom_domain_audit`, `server_admin_backup_codes`, `admin_preferences`, `admin_notifications`, `totp_secrets`, `passkeys`, `trusted_devices` | Regular User or Server Admin owned credentials, content, preferences, activity, or account records |
-| `server.db` | `services`, `themes`, `settings`, `audit_log`, `learned_origins`, `cluster_nodes`, `srv_cluster_state`, `health_statistics`, `health_request_hours`, `update_check_state`, `app_secrets`, `captcha_challenges`, `security_reports`, `security_thanks`, `ip_allowlist`, `blocked_patterns`, `reported_content`, `admin_sessions`, `rate_limits`, `scheduler_tasks`, `scheduler_history`, `backups`, `srv_config`, `srv_config_meta`, `app_secret_revocations` | Shared catalogs, server configuration, security, operational state, and system history |
+| `server.db` | `services`, `themes`, `settings`, `audit_log`, `learned_origins`, `health_statistics`, `health_request_hours`, `update_check_state`, `app_secrets`, `captcha_challenges`, `security_reports`, `security_thanks`, `ip_allowlist`, `blocked_patterns`, `reported_content`, `admin_sessions`, `rate_limits`, `scheduler_tasks`, `scheduler_history`, `backups`, `srv_config`, `srv_config_meta`, `app_secret_revocations` | Shared catalogs, server configuration, security, operational state, and system history |
 
 The legacy SQLite schema uses `server_admins` and a mixed `sessions` table.
 Startup migration preserves all existing account and session data while
@@ -228,6 +228,9 @@ defined by AI.md are inventoried there.
 | `POST` | `/users/profiles/{id}/links` | Add profile link action | Signed-in profile owner | Add a link to the owned profile. | `csrf_token`, `title`, `url`, `username`, `icon_url` | `POST /api/{api_version}/users/profiles/{profile_id}/links` |
 | `POST` | `/users/links/{id}` | Update profile link action | Signed-in profile owner | Update a link belonging to the signed-in user's profile. | `csrf_token`, `title`, `url`, `username` | `PUT /api/{api_version}/users/links/{link_id}` |
 | `POST` | `/users/links/{id}/delete` | Delete profile link action | Signed-in profile owner | Delete a link belonging to the signed-in user's profile. | `csrf_token` | `DELETE /api/{api_version}/users/links/{link_id}` |
+| `GET` | `/server/{admin_path}/email/templates` | Email template editor | Server Admin session | Edit the embedded maintenance email text templates. | N/A | N/A |
+| `POST` | `/server/{admin_path}/email/templates/{name}` | Save email template action | Server Admin session with CSRF | Save a validated maintenance email text override. | `csrf_token`, `content` | N/A |
+| `POST` | `/server/{admin_path}/email/templates/{name}/reset` | Reset email template action | Server Admin session with CSRF | Remove one named custom template and use its embedded default. | `csrf_token` | N/A |
 
 ### Trust boundaries & external services
 

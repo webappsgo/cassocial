@@ -137,7 +137,8 @@ token in the JSON body of the `POST` endpoint below.
 | Method | API path | Purpose |
 |--------|----------|---------|
 | `POST` | `/api/{api_version}/server/auth/login` | Sign in a Server Admin or Regular User |
-| `POST` | `/api/{api_version}/server/auth/login/2fa` | Complete a second-factor challenge |
+| `POST` | `/api/{api_version}/server/auth/2fa` | Complete a second-factor challenge with `partial_token` and `code` |
+| `POST` | `/api/{api_version}/server/auth/recovery/use` | Complete a second-factor challenge with `partial_token` and `recovery_key` |
 | `POST` | `/api/{api_version}/server/auth/register` | Register a Regular User when multi-user mode is enabled and registration mode is `open`; unavailable in `private` mode |
 | `GET` | `/api/{api_version}/server/auth/invite/user/{token}` | Validate a user invitation and return its fixed username; invalid or unavailable codes return the generic `404` response |
 | `POST` | `/api/{api_version}/server/auth/invite/user/{token}` | Accept a user invitation with `{ "email", "password" }`; creates the invited username atomically and returns a masked email and account status |
@@ -146,7 +147,7 @@ token in the JSON body of the `POST` endpoint below.
 | `POST` | `/api/{api_version}/server/auth/password/forgot` | Request password recovery |
 | `POST` | `/api/{api_version}/server/auth/password/reset` | Set a password using a recovery token in the JSON body; the token is never placed in the API URL |
 | `POST` | `/api/{api_version}/server/auth/verify` | Verify an email address with `{ "token": "…" }`; returns `{ "verified": true }` on success |
-| `POST` | `/api/{api_version}/server/auth/logout` | Revoke the authenticated API session |
+| `POST` | `/api/{api_version}/server/auth/logout` | End API sign-in; revokes a presented opaque API token and clears a bound OIDC logout session |
 | `POST` | `/api/{api_version}/server/auth/refresh` | Refresh exactly one browser session supplied by its `admin_session` or `user_session` cookie; rotates the session ID, invalidates the old ID, and returns `expires_at`. Bearer tokens cannot be refreshed and receive `400`. |
 | `POST` | `/api/{api_version}/server/auth/2fa/enable` | Enable TOTP for the authenticated account |
 | `POST` | `/api/{api_version}/server/auth/2fa/verify` | Verify a TOTP code |
@@ -162,6 +163,16 @@ token in the JSON body of the `POST` endpoint below.
 | `GET` | `/api/{api_version}/server/auth/saml/{provider}` | Start SAML sign-in in the system browser and return a request ID |
 | `POST` | `/api/{api_version}/server/auth/saml/{provider}/exchange` | Exchange the completed browser sign-in for the API session |
 
+Password-based API login, including completion of a second-factor challenge,
+sets no cookie and returns a one-time opaque Bearer token: `adm_` for a Server
+Admin or `usr_` for a Regular User. It is stored by hash as a
+`login-{8 lowercase hex}` token, expires after 24 hours, and can be revoked
+through API logout or token management.
+When the password is correct but a second factor is required, login returns
+`requires_2fa: true` and a single-use `partial_token`; submit it with `code` to
+`POST /api/{api_version}/server/auth/2fa`, or use one recovery key at
+`POST /api/{api_version}/server/auth/recovery/use`.
+
 When OIDC, LDAP, or SAML creates a new local account, the user must choose or
 confirm the username in the browser at `/server/auth/external/username`. This
 step is a CSRF-protected browser form and has no API mirror. Native clients
@@ -174,9 +185,10 @@ and removes the request ID from the address bar before rendering the form.
 Registration depends on `server.users.enabled` and
 `server.users.registration.mode`. Email verification and password recovery
 depend on their settings and working SMTP delivery. Browser forms use the
-server-rendered pages and session cookies; API routes use bearer tokens, except
-`POST /api/{api_version}/server/auth/refresh`, which requires exactly one
-`admin_session` or `user_session` cookie and rejects bearer tokens.
+server-rendered pages and session cookies. Authenticated API resource routes
+use bearer tokens; public authentication endpoints do not. `POST
+/api/{api_version}/server/auth/refresh` requires exactly one `admin_session` or
+`user_session` cookie and rejects bearer tokens.
 Requests using a revoked opaque API token return HTTP `401` with
 `{"error":"TOKEN_REVOKED", ...}`; expired tokens return `TOKEN_EXPIRED`.
 Clients should discard the cached credential and require an explicit sign-in.
@@ -190,6 +202,12 @@ cookie does not authorize API requests.
 | Method | Path | Authentication | Purpose |
 |--------|------|----------------|---------|
 | `GET` | `/api/{api_version}/users` | Regular User | Read the caller's account summary |
+| `GET`, `POST` | `/api/{api_version}/users/domains` | Regular User | List owned custom domains or add one and receive its random TXT ownership token plus routing instructions |
+| `GET`, `DELETE` | `/api/{api_version}/users/domains/{domain}` | Regular User | Read or remove an owned custom domain |
+| `POST` | `/api/{api_version}/users/domains/{domain}/verify` | Regular User | Check the `_verify.{domain}` TXT record and activate the verified domain |
+| `GET` | `/api/{api_version}/users/domains/{domain}/dns` | Regular User | Read ownership and routing DNS instructions |
+| `GET`, `POST` | `/api/{api_version}/users/domains/{domain}/ssl` | Regular User | Read SSL status or configure and issue a certificate with HTTP-01, TLS-ALPN-01, or DNS-01 |
+| `POST` | `/api/{api_version}/users/domains/{domain}/ssl/renew` | Regular User | Force renewal of an owned custom-domain certificate |
 | `GET`, `POST` | `/api/{api_version}/users/profiles` | Regular User | List or create profiles owned by the caller |
 | `GET`, `PATCH`, `DELETE` | `/api/{api_version}/users/profiles/{profile_id}` | Regular User | Read or update an owned profile; DELETE returns `204` |
 | `POST` | `/api/{api_version}/users/profiles/{id}/duplicate` | Regular User | Duplicate an owned profile |
@@ -376,6 +394,7 @@ Server Admin endpoints use
 token. The currently mounted API includes:
 
 - `GET` and `PATCH /{admin_username}/profile` read and update only the authenticated admin's profile. Address changes require `current_password`; account-email changes also require `totp_code` when 2FA is enabled. Email verification is pending only when configured and SMTP is working. `POST /{admin_username}/profile/password` requires `current_password`, `new_password`, and `confirm_password`; it enforces policy and password history and revokes other browser sessions. `GET /{admin_username}/profile/token` returns the dedicated profile token metadata or `404`; `POST` creates it (`201`) or regenerates it in place (`200`) after current-password and conditional `totp_code` verification, and returns the new secret once. The browser page can adopt an existing active token owned by that admin; this web-only action preserves scopes and expiry and never echoes the pasted credential.
+- `GET /{admin_username}/profile/security` returns TOTP state, passkeys, and recovery-key status. `POST /{admin_username}/profile/security/totp/setup` requires `current_password`; `/totp/verify` verifies the 6-digit `code` and returns recovery keys once with an acknowledgement ID. `/totp/disable` requires the current password and exactly one valid TOTP or recovery key; it returns `409 MFA_REQUIRED` when it would remove the last allowed factor and records `admin.mfa_disabled` when successful. `/totp/recovery-keys` replaces recovery keys after current-password plus TOTP verification, or current-password plus a passkey assertion for passkey-only accounts; the old keys stop working. `/passkey/reauth/challenge` creates the short-lived bound challenge for that assertion. Passkey setup and registration use the server-bound WebAuthn challenge and also return recovery keys once; acknowledgement records `admin.mfa_enabled`. `POST /{admin_username}/profile/security/recovery-keys/ack` activates only the credential bound to the acknowledged ID. `PATCH /{admin_username}/profile/security/passkey/{id}` renames an owned passkey; `DELETE` requires the current password and revokes one, returning `409 MFA_REQUIRED` if it would remove the last allowed factor.
 
 - `GET /users` lists Regular Users. `POST /users` creates an account from `{ "username", "email", "role" }`; role defaults to `user` and accepts `admin`, `moderator`, or `user`. The response masks the email and reports `pending_activation` with `delivery` set to `sent` or `unavailable`.
 - User moderation is separate from account creation: `GET /moderation/users` lists users with username-prefix search and status filters; `GET /moderation/users/{id}` returns read-only profile details with a masked email, login history, daily API usage, and organization ownership. `POST /moderation/users/{id}/disable` disables login and revokes sessions; `POST /moderation/users/{id}/enable` restores active or pending-verification status; `POST /moderation/users/{id}/sessions/revoke` returns the number of ended sessions. These three POST routes accept no body. `PUT /moderation/users/{id}/role` assigns an existing role.
@@ -395,11 +414,14 @@ token. The currently mounted API includes:
 - `GET /ssl` returns editable settings and sanitized certificate status; it never returns private keys or certificate PEM.
 - `PATCH /ssl` accepts only writable SSL settings and rejects `cert`, `key`, and `min_version`, which are editable on the server-rendered admin page only. It validates the merged configuration and reports whether a TLS listener restart is required.
 - `POST /security/auth/saml/providers/{provider}/certificate` accepts JSON `{ "mode": "generate" }` or multipart `mode=upload` with PEM `certificate` and `private_key` file parts. Uploaded keys must match a currently valid certificate.
+- `GET /security/auth` includes administrator MFA requirement and allowed methods. `PATCH /security/auth` accepts `{ "enabled": true, "methods": ["totp", "passkey"] }`; an empty or unsupported method list returns `422`, and enabling a requirement without an allowed active factor on the requesting admin returns `409 OWN_2FA_REQUIRED`.
+- `GET /security/auth/mfa` and `PATCH /security/auth/mfa` read or update the administrator MFA policy directly; success uses `{ "ok": true, "data": { "enabled", "methods" } }`.
 - `GET /announcements` returns `{ "web": { "announcements": { "enabled", "messages" } } }`; `PATCH /announcements` replaces that configuration and returns `422` for invalid IDs, types, or time windows.
 - `GET /privacy` returns the editable `server.privacy.*` configuration. `PATCH /privacy` validates and saves those settings without a restart; invalid values return `400 VALIDATION_FAILED` naming the setting. Audit events list changed keys only, never text values.
 - `GET /url/settings` returns URL settings in `data.settings`, including `public_origin`, nested `url_detection` controls, `detected_domains`, and `inferred_wildcard`. `PATCH /url/settings` accepts a partial `{ "settings": { ... } }` body; unknown and read-only keys return `400`, invalid values return `422` naming the setting, and successful responses return updated settings. An empty `public_origin` restores the DOMAIN fallback. Changes take effect immediately and audit events list changed keys only.
 - `POST /ssl/renew` renews an app-managed certificate synchronously; system-managed and user-managed certificates return `409`.
 - `GET /ssl/dns-credentials` reports the configured DNS-01 provider, known credential variable names and `set` status, and the server-written validation timestamp. It never returns credential values.
+- `GET /domains?limit=100&offset=0` lists custom domains with owner and lifecycle metadata; `GET /domains/{domain}` reads one domain. `POST /domains/{domain}/suspend` requires a JSON `reason` (1–500 characters); `POST /domains/{domain}/unsuspend` restores it; `DELETE /domains/{domain}` force-removes it. `POST /domains/{domain}/ssl/renew` forces renewal using the stored challenge configuration. Domain routes never return encrypted credentials or certificate material.
 - `PATCH /ssl/dns-credentials` requires `{ "current_password": "…" }` and accepts `{ "credentials": { "VARIABLE": "value", "OTHER": null }, "clear": false }`. Values are encrypted in `secrets.yml`; `null` removes one variable and `clear: true` removes all. The response contains variable names and provider validation warnings only.
 - `GET /{admin_username}/notifications` to list history (`?unread=true` filters unread items)
 - `POST /{admin_username}/notifications/{id}/read` and `POST /{admin_username}/notifications/read-all` to mark entries read
@@ -414,6 +436,30 @@ token. The currently mounted API includes:
 - `GET /footer` returns the stored HTML and sanitized preview; `PATCH /footer` accepts `{ "html": "..." }`, with an empty string resetting to the built-in footer.
 - `GET /pages` returns About, Privacy, Terms, and Help content settings. `GET /pages/{about|privacy|terms|help}` reads one editor entry; `PATCH` accepts `content` as a string or language map and `format` as `md`, `html`, or `txt` for About, Privacy, and Terms. Help accepts a single Markdown string. `DELETE` removes an entry and restores built-in content. `POST /pages/{about|privacy|terms|help}/preview` accepts content and format and returns sanitized rendered HTML without saving.
 - `GET` and `PATCH /network/i2p`, plus `POST /network/i2p/validate`, `/network/i2p/restart`, and `/network/i2p/regenerate`
+
+Cluster node monitoring requires a shared remote database. `GET /nodes` lists
+registered nodes without private IP addresses. `GET /nodes/{node}` returns the
+selected node and `system`, `database`, and `tor` summaries from its latest
+heartbeat only; it never probes a remote node. Stale or incomplete sections
+have status `degraded`, and unavailable measurements are `null`. The system
+section contains `cpu_percent`, `memory_used_bytes`, `memory_total_bytes`,
+`disk_used_bytes`, and `disk_total_bytes`. Database status is `healthy`,
+`degraded`, or `unavailable`, with nullable `latency_ms`; Tor status is
+`enabled`, `disabled`, `unavailable`, or `degraded`, with a nullable public
+`onion_address`.
+A standalone database returns `409 CLUSTER_NOT_READY`; an unknown node returns
+`404`.
+
+Node identity settings are node-local. `GET /nodes/settings` returns the current
+`id`, `display_name`, and `public_url`. `PATCH /nodes/settings` accepts those
+fields; `display_name` must contain 1–80 characters, and `id` can change only
+before the first successful cluster join. A non-empty `public_url` must be an
+HTTPS origin on a public DNS name whose every address is globally reachable;
+the server pins a validated address and requires a healthy `/server/healthz`
+response over verified TLS without following redirects. Invalid values return
+`400`; a duplicate or immutable ID returns `409`; persistence failures return
+`500`. Node settings are also editable on the server-rendered
+`/server/{admin_path}/nodes/settings` page.
 
 The setup API is under `/api/{api_version}/server/{admin_path}/setup/`. On
 first run, the one-time setup token is shown once on an interactive operator

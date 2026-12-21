@@ -43,11 +43,15 @@ The current browser administration interface includes these pages:
 | `/server/{admin_path}` | Server dashboard and overview (canonical path; a trailing slash redirects here) |
 | `/server/{admin_path}/{admin_username}/profile` | Update the authenticated admin's username, account email, and optional notification email; create or regenerate the dedicated profile API token or adopt an existing owned non-agent token after current-password and, when enabled, 2FA verification |
 | `/server/{admin_path}/{admin_username}/profile/password` | Change the authenticated admin's password and revoke other browser sessions |
+| `/server/{admin_path}/{admin_username}/profile/security` | View MFA status, enroll or disable TOTP, enroll passkeys, acknowledge recovery keys, and rename or revoke passkeys |
+| `/server/{admin_path}/security/auth` | Configure administrator MFA requirement and allowed methods, and manage external identity providers |
 | `/server/{admin_path}/{admin_username}/preferences` | Update the authenticated admin's theme, font size, motion, date, and time preferences |
 | `/server/{admin_path}/{admin_username}/notifications` | Review the authenticated admin's stored notification history and mark entries read |
 | `/server/{admin_path}/{admin_username}/notifications/preferences` | Update the authenticated admin's WebUI and email notification preferences |
 | `/server/{admin_path}/settings` | Update exposed server settings, including WebUI toast placement and durations, enabling Regular User accounts, selecting `open` or `private` registration, and requesting a supervised restart |
 | `/server/{admin_path}/url` | Set the fixed public origin used by activation links, configure trusted-proxy domain learning, and view detected hosts and the inferred wildcard |
+| `/server/{admin_path}/nodes` | Review registered cluster nodes and status from their latest heartbeat; standalone mode explains that a shared remote database is required |
+| `/server/{admin_path}/nodes/settings` | Configure this node's identity and validated public HTTPS URL; the node ID becomes immutable after joining |
 | `/server/{admin_path}/pages` | Open the public-page content editors |
 | `/server/{admin_path}/pages/{about|privacy|contact|terms}` | Edit About, Privacy, or Terms content, or configure the Contact form and send a test message; Privacy and Terms can be reset to their built-in defaults |
 | `/server/{admin_path}/pages/help` | Edit the public Help page content |
@@ -57,6 +61,7 @@ The current browser administration interface includes these pages:
 | `/server/{admin_path}/logs` | View bounded recent tails of access, error, audit, security, and server logs |
 | `/server/{admin_path}/email` | Configure and test SMTP |
 | `/server/{admin_path}/ssl` | Configure the TLS listener, manual certificate and key paths, minimum TLS version, certificate domains, ACME challenge and provider; listener changes show a restart notice, and DNS credentials are write-only and encrypted in `secrets.yml` |
+| `/server/{admin_path}/domains` | Review custom domains, verification and certificate state; suspend or restore a domain, force certificate renewal, or delete it after typed-name confirmation |
 | `/server/{admin_path}/tracking` | Configure consent-gated analytics providers and test configured endpoints |
 | `/server/{admin_path}/privacy` | Configure consent text, data handling disclosures, cookie categories, retention, and third-party services; preview both sold and not-sold variants |
 | `/server/{admin_path}/announcements` | Schedule site-wide messages, edit active windows, and allow visitor dismissal |

@@ -223,6 +223,14 @@ Node-local settings stay in each node's `server.yml` or operator drop-ins. A
 local edit to a shared setting has no effect while the cluster value is active.
 Backups include `server.yml`, `server.d/`, and `secrets.yml` when present.
 
+The root `cluster` section contains the node-local `node_id`, `display_name`,
+and `public_url` settings, plus the shared `prune_after` threshold. The node ID
+defaults to the valid lowercased hostname label or a random `node-` ID; the
+display name defaults to the hostname. `prune_after` defaults to `1h`; `0`
+disables automatic pruning, a bare number means hours, and `m`, `h`, or `d`
+suffixes select minutes, hours, or days. Nonzero thresholds below one minute
+and unparseable values fall back to `1h`.
+
 ## Upgrading
 
 If `server.yaml` exists and `server.yml` does not, startup renames it to
@@ -477,6 +485,9 @@ Direct admin-created account activation links expire after exactly 24 hours.
 Password-reset links expire after one hour by default; set
 `user.password_reset_ttl` to a positive Go duration such as `30m` or
 `2h` to change that lifetime.
+The shared login second-factor handoff expires after five minutes by default;
+set `user.auth.partial_session_ttl` from `1m` through `15m` to change the
+browser cookie and API partial-token lifetime.
 `username_blocklist_extra` adds exact normalized username blocks after the
 built-in regular-user blocklist; it does not replace the shared reserved-name
 rules.
@@ -514,6 +525,7 @@ are ignored with a warning.
 | `server.users.registration.require_email_verification` | Require email verification only when enabled and SMTP is working; otherwise addresses are auto-verified. |
 | `server.users.registration.allowed_domains`, `.blocked_domains` | Domain allow-list and block-list for open registration; an empty allow-list permits every domain. |
 | `server.users.registration.invite_expiration` | User invite lifetime: `1h`, `6h`, `24h`, `48h`, or `7d`; defaults to `7d`. |
+| `server.security.mfa.enabled`, `.methods` | Require an MFA factor for Server Admin accounts (off by default) and allow `totp`, `passkey`, or both for enrollment. Methods default to `[totp, passkey]`; an empty or unsupported list is invalid. |
 | `server.baseurl` | URL path prefix for the installation, such as `/myproject`; defaults to `/` and appears in startup URLs. Trusted reverse-proxy prefix headers take precedence per request. |
 | `server.trusted_proxies.additional`, `server.trusted_proxies.client_ip_header` | Explicit trusted proxy addresses/CIDRs and the forwarding header policy (`auto` or a supported header name). |
 | `server.healthz.root.enabled` | Mount `/healthz` as a direct alias of `/server/healthz`; disabled by default. |
@@ -564,6 +576,7 @@ are ignored with a warning.
 | `email.enabled`, `.host`, `.port`, `.username`, `.password`, `.from_name`, `.from`, `.tls`, `.tls_mode` | Legacy SMTP settings accepted during migration to `server.notifications.email`; use the canonical `server.notifications` keys for new configuration. Passwords are moved into the protected secret file. |
 | `scheduler.enabled`, `.tasks` | Built-in scheduled jobs. Each named task accepts `enabled`, `schedule`, and applicable `retry_on_fail`, `retry_delay`, `retention`, or `renew_before` values. |
 | `rate_limit.global_burst`, `.read`, `.write`, `.health`, `.strict`, `.auth_failures`, `.auth.login`, `.auth.password_reset`, `.auth.registration` | Always-on request limits. Each rule contains `requests` and `window` in seconds; anonymous traffic is counted per IP, valid bearer tokens per token, strict bearer actions per owner, and failed authentication per IP. |
+| `limit.max_body_size`, `limit.max_active_requests`, `limit.read_timeout`, `limit.write_timeout`, `limit.idle_timeout` | HTTP request controls: 10MB body cap, CPU-scaled active-request cap (optional override 1–65,536), and 30s/30s/120s read, write, and idle timeouts. Invalid values warn and fall back to the documented defaults. |
 | `web.ui.theme`, `web.cors` | Default UI theme (`dark`, `light`, or `auto`) and CORS policy. |
 | `web.csrf.enabled`, `.token_length`, `.cookie_name`, `.header_name`, `.secure`, `.exempt_paths` | CSRF protection for cookie-authenticated frontend forms. API paths cannot be exempted through this setting. |
 | `web.reports.rate_limit_per_minute`, `.rate_limit_per_ip_burst` | Shared browser-report token refill rate and per-IP burst capacity; defaults are 60 per minute and 10. |
@@ -691,14 +704,24 @@ while `--color=on` may enable ANSI color alone.
 
 SQLite is the default and stores the database under `{data_dir}/db/`. The
 configuration accepts the `pgx`/`postgres`, `mysql`, and remote-only `libsql`
-drivers (`turso` is an alias for `libsql`). A libSQL URL uses `libsql://` or
+drivers (`turso` is an alias for `libsql`). On the first run, `DB_TYPE`,
+`DB_HOST`, `DB_PORT`, `DB_NAME`, `DB_USER`, `DB_PASSWORD`, and `DB_TOKEN` seed
+separate connection settings when `DATABASE_URL` is unset. `postgresql` and
+`pgsql` are aliases for `pgx`; `mariadb` is an alias for `mysql`; and
+`DATABASE_DRIVER` is a deprecated alias for `DB_TYPE`. `DB_HOST` can be a
+PostgreSQL or MySQL Unix socket using `unix:///...`; a SQLite absolute path or
+`file:` URL infers SQLite when `DB_TYPE` is unset. PostgreSQL and MySQL DSNs
+are built from their separate fields. The database password and libSQL token
+are stored in `secrets.yml`. `DATABASE_URL` takes precedence over every
+separate database variable, and saved settings remain authoritative after the
+first run. A libSQL URL uses `libsql://` or
 `https://`; self-hosted HTTP is accepted only for loopback or private-network
 addresses. URL-carried `authToken`, `auth_token`, or `jwt` credentials move to
 `secrets.yml` and are removed from the URL; all other libSQL URL query keys are
-also removed with one warning that names the keys. The `DB_TOKEN` first-run
-variable seeds the same secret when `DB_TYPE=libsql` or `turso`; `DB_HOST` and
-an optional `DB_PORT` build the `libsql://` URL. Back up the data
-directory before changing database settings. For libSQL, database `ssl_ca`,
+also removed with one warning that names the keys. For libSQL, `DB_HOST` and an
+optional `DB_PORT` build the `libsql://` URL, and `DB_TOKEN` seeds its secret.
+Back up the data directory before changing database settings. For libSQL,
+database `ssl_ca`,
 `ssl_cert`, and `ssl_key` settings are ignored; private CAs must be installed
 in the host system trust store.
 
@@ -722,6 +745,23 @@ certificate service for a domain the operator controls. The admin SSL page
 edits manual certificate and key paths and the minimum TLS version (TLS 1.2 or
 TLS 1.3). Certificate and private-key files belong in the configuration
 directory with restrictive permissions.
+
+Custom domains are configured under `features.custom_domains`. Defaults allow
+five domains per user, apex domains and subdomains, require SSL, and expire
+unverified claims after 24 hours. Wildcards are disabled by default. Set
+`allow_apex`, `allow_subdomain`, or `allow_wildcard` only when the deployment
+supports the corresponding DNS and certificate setup. `reserved` and
+`blocked_patterns` reject domain claims by policy. Ownership is proven with a
+random TXT value at `_verify.{domain}`. Custom-domain DNS provider credentials
+and certificates are encrypted in the users database with the application
+encryption key. Manage user domains at `/users/domains`; administrators can
+review, suspend, renew, and remove domains at `/server/{admin_path}/domains`.
+The built-in scheduler retries TXT verification every 15 minutes, renews
+certificates with 30 days or fewer remaining at 04:00, and removes expired
+unverified claims at 05:00. The schedules and enablement are configurable under
+`server.scheduler.tasks.custom_domain_verification`,
+`server.scheduler.tasks.custom_domain_ssl_renewal`, and
+`server.scheduler.tasks.custom_domain_cleanup`.
 
 Server Admins can change the settings exposed by the current interface at
 `/server/{admin_path}/settings` and SMTP at
