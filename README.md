@@ -5,7 +5,6 @@ Cassocial is a self-hosted link aggregator and social profile platform. It lets 
 [![CI](https://github.com/webappsgo/cassocial/actions/workflows/ci.yml/badge.svg)](https://github.com/webappsgo/cassocial/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/webappsgo/cassocial)](https://github.com/webappsgo/cassocial/releases)
 [![License](https://img.shields.io/github/license/webappsgo/cassocial)](LICENSE.md)
-[![Documentation](https://readthedocs.org/projects/webappsgo-cassocial/badge/?version=latest)](https://webappsgo-cassocial.readthedocs.io/)
 
 ## Features
 
@@ -25,6 +24,7 @@ Cassocial is a self-hosted link aggregator and social profile platform. It lets 
 - Optional custom profile domains
 - Server-rendered pages with progressive enhancement
 - REST API with OpenAPI/Swagger and an anonymous, read-only GraphQL API with GraphiQL
+- Authenticated MCP endpoint with token-scoped API tools for compatible clients
 - Companion `cassocial-cli` client
 - Eight interface languages: Arabic, German, English, Spanish, French, Italian, Japanese, and Chinese
 

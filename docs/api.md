@@ -59,6 +59,14 @@ return GraphQL errors whose extensions include the REST error code and HTTP
 status. The health field converts dynamic checks and statistics into lists of
 `{ name, status, message }` and `{ name, value }` entries.
 
+## Response caching
+
+API responses default to `Cache-Control: private, no-store`. The server keeps
+`public, max-age=30` only when a handler explicitly sets that policy and the
+request is a successful `GET` or `HEAD` without an `Authorization` header or
+cookies, and the response sets no cookies. Other cache directives, methods,
+and status codes receive the private no-store policy.
+
 ## Health
 
 | Method | Path | Authentication | Description |
@@ -70,11 +78,19 @@ status. The health field converts dynamic checks and statistics into lists of
 | `GET` | `/api/healthz` | None | Unversioned JSON health alias |
 | `GET` | `/api/healthz.txt` | None | Unversioned dotted key/value API health text |
 
-Health routes use the standard exact `Accept` parser. Frontend routes prefer
-`application/json`, then `text/html`, then `text/plain`; API routes prefer
-`application/json`, then `text/plain`. Media types are matched exactly, so
+Frontend routes prefer `application/json`, then `text/html`, then
+`text/plain`. JSON requests use the matching registered GET API route; pages
+without a JSON pair return `406 NOT_ACCEPTABLE`. Text requests and recognized
+non-interactive HTTP tools receive a plain-text conversion of the server-rendered
+page. Admin pages remain HTML, and declared binary routes keep their original
+bytes and media type. API routes prefer `application/json`, then `text/plain`,
+then the non-interactive client default. Media types are matched exactly, so
 lookalikes such as `application/jsonp` do not match, and a media range with
 `q=0` is ignored. `.txt` API paths always return text.
+
+The public short-link page `/s/{code}` uses `/api/{api_version}/shortlinks/{code}`
+for its JSON representation; the API returns the same public short-link record
+that the redirect page resolves before redirecting.
 
 The database, cache, disk, scheduler, and registered dataset health checks are
 refreshed by the built-in `health_probe` task every 30 seconds; health requests
@@ -145,6 +161,7 @@ token in the JSON body of the `POST` endpoint below.
 | `GET` | `/api/{api_version}/server/auth/invite/server/{token}` | Validate a Server Admin invitation; invalid or unavailable codes return the generic `404` response |
 | `POST` | `/api/{api_version}/server/auth/invite/server/{token}` | Accept a Server Admin invitation with `{ "username", "email", "password" }` |
 | `POST` | `/api/{api_version}/server/auth/password/forgot` | Request password recovery |
+| `POST` | `/api/{api_version}/server/auth/username/forgot` | Request a username reminder for a verified email address; the generic `202` response does not disclose whether the address is registered |
 | `POST` | `/api/{api_version}/server/auth/password/reset` | Set a password using a recovery token in the JSON body; the token is never placed in the API URL |
 | `POST` | `/api/{api_version}/server/auth/verify` | Verify an email address with `{ "token": "…" }`; returns `{ "verified": true }` on success |
 | `POST` | `/api/{api_version}/server/auth/logout` | End API sign-in; revokes a presented opaque API token and clears a bound OIDC logout session |
@@ -209,6 +226,7 @@ cookie does not authorize API requests.
 | `GET`, `POST` | `/api/{api_version}/users/domains/{domain}/ssl` | Regular User | Read SSL status or configure and issue a certificate with HTTP-01, TLS-ALPN-01, or DNS-01 |
 | `POST` | `/api/{api_version}/users/domains/{domain}/ssl/renew` | Regular User | Force renewal of an owned custom-domain certificate |
 | `GET`, `POST` | `/api/{api_version}/users/profiles` | Regular User | List or create profiles owned by the caller |
+| `GET` | `/api/{api_version}/users/profiles/new` | Regular User | Describe the profile creation form, POST action, and field constraints |
 | `GET`, `PATCH`, `DELETE` | `/api/{api_version}/users/profiles/{profile_id}` | Regular User | Read or update an owned profile; DELETE returns `204` |
 | `POST` | `/api/{api_version}/users/profiles/{id}/duplicate` | Regular User | Duplicate an owned profile |
 | `GET` | `/api/{api_version}/users/profiles/{id}/qr` | Regular User | Generate a QR image for an owned profile; uses its verified custom domain or the validated request origin, returns `503` when neither resolves, and accepts the documented `format` and `size` options |
@@ -223,8 +241,13 @@ cookie does not authorize API requests.
 | `GET` | `/api/{api_version}/users/profiles/{profile_id}/analytics/export` | Regular User | Export analytics |
 | `PUT`, `DELETE` | `/api/{api_version}/users/links/{link_id}` | Regular User | Update an owned link; DELETE returns `204` |
 | `POST` | `/api/{api_version}/users/links/{id}/toggle` | Regular User | Toggle an owned link's enabled state |
+
+Profile create and update requests use `visibility` with the value `public` or
+`private`. Existing clients may continue sending the boolean `is_public` alias;
+when both fields are supplied, they must agree.
+| `PATCH` | `/api/{api_version}/users` | Regular User | Update the same five account fields as `PATCH /users/settings`; returns the full account settings object, rejects unknown fields with `400`, and rejects `email` with `422` |
 | `GET`, `PATCH` | `/api/{api_version}/users/settings` | Regular User | Read or update the flat account fields (`display_name`, `bio`, `location`, `website`, `timezone`) |
-| `GET`, `PATCH` | `/api/{api_version}/users/settings/privacy` | Regular User | Read or update profile visibility and privacy preferences |
+| `GET`, `PATCH` | `/api/{api_version}/users/settings/privacy` | Regular User | Read or update profile visibility and privacy preferences, including nullable `use_tor_network` when the server allows overrides |
 | `GET`, `PATCH` | `/api/{api_version}/users/settings/appearance` | Regular User | Read or update theme, font size, date/time formats, and reduced motion |
 | `GET`, `PATCH` | `/api/{api_version}/users/notifications/preferences` | Regular User | Read or update per-event notification channel preferences |
 | `GET` | `/api/{api_version}/users/consents` | Regular User | Read latest consent choices and append-only history |
@@ -393,13 +416,13 @@ Server Admin endpoints use
 `/api/{api_version}/server/{admin_path}/...` and require an `adm_` bearer
 token. The currently mounted API includes:
 
-- `GET` and `PATCH /{admin_username}/profile` read and update only the authenticated admin's profile. Address changes require `current_password`; account-email changes also require `totp_code` when 2FA is enabled. Email verification is pending only when configured and SMTP is working. `POST /{admin_username}/profile/password` requires `current_password`, `new_password`, and `confirm_password`; it enforces policy and password history and revokes other browser sessions. `GET /{admin_username}/profile/token` returns the dedicated profile token metadata or `404`; `POST` creates it (`201`) or regenerates it in place (`200`) after current-password and conditional `totp_code` verification, and returns the new secret once. The browser page can adopt an existing active token owned by that admin; this web-only action preserves scopes and expiry and never echoes the pasted credential.
+- `GET` and `PATCH /{admin_username}/profile` read and update only the authenticated admin's profile. Address changes require `current_password`; account-email changes also require `totp_code` when 2FA is enabled. Email verification is pending only when configured and SMTP is working. `POST /{admin_username}/profile/password` requires `current_password`, `new_password`, and `confirm_password`; it enforces policy and password history, revokes other browser sessions, and returns `204 No Content` on success. `GET /{admin_username}/profile/token` returns the dedicated profile token metadata or `404`; `POST` creates it (`201`) or regenerates it in place (`200`) after current-password and conditional `totp_code` verification, and returns the new secret once. The browser page can adopt an existing active token owned by that admin; this web-only action preserves scopes and expiry and never echoes the pasted credential.
 - `GET /{admin_username}/profile/security` returns TOTP state, passkeys, and recovery-key status. `POST /{admin_username}/profile/security/totp/setup` requires `current_password`; `/totp/verify` verifies the 6-digit `code` and returns recovery keys once with an acknowledgement ID. `/totp/disable` requires the current password and exactly one valid TOTP or recovery key; it returns `409 MFA_REQUIRED` when it would remove the last allowed factor and records `admin.mfa_disabled` when successful. `/totp/recovery-keys` replaces recovery keys after current-password plus TOTP verification, or current-password plus a passkey assertion for passkey-only accounts; the old keys stop working. `/passkey/reauth/challenge` creates the short-lived bound challenge for that assertion. Passkey setup and registration use the server-bound WebAuthn challenge and also return recovery keys once; acknowledgement records `admin.mfa_enabled`. `POST /{admin_username}/profile/security/recovery-keys/ack` activates only the credential bound to the acknowledged ID. `PATCH /{admin_username}/profile/security/passkey/{id}` renames an owned passkey; `DELETE` requires the current password and revokes one, returning `409 MFA_REQUIRED` if it would remove the last allowed factor.
 
 - `GET /users` lists Regular Users. `POST /users` creates an account from `{ "username", "email", "role" }`; role defaults to `user` and accepts `admin`, `moderator`, or `user`. The response masks the email and reports `pending_activation` with `delivery` set to `sent` or `unavailable`.
 - User moderation is separate from account creation: `GET /moderation/users` lists users with username-prefix search and status filters; `GET /moderation/users/{id}` returns read-only profile details with a masked email, login history, daily API usage, and organization ownership. `POST /moderation/users/{id}/disable` disables login and revokes sessions; `POST /moderation/users/{id}/enable` restores active or pending-verification status; `POST /moderation/users/{id}/sessions/revoke` returns the number of ended sessions. These three POST routes accept no body. `PUT /moderation/users/{id}/role` assigns an existing role.
 - `POST /moderation/users/{id}/password-reset` requires a 10–500 character audit reason and sends a one-use reset email only to a verified address; the token is SHA-256 hashed at rest and expires according to `user.password_reset_ttl` (one hour by default). It returns `202 { "sent": true }` and never returns a password or link. `DELETE /moderation/users/{id}` requires `{ "confirm": true, "username": "…", "reason": "…" }`, disables login and revokes sessions, then returns `202` with a purge date 30 days later. It returns `409 ORG_OWNERSHIP_TRANSFER_REQUIRED` with owned organization slugs until ownership is resolved.
-- `GET /roles`, `POST /roles`, `GET /roles/{id}`, `PATCH /roles/{id}`, and `DELETE /roles/{id}` manage Regular User roles. Custom role deletion requires `{ "replacement_role_id": <id> }` and reassigns users in one transaction. Built-in roles are immutable; invalid permissions or IDs return `422`, duplicate names return `409`, and attempts to change built-ins return `403`.
+- `GET /roles`, `POST /roles`, `GET /roles/{id}`, `PATCH /roles/{id}`, and `DELETE /roles/{id}` manage Regular User roles. Role IDs are JSON integers in responses and request bodies; path IDs use decimal text. Custom role deletion requires `{ "replacement_role_id": 7 }` and reassigns users in one transaction. A string, unknown ID, or the deleted role's own ID returns `422`. Built-in roles are immutable; invalid permissions return `422`, duplicate names return `409`, and attempts to change built-ins return `403`.
 - Account creation requires a configured public activation origin before it writes anything. When SMTP is unavailable or delivery fails, the response includes a one-use activation URL that expires after 24 hours. With successful delivery, `activation_url` is `null`. Password setup happens at `/server/auth/activate/{token}`; a GET displays the form without consuming the token, and a POST sets the password and activates the account atomically.
 - `GET /users/invites`, `POST /users/invites`, `GET /users/invites/{id}`, and `DELETE /users/invites/{id}` manage Regular User invitations. Creation accepts a normalized username under the regular-user validation rules, optional `role` (an existing Regular User role, default `user`), and optional `expires_at`; it binds the username and role, defaults to one use and the configured invite lifetime, and returns the raw code once. Invalid role slugs return `422`.
 - `POST /admins/invite` creates an anonymous Server Admin invitation. `GET /admins/invites` and `DELETE /admins/invites/{id}` are scoped to invitations created by the caller. Creation returns the one-time invite URL; `max_uses: 0` allows unlimited uses.
@@ -436,6 +459,7 @@ token. The currently mounted API includes:
 - `GET /footer` returns the stored HTML and sanitized preview; `PATCH /footer` accepts `{ "html": "..." }`, with an empty string resetting to the built-in footer.
 - `GET /pages` returns About, Privacy, Terms, and Help content settings. `GET /pages/{about|privacy|terms|help}` reads one editor entry; `PATCH` accepts `content` as a string or language map and `format` as `md`, `html`, or `txt` for About, Privacy, and Terms. Help accepts a single Markdown string. `DELETE` removes an entry and restores built-in content. `POST /pages/{about|privacy|terms|help}/preview` accepts content and format and returns sanitized rendered HTML without saving.
 - `GET` and `PATCH /network/i2p`, plus `POST /network/i2p/validate`, `/network/i2p/restart`, and `/network/i2p/regenerate`
+- `GET` and `PATCH /network/tor`, plus `POST /network/tor/validate`, `/network/tor/restart`, and `/network/tor/regenerate` (body `{ "confirm": "REGENERATE" }`); vanity search uses `GET`, `POST`, and `DELETE /network/tor/vanity`, activation uses `POST /network/tor/vanity/apply`, and key import uses `POST /network/tor/import`
 
 Cluster node monitoring requires a shared remote database. `GET /nodes` lists
 registered nodes without private IP addresses. `GET /nodes/{node}` returns the

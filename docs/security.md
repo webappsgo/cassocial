@@ -108,6 +108,14 @@ sources are checked before rate limiting and request handlers. Source health
 checks appear in the server health endpoint; failed refreshes keep the last
 valid source data active. Administrators can manage sources and view aggregate
 rule statistics at `/server/{admin_path}/network/blocklists`.
+
+Remote dataset and release checks keep their last successful copy or result
+when an upstream returns `404` or `410`. Health reports an `error` under the
+source ID, and the structured logger emits at most one warning per source per
+UTC day. Public-IP lookup failures also retain the last validated address list;
+health reports each unavailable lookup endpoint by source ID. Other network
+failures remain transient and follow their normal retry schedule.
+
 I2P eepsite traffic reaches a dedicated loopback-only listener separate from
 the clearnet port. Untrusted `X-I2P-*` headers are stripped, and I2P visitors
 share a global rate-limit bucket because the SAM forwarder connects from the
@@ -145,8 +153,15 @@ repairing the file to load its secrets.
 
 Cassocial defines `GET /.well-known/security.txt` and serves the generated
 AI discovery document at `GET /.well-known/llms.txt` and `GET /llms.txt`.
-Other unsupported `/.well-known/*` paths return `404`. WebFinger, OpenID
-Provider Metadata, app association, and MTA-STS endpoints are not enabled.
+When the security PGP key exists, `GET /.well-known/pgp-key.asc` serves its
+public key. Web Key Directory lookup is available at
+`GET /.well-known/openpgpkey/hu/{hash}` and the empty policy endpoint at
+`GET /.well-known/openpgpkey/policy` only when the configured security contact
+domain matches the validated request host. The lookup hash is z-base-32 of
+SHA-1 over the UTF-8 local part with ASCII letters lowercased; the optional
+`l` query parameter is ignored. Other unsupported `/.well-known/*` paths
+return `404`. WebFinger, OpenID Provider Metadata, app association, and
+MTA-STS endpoints are not enabled.
 The security.txt document links to
 `/server/security/policy`.
 

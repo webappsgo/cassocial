@@ -171,12 +171,15 @@ profiles and their links return `404` to callers other than the owner.
 | Method | Route | Authentication | GraphQL field | Request and response |
 |--------|-------|----------------|---------------|----------------------|
 | `GET` | `/api/{api_version}/users/profiles` | Regular User bearer token (`usr_`) | `-` (Regular User auth) | No body; returns the caller's profiles. |
-| `POST` | `/api/{api_version}/users/profiles` | Regular User bearer token (`usr_`) | `-` (Regular User auth) | JSON profile fields: `slug`, `display_name`, optional `bio`, `avatar_url`, `header_image_url`, `show_usernames`, `visibility`, `meta_title`, and `meta_description`; returns the created profile. |
+| `GET` | `/api/{api_version}/users/profiles/new` | Regular User bearer token (`usr_`) | `-` (Regular User auth) | Returns the create-profile form descriptor, POST action, and field constraints. |
+| `POST` | `/api/{api_version}/users/profiles` | Regular User bearer token (`usr_`) | `-` (Regular User auth) | JSON profile fields: `slug`, `display_name`, optional `bio`, `avatar_url`, `header_image_url`, `show_usernames`, `visibility` (`public` or `private`), `meta_title`, and `meta_description`; the legacy `is_public` alias remains accepted, and both fields must agree when supplied; returns the created profile. |
 | `GET` | `/api/{api_version}/users/profiles/{profile_id}` | Regular User bearer token (`usr_`) | `-` (Regular User auth) | No body; returns the caller-owned profile. |
 | `PATCH` | `/api/{api_version}/users/profiles/{profile_id}` | Regular User bearer token (`usr_`) | `-` (Regular User auth) | JSON object containing fields to update; returns the updated profile. |
 | `DELETE` | `/api/{api_version}/users/profiles/{profile_id}` | Regular User bearer token (`usr_`) | `-` (Regular User auth) | No body; deletes the caller-owned profile and returns `204`. |
 | `GET` | `/api/{api_version}/profiles/{slug}` | None | `publicProfile` | No body; returns the public profile representation or `404`. |
 | `GET` | `/api/{api_version}/profiles/{slug}/links` | None | `publicProfileLinks` | No body; returns active public links in display order or `404`. |
+| `GET` | `/api/{api_version}/users/{username}` | None | `-` (public user profile) | Returns the public profile and active public links for the user's primary public profile, or `404`. |
+| `GET` | `/api/{api_version}/users/{username}.txt` | None | `-` (public user profile text) | Returns the same public user profile and active links as plain-text data. |
 | `GET` | `/api/{api_version}/profiles/{slug}/qr` | None for a public profile; owner token for a private profile | `-` (Binary) | Optional `format` (`png` or `svg`) and `size` query values; returns the generated QR image. |
 | `GET` | `/api/{api_version}/users/profiles/{profile_id}/links` | Regular User bearer token (`usr_`) | `-` (Regular User auth) | No body; returns the caller-owned profile's ordered links. |
 | `POST` | `/api/{api_version}/users/profiles/{profile_id}/links` | Regular User bearer token (`usr_`) | `-` (Regular User auth) | JSON link fields: `title`, `url`, optional `service_id`, `username`, `icon_url`, `background_color`, and `text_color`; returns the created link. |
@@ -213,18 +216,18 @@ defined by AI.md are inventoried there.
 
 | Method | Path | Page or action | Authentication | Purpose | Form fields | Paired API route |
 |--------|------|----------------|----------------|---------|-------------|------------------|
-| `GET` | `/{slug}` | Public profile page | Public; the owner's session is required to view a private profile | Render the profile and its active links, or return `404` when the viewer cannot access a private profile. | N/A | N/A |
-| `GET` | `/{slug}/qr` | Profile QR image | Public; the owner's session is required for a private profile | Return a QR image for a public profile or the authenticated owner's private profile. | N/A | N/A |
+| `GET` | `/{slug}` | Public profile page | Public; the owner's session is required to view a private profile | Render the profile and its active links, or return `404` when the viewer cannot access a private profile. | N/A | `GET /api/{api_version}/profiles/{slug}` |
+| `GET` | `/{slug}/qr` | Profile QR image | Public; the owner's session is required for a private profile | Return a QR image for a public profile or the authenticated owner's private profile. | N/A | `GET /api/{api_version}/profiles/{slug}/qr` |
 | `GET` | `/links/{id}/click` | Link click redirect action | Public; optional user session for attribution | Record an allowed profile-link click and redirect to its validated destination. | N/A | `GET /api/{api_version}/links/{link_id}/click` |
-| `GET` | `/s/{code}` | Short-link redirect action | Public | Resolve a public short link and redirect to its validated destination. | N/A | N/A |
-| `GET` | `/users/{username}` | Public user profile page | Public; optional user session | Render the user's public profile. | N/A | N/A |
-| `GET` | `/users/{username}.txt` | Public user profile text | Public; optional user session | Return the user's public profile as text. | N/A | N/A |
-| `GET` | `/users/profiles/new` | Create-profile page | Signed-in Regular User session | Render the profile creation form. | N/A | N/A |
+| `GET` | `/s/{code}` | Short-link redirect action | Public | Resolve a public short link and redirect to its validated destination. | N/A | `GET /api/{api_version}/shortlinks/{code}` |
+| `GET` | `/users/{username}` | Public user profile page | Public; optional user session | Render the user's public profile. | N/A | `GET /api/{api_version}/users/{username}` |
+| `GET` | `/users/{username}.txt` | Public user profile text | Public; optional user session | Return the user's public profile as text. | N/A | `GET /api/{api_version}/users/{username}` |
+| `GET` | `/users/profiles/new` | Create-profile page | Signed-in Regular User session | Render the profile creation form. | N/A | `GET /api/{api_version}/users/profiles/new` |
 | `POST` | `/users/profiles/new` | Create profile action | Signed-in Regular User session | Create a profile owned by the signed-in user. | `csrf_token`, `slug`, `display_name`, `bio`, `avatar_url`, `header_image_url`, `meta_title`, `meta_description`, `is_public`, `show_usernames` | `POST /api/{api_version}/users/profiles` |
-| `GET` | `/users/profiles/{id}` | Edit-profile page | Signed-in profile owner | Render the profile edit form. | N/A | N/A |
+| `GET` | `/users/profiles/{id}` | Edit-profile page | Signed-in profile owner | Render the profile edit form. | N/A | `GET /api/{api_version}/users/profiles/{profile_id}` |
 | `POST` | `/users/profiles/{id}` | Update profile action | Signed-in profile owner | Update the owned profile. | `csrf_token`, `slug`, `display_name`, `bio`, `avatar_url`, `header_image_url`, `meta_title`, `meta_description`, `is_public`, `show_usernames` | `PATCH /api/{api_version}/users/profiles/{profile_id}` |
 | `POST` | `/users/profiles/{id}/delete` | Delete profile action | Signed-in profile owner | Delete the owned profile. | `csrf_token` | `DELETE /api/{api_version}/users/profiles/{profile_id}` |
-| `GET` | `/users/profiles/{id}/links` | Profile link-management page | Signed-in profile owner | Render the owned profile's link-management page. | N/A | N/A |
+| `GET` | `/users/profiles/{id}/links` | Profile link-management page | Signed-in profile owner | Render the owned profile's link-management page. | N/A | `GET /api/{api_version}/users/profiles/{profile_id}/links` |
 | `POST` | `/users/profiles/{id}/links` | Add profile link action | Signed-in profile owner | Add a link to the owned profile. | `csrf_token`, `title`, `url`, `username`, `icon_url` | `POST /api/{api_version}/users/profiles/{profile_id}/links` |
 | `POST` | `/users/links/{id}` | Update profile link action | Signed-in profile owner | Update a link belonging to the signed-in user's profile. | `csrf_token`, `title`, `url`, `username` | `PUT /api/{api_version}/users/links/{link_id}` |
 | `POST` | `/users/links/{id}/delete` | Delete profile link action | Signed-in profile owner | Delete a link belonging to the signed-in user's profile. | `csrf_token` | `DELETE /api/{api_version}/users/links/{link_id}` |

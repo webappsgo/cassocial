@@ -156,6 +156,8 @@ trustworthy email to enable first-login provisioning.
 | `GET /manifest.json` | Available — PWA manifest |
 | `GET /sw.js` | Available — build-stamped service worker |
 | `GET /.well-known/security.txt` | Available |
+| `GET /.well-known/pgp-key.asc` | Available when the security PGP key exists |
+| `GET /.well-known/openpgpkey/hu/{hash}`, `GET /.well-known/openpgpkey/policy` | Available when the key exists and the security contact domain matches the validated request host |
 | `GET /.well-known/llms.txt`, `GET /llms.txt` | Available — generated from configured branding, active API routes, and operator-authored sections; admin and metrics routes are omitted |
 | `GET /server/docs/swagger` | Available — OpenAPI UI |
 | `GET /api/{api_version}/server/swagger` | Available — OpenAPI document |
@@ -177,7 +179,7 @@ through REST and are not GraphQL fields.
 - **Federation and ActivityPub:** not implemented.
 - **Tor:** the server checks for Tor at startup and attempts to start its
   managed hidden service when available. The onion address is published only
-  when `server.tor.expose` is enabled.
+  when `tor.enabled` and `tor.expose` are enabled.
 - **I2P:** when enabled, the server prefers a dedicated `i2pd` process and
   falls back to an existing SAM bridge. The server persists its own destination
   key and serves the eepsite through a separate loopback listener. The optional

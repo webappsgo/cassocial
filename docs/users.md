@@ -22,6 +22,13 @@ is not available. The dashboard at `/users/` lists profiles owned by the
 signed-in account. Browser pages are server-rendered and their core forms work
 without JavaScript.
 
+Use `/server/auth/username/forgot` to request a username reminder. The page
+and form work without JavaScript. `POST /api/{api_version}/server/auth/username/forgot`
+accepts an email address and always returns the same generic `202` response;
+the reminder is sent only when the address belongs to a verified account and
+SMTP is available. Server Admins can customize the email body at
+`/server/{admin_path}/email/templates`.
+
 ## Profiles and links
 
 Create a profile at `/users/profiles/new`, edit it at
@@ -44,7 +51,7 @@ submitted values before saving changes.
 | Path | Purpose |
 |------|---------|
 | `/users/settings` | Account settings |
-| `/users/settings/privacy` | Profile visibility and privacy choices |
+| `/users/settings/privacy` | Profile visibility and privacy choices, including the optional Tor outbound preference |
 | `/users/settings/email` | Manage the verified account email and optional notification email |
 | `/users/settings/email/account` | Submit an account email change with the current password and required second factor |
 | `/users/settings/email/notification` | Submit a notification email change with the current password |
@@ -78,6 +85,11 @@ protected submission applies the change. Without active email verification,
 the address change is applied immediately. Removing the optional notification
 email makes notifications use the account email. The email settings page and
 verification flow work without JavaScript.
+
+When the server allows user overrides, privacy settings can route app initiated
+outbound requests through Tor, keep the server default, or force direct
+connections. The inherited choice is stored as `null` and follows the current
+server setting.
 
 Data export and account deletion require the current password and, when
 multi-factor authentication is enabled, one fresh authenticator code or

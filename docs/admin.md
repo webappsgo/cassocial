@@ -49,6 +49,7 @@ The current browser administration interface includes these pages:
 | `/server/{admin_path}/{admin_username}/notifications` | Review the authenticated admin's stored notification history and mark entries read |
 | `/server/{admin_path}/{admin_username}/notifications/preferences` | Update the authenticated admin's WebUI and email notification preferences |
 | `/server/{admin_path}/settings` | Update exposed server settings, including WebUI toast placement and durations, enabling Regular User accounts, selecting `open` or `private` registration, and requesting a supervised restart |
+| `/server/{admin_path}/status` | Return whether the server is running and list configuration changes that require a restart; the admin panel shows the same pending settings in a banner |
 | `/server/{admin_path}/url` | Set the fixed public origin used by activation links, configure trusted-proxy domain learning, and view detected hosts and the inferred wildcard |
 | `/server/{admin_path}/nodes` | Review registered cluster nodes and status from their latest heartbeat; standalone mode explains that a shared remote database is required |
 | `/server/{admin_path}/nodes/settings` | Configure this node's identity and validated public HTTPS URL; the node ID becomes immutable after joining |
@@ -60,6 +61,7 @@ The current browser administration interface includes these pages:
 | `/server/{admin_path}/scheduler` | View built-in task schedules and current-process run counts, update schedules, enable or disable tasks, and queue a task to run now |
 | `/server/{admin_path}/logs` | View bounded recent tails of access, error, audit, security, and server logs |
 | `/server/{admin_path}/email` | Configure and test SMTP |
+| `/server/{admin_path}/email/templates` | Customize embedded email templates, including verified-account username reminders |
 | `/server/{admin_path}/ssl` | Configure the TLS listener, manual certificate and key paths, minimum TLS version, certificate domains, ACME challenge and provider; listener changes show a restart notice, and DNS credentials are write-only and encrypted in `secrets.yml` |
 | `/server/{admin_path}/domains` | Review custom domains, verification and certificate state; suspend or restore a domain, force certificate renewal, or delete it after typed-name confirmation |
 | `/server/{admin_path}/tracking` | Configure consent-gated analytics providers and test configured endpoints |
@@ -68,6 +70,7 @@ The current browser administration interface includes these pages:
 | `/server/{admin_path}/footer` | Edit the localized custom footer HTML, preview raw and sanitized markup, and reset to the built-in footer |
 | `/server/{admin_path}/backup` | Configure daily full and differential backups, optional hourly differentials, encryption, retention, and restore limits; create and test backups, review the inventory, and download archives |
 | `/server/{admin_path}/network/i2p` | Configure the I2P eepsite, inspect provider status, restart, or regenerate its address |
+| `/server/{admin_path}/network/tor` | Configure the Tor hidden service and outbound network preference, inspect its status, or restart it |
 | `/server/{admin_path}/network/geoip` | Configure country filtering and GeoIP dataset presets |
 | `/server/{admin_path}/network/blocklists` | Manage built-in and operator-defined IP/domain blocklists |
 | `/server/{admin_path}/security/allowlist` | Manage trusted IP/CIDR entries and check an address |
@@ -98,6 +101,16 @@ stored in `server.yml` unless an operator drop-in supplies the effective value.
 The Settings page writes each setting to its current owner. If a drop-in
 overrides a value, the page identifies that file and makes the control
 read-only; edit the overriding file to change it.
+
+## Update notifications
+
+The scheduled `update_check` task records the last successful check and sends
+one notification per available release to each Server Admin. The dismissible
+banner appears only in the Server Admin interface; reading it suppresses that
+release's banner, while a later release creates a new notification. The
+`update_available` email event is off by default and can be enabled in the
+authenticated admin notification preferences. Failed checks keep the last
+successful result, which `--status` reports as unknown after 48 hours.
 
 ## Backup verification
 
@@ -139,7 +152,7 @@ The administration API is under
 `/api/{api_version}/server/{admin_path}/...` and requires a Server Admin bearer
 token beginning with `adm_`. Admin self-preference routes are scoped to the
 authenticated username at `/api/{api_version}/server/{admin_path}/{admin_username}/preferences`.
-The self-profile API at `/api/{api_version}/server/{admin_path}/{admin_username}/profile` is similarly scoped to the authenticated admin; `GET` returns the current and pending email state, while `PATCH` updates the username and email addresses. `POST /profile/password` requires `current_password`, `new_password`, and `confirm_password`, enforces configured password policy and history, and revokes the admin's other browser sessions. Its `/token` endpoint reads the dedicated `profile` token metadata and creates or regenerates that token after current-password and conditional 2FA verification; the replacement secret is returned once. The browser profile page can also adopt an existing active token owned by that admin, preserving its scope and expiry without displaying the secret.
+The self-profile API at `/api/{api_version}/server/{admin_path}/{admin_username}/profile` is similarly scoped to the authenticated admin; `GET` returns the current and pending email state, while `PATCH` updates the username and email addresses. `POST /profile/password` requires `current_password`, `new_password`, and `confirm_password`, enforces configured password policy and history, revokes the admin's other browser sessions, and returns `204 No Content` on success. Its `/token` endpoint reads the dedicated `profile` token metadata and creates or regenerates that token after current-password and conditional 2FA verification; the replacement secret is returned once. The browser profile page can also adopt an existing active token owned by that admin, preserving its scope and expiry without displaying the secret.
 The currently mounted endpoints cover Regular
 User management, settings, statistics, backup creation and inventory, service import, cache
 clearing, SMTP, DNS-01 credential status and updates, privacy settings, public-page content, notification preferences, rate limits, API-token inventory and
@@ -160,6 +173,19 @@ The I2P API supports `GET` and `PATCH` on
 `/api/{api_version}/server/{admin_path}/network/i2p`, plus `POST` operations at
 `/validate`, `/restart`, and `/regenerate`. Regeneration creates a new I2P
 destination and changes the public address.
+
+The Tor API supports `GET` and `PATCH` on
+`/api/{api_version}/server/{admin_path}/network/tor`, plus `POST` operations at
+`/validate`, `/restart`, and `/regenerate`. Regeneration requires an explicit
+confirmation and is recorded in the audit log. The authenticated vanity endpoints expose search
+status (`GET`), start (`POST` with a 1–6 character lowercase base32 prefix and
+optional worker count), cancellation (`DELETE`), and candidate activation
+(`POST .../vanity/apply` with an address). External keys can be uploaded through
+`POST .../import` as a Tor secret key or ZIP archive. Applying or importing keys
+stages a candidate; applying a candidate replaces the active hidden service
+keypair and restarts Tor. The page edits
+`enabled`, `use_network`, and `allow_user_preference`; the Tor binary path and
+public exposure settings remain configuration-file managed.
 
 Browser session cookies do not authorize API requests. Regular User accounts
 and Server Admin accounts are stored and authorized separately; a Regular User

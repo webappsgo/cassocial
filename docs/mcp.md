@@ -108,9 +108,10 @@ MCP in audit records.
 Server Admins can edit the Cassocial-specific section shown on
 `/server/help/mcp` at `/server/{admin_path}/pages/help/mcp`. The guide is saved to
 `server.pages.help.mcp` in the configuration file that currently supplies that
-key and becomes active immediately.
-Keep the content aligned with the real tools and project data described in
-`IDEA.md`.
+key. When the field is empty, the page generates a guide from the caller's
+available MCP tools and their OpenAPI summaries, then says that the project has
+not written additional guidance. Keep custom content aligned with the real
+tools and project data described in `IDEA.md`.
 
 ## Troubleshooting
 

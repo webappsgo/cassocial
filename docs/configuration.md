@@ -540,7 +540,7 @@ are ignored with a warning.
 | `server.privacy.data.sold`, `.stored_on_server`, `.sharing` | Public privacy disclosures about storage and conditional sharing. Each sharing entry has `condition`, `when`, and `data`. |
 | `server.privacy.retention.period`, `.export_available`, `.deletion_available` | Public retention, export, and deletion disclosures. |
 | `server.privacy.consent.show_until_acknowledged`, `.message`, `.message_if_sold`, `.policy.text`, `.policy.url`, `.policy.version`, `.buttons.decline`, `.buttons.accept`, `.show_preferences`, `.preferences_text` | Consent banner behavior and wording, policy link and version, and granular preference link. |
-| `server.privacy.cookies.*` | Named cookie categories with `enabled`, `description`, and sold/not-sold analytics suffix values. Essential cookies are always enabled. |
+| `server.privacy.cookies.preferences_enabled`, `.analytics_enabled` | Whether preference and analytics categories are offered. Essential cookies are fixed on; category descriptions and analytics suffixes come from localized strings. |
 | `server.privacy.third_party.services` | Third-party service disclosures; each item has `name`, `purpose`, `data_sent`, and an HTTPS `policy_url`. |
 | `server.branding.content.{header,about,privacy,footer,terms}` | Optional operator page content as `format` plus a string or language map under `body`; saved from the Server Admin Pages editor, except header/footer which have dedicated editors. Header/footer accept HTML only. About, Privacy, and Terms accept Markdown, HTML, or plain text; legacy scalar entries are read as Markdown. |
 | `server.compliance.gdpr`, `.ccpa`, `.hipaa`, `.soc2`, `.pci_dss`, `.iso27001`, `.fedramp`, `.lgpd`, `.pipeda`, `.appi`, `.pdpa` | Compliance standards; all default to `false`. Enabling any standard requires encrypted backups. |
@@ -552,7 +552,7 @@ are ignored with a warning.
 | `server.security.blocklists.extra_sources` | Additional HTTPS sources with `id`, `type` (`ip` or `domain`), `url`, and optional `enabled`. |
 | `server.geoip.deny_countries`, `.allow_countries`, `.presets` | Always-active local GeoIP lookups and ISO 3166-1 alpha-2 country filtering. Dataset refresh is controlled separately by the `geoip_update` scheduler task. An allow-list takes precedence over a deny-list. |
 | `server.i2p.enabled`, `.expose`, `.binary`, `.sam_address`, `.virtual_port`, `.inbound_length`, `.outbound_length`, `.inbound_quantity`, `.outbound_quantity`, `.signature_type`, `.bootstrap_timeout` | I2P provider, SAM bridge, tunnel, and bootstrap settings. The generated container default enables I2P; bare-metal defaults disable it. |
-| `server.tor.expose`, `.contact_email` | Opt in to publishing the running onion address through autodiscovery; Tor contact email is shown only on Tor responses. Both default to empty/false. |
+| `tor.enabled`, `.binary`, `.expose`, `.contact_email`, `.use_network`, `.allow_user_preference` | Start the hidden service when Tor is available, optionally select its executable, publish its onion address through autodiscovery, set the Tor-only contact address, and configure outbound network preferences. Defaults are `true`, auto-detected, `false`, empty, `false`, and `true`, respectively. |
 | `server.update.cli_min_version`, `.agent_min_version` | Minimum client versions included in autodiscovery responses when configured. |
 | `server.update.branch`, `.auto_install`, `.defer_days` | Server release channel (`stable`, `beta`, or `devel`; aliases normalize to `devel`), scheduled auto-install toggle (off by default; installation requires a root-started server and is otherwise skipped with an admin notification), and stable/beta release age gate (0–365 days; scheduled checks only). Manual checks bypass deferral. |
 | `cli.binary_download.dir`, `.require_auth` | Operator-provisioned CLI release directory and whether downloads require a bearer token; default directory is `{data_dir}/cli`, downloads are public by default. |
@@ -604,7 +604,7 @@ server:
 ```
 
 Optional analytics scripts are included only after a visitor consents to
-analytics cookies and while `server.privacy.cookies.analytics.enabled` is
+analytics cookies and while `server.privacy.cookies.analytics_enabled` is
 true. Disabling that category hides its consent toggle and suppresses provider
 scripts, the tracking endpoint, and provider hosts in the Content Security
 Policy. The same-origin

@@ -51,6 +51,9 @@ to check without installing. A check uses the configured channel, stores the
 latest successful result in the server database, and reports whether a newer
 release is available. `branch` changes
 the shared `server.update.branch` setting in the server configuration.
+`--status` reads this stored result without contacting the release service. It
+reports `unknown` when the successful check is older than 48 hours or belongs
+to a different running version, and notes when the scheduled check failed.
 `yes` selects the configured channel's release for this operating system and
 architecture, verifies the downloaded binary against the release's SHA-256
 manifest, and stages it for the platform's update handoff. A service-managed
@@ -102,10 +105,10 @@ preferences. A command is required when no interactive terminal is available.
 Version and help are flags (`--version`/`-v`, `--help`/`-h`), not commands.
 The version output uses the running binary name and includes the version,
 short commit, build date, Go version, and OS/architecture.
-The TUI prints the shared startup banner when it opens and uses the same lines
-in its header; when an account token is signed in, the banner includes that
-account's username. The `--user` profile target is not treated as the signed-in
-account. One-shot commands do not print a startup banner.
+The client never prints a startup banner. The TUI opens directly into its
+interface and shows the actual executable name, version, and connected server
+in its title area. The `--user` profile target is not treated as the signed-in
+account. One-shot commands print only their command result.
 
 The client accepts `--help`, `--version`, `--color`, `--format`,
 `--lang`, `--debug`, `--shell`, `--server`, `--token`, `--token-file`,
@@ -129,11 +132,17 @@ The HTTP timeout comes from `CASSOCIAL_SERVER_TIMEOUT`, then
 `server.timeout` in `cli.yml`, then `30s`; the environment value accepts
 seconds or a Go duration such as `45s`. Retry behavior comes from
 `server.retry` and `server.retry_delay` in `cli.yml`; defaults are three retry
-attempts and a one-second exponential backoff. Client errors are not retried,
-and requests that may change server data are not repeated against the same
-node. If the node returns a server error or a connection failure, the client
-tries the next configured cluster URL once with a fresh request; authentication
-and other client errors do not trigger failover.
+attempts after the first request and a one-second exponential backoff, capped
+at 30 seconds with a random wait between half and the full computed delay.
+Only `GET`, `HEAD`, `PUT`, `DELETE`, and `POST` requests carrying an
+`Idempotency-Key` are retried. The retryable HTTP statuses are `408`, `429`,
+`502`, `503`, and `504`; network failures, timeouts, and TLS failures are also
+retryable. Other HTTP statuses, including `500`, are final. A valid
+`Retry-After` value replaces the computed delay, and a wait that would pass the
+request deadline ends retries with the last error. When retryable failures
+remain after the configured attempts, the client tries each configured cluster
+URL once with a fresh request; authentication and other final responses do not
+trigger failover.
 `--format` works before the command or after its arguments.
 Response format precedence is `--format`,
 `CASSOCIAL_OUTPUT_FORMAT`, `output.format` in `cli.yml`, then `table`.
