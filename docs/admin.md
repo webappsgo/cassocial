@@ -52,7 +52,7 @@ The current browser administration interface includes these pages:
 | `/server/{admin_path}/status` | Return whether the server is running and list configuration changes that require a restart; the admin panel shows the same pending settings in a banner |
 | `/server/{admin_path}/url` | Set the fixed public origin used by activation links, configure trusted-proxy domain learning, and view detected hosts and the inferred wildcard |
 | `/server/{admin_path}/nodes` | Review registered cluster nodes and status from their latest heartbeat; each hostname opens its node detail page, and standalone mode explains that a shared remote database is required |
-| `/server/{admin_path}/nodes/add` | Create a hostname-bound one-use join token when the shared database and cache are ready; the token is shown once |
+| `/server/{admin_path}/nodes/add` | Create a one-time cluster join token, delivered once on the redirected page |
 | `/server/{admin_path}/nodes/{node}` | View one node's identity, heartbeat status, system metrics, database health, and Tor status |
 | `/server/{admin_path}/nodes/settings` | Configure this node's identity and validated public HTTPS URL; the node ID becomes immutable after joining |
 | `/server/{admin_path}/pages` | Open the public-page content editors |
