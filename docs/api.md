@@ -266,6 +266,8 @@ when both fields are supplied, they must agree.
 | `POST` | `/api/{api_version}/users/security/2fa/disable` | Regular User | Disable TOTP with the current password and exactly one TOTP code or unused recovery key |
 | `GET` | `/api/{api_version}/users/security/recovery` | Regular User | Read whether recovery keys are configured and how many remain |
 | `POST` | `/api/{api_version}/users/security/recovery/regenerate` | Regular User | Replace recovery keys after password and required second-factor verification; returns the new keys once |
+| `GET` | `/api/{api_version}/users/security/sessions` | Regular User | List the caller's active browser sessions with the standard `page`/`limit` pagination envelope. Session IDs are opaque row IDs; `last_seen_at` reflects the last activity timestamp, `source` identifies local or external sign-in, and `current` marks the requesting browser session. |
+| `DELETE` | `/api/{api_version}/users/security/sessions/{session_id}` | Regular User | Revoke one of the caller's sessions by its opaque row ID; revoking the current browser session also clears its cookie. |
 | `GET` | `/api/{api_version}/users/security/passkeys` | Regular User | List the caller's passkeys |
 | `DELETE` | `/api/{api_version}/users/security/passkeys/{passkey_id}` | Regular User | Revoke an owned passkey |
 | `POST` | `/api/{api_version}/users/security/passkeys/registration/start` | Regular User | Begin WebAuthn registration; reauthentication is required |
