@@ -45,7 +45,7 @@ var nonExportableUserTables = map[string]string{
 	"two_factor_backup_codes": "none (legacy table; current recovery keys replace backup codes)",
 }
 
-// ClusterExportSnapshot keeps all source reads in one serializable
+// ClusterExportSnapshot keeps all source reads in one consistent read
 // transaction and records the expected row count for every exported table.
 type ClusterExportSnapshot struct {
 	tx            *sql.Tx

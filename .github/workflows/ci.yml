@@ -60,9 +60,6 @@ jobs:
   test:
     if: github.event_name != 'schedule'
     runs-on: ubuntu-26.04
-    container:
-      image: casjaysdev/go:latest
-      options: "--user 0:0 --network host"
     services:
       sqlserver:
         image: mcr.microsoft.com/mssql/server:2022-latest
@@ -74,6 +71,11 @@ jobs:
           - 1433:1433
     env:
       CGO_ENABLED: "0"
+      PROJECT_TMP_DIR: /tmp/webappsgo/cassocial-${{ github.run_id }}
+      GO_CACHE: /tmp/webappsgo/cassocial-${{ github.run_id }}/go/mod
+      GO_BUILD: /tmp/webappsgo/cassocial-${{ github.run_id }}/go/build
+      GOMODCACHE: /tmp/webappsgo/cassocial-${{ github.run_id }}/go/mod
+      GOCACHE: /tmp/webappsgo/cassocial-${{ github.run_id }}/go/build
       CASSOCIAL_TEST_SQLSERVER_URL: sqlserver://sa:CassocialA${{ github.run_id }}z9@127.0.0.1:1433?database=master&encrypt=disable
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
@@ -82,30 +84,36 @@ jobs:
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
         with:
           path: |
-            /root/.local/tmp/webappsgo/cassocial/go/mod
-            /root/.local/tmp/webappsgo/cassocial/go/build
+            /tmp/webappsgo/cassocial-${{ github.run_id }}/go/mod
+            /tmp/webappsgo/cassocial-${{ github.run_id }}/go/build
           key: go-${{ runner.os }}-${{ hashFiles('**/go.sum') }}
           restore-keys: go-${{ runner.os }}-
       - name: Run tests with coverage
         run: |
-          RUNS_DIR="$PROJECT_TMP_DIR/runs"
-          mkdir -p "$RUNS_DIR"
-          RUN_DIR="$RUNS_DIR/${{ github.run_id }}-${{ github.run_attempt }}"
-          mkdir -p "$RUN_DIR"
-          trap 'rm -r -- "$RUN_DIR"' EXIT
-          mkdir -p "$RUN_DIR/generated-api" "$RUN_DIR/data"
-          go run ./src/cmd/graphql-schema "$RUN_DIR/generated-api/schema.graphql"
-          cmp src/graphql/schema.graphql "$RUN_DIR/generated-api/schema.graphql"
-          go run ./src/cmd/openapi-schema "$RUN_DIR/generated-api/openapi.json"
-          cmp src/swagger/openapi.json "$RUN_DIR/generated-api/openapi.json"
-          COVDIR="$RUN_DIR"
-          TMPDIR="$COVDIR" go test -cover ./... -timeout=30m -args -test.gocoverdir="$COVDIR/data"
-          go tool covdata textfmt -i="$COVDIR/data" -o="$COVDIR/coverage.out"
-          PCT=$(go tool cover -func="$COVDIR/coverage.out" | awk '/^total:/ {gsub("%", "", $3); print int($3)}')
-          if [ "$PCT" -lt 60 ]; then
-            echo "::error::coverage $PCT% < threshold 60%"
+          docker run --rm --network host --user 0:0 \
+            -e CGO_ENABLED -e CASSOCIAL_TEST_SQLSERVER_URL \
+            -e PROJECT_TMP_DIR -e GOMODCACHE -e GOCACHE \
+            -v "$PWD:/workspace" -v "$PROJECT_TMP_DIR:$PROJECT_TMP_DIR" \
+            -w /workspace casjaysdev/go:latest sh -ec "
+          RUNS_DIR=\"\$PROJECT_TMP_DIR/runs\"
+          mkdir -p \"\$RUNS_DIR\"
+          RUN_DIR=\"\$RUNS_DIR/${{ github.run_id }}-${{ github.run_attempt }}\"
+          mkdir -p \"\$RUN_DIR\"
+          trap 'rm -r -- \"\$RUN_DIR\"' EXIT
+          mkdir -p \"\$RUN_DIR/generated-api\" \"\$RUN_DIR/data\"
+          go run ./src/cmd/graphql-schema \"\$RUN_DIR/generated-api/schema.graphql\"
+          cmp src/graphql/schema.graphql \"\$RUN_DIR/generated-api/schema.graphql\"
+          go run ./src/cmd/openapi-schema \"\$RUN_DIR/generated-api/openapi.json\"
+          cmp src/swagger/openapi.json \"\$RUN_DIR/generated-api/openapi.json\"
+          COVDIR=\"\$RUN_DIR\"
+          TMPDIR=\"\$COVDIR\" go test -cover ./... -timeout=30m -args -test.gocoverdir=\"\$COVDIR/data\"
+          go tool covdata textfmt -i=\"\$COVDIR/data\" -o=\"\$COVDIR/coverage.out\"
+          PCT=\$(go tool cover -func=\"\$COVDIR/coverage.out\" | awk '/^total:/ {gsub(\"%\", \"\", \$3); print int(\$3)}')
+          if [ \"\$PCT\" -lt 60 ]; then
+            echo \"::error::coverage \$PCT% < threshold 60%\"
             exit 1
           fi
+          "
 
   build:
     if: github.event_name != 'schedule'
