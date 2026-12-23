@@ -160,6 +160,7 @@ func (db *DB) ensureUserAccountTables() error {
 		user_id %s NOT NULL,
 		name VARCHAR(64) NOT NULL,
 		public_key TEXT NOT NULL,
+		rp_id TEXT NOT NULL DEFAULT '',
 		sign_count BIGINT NOT NULL DEFAULT 0,
 		transports TEXT,
 		aaguid VARCHAR(128),
@@ -289,6 +290,7 @@ func (db *DB) ensureUserAccountColumns() error {
 	}
 	for _, column := range []struct{ name, typeSQL string }{
 		{"user_type", "VARCHAR(16) NOT NULL DEFAULT 'user'"},
+		{"rp_id", "TEXT NOT NULL DEFAULT ''"},
 		{"aaguid", "VARCHAR(128)"},
 		{"credential_json", "TEXT NOT NULL DEFAULT '{}'"},
 		{"ack_hash", "CHAR(64)"},
@@ -331,6 +333,7 @@ func (db *DB) ensureUserAccountIndexes() error {
 		{"idx_tokens_hash", "tokens", "token_hash"},
 		{"idx_tokens_owner", "tokens", "owner_type, owner_id"},
 		{"idx_passkeys_user", "passkeys", "user_type, user_id"},
+		{"idx_passkeys_user_rp", "passkeys", "user_type, user_id, rp_id"},
 	} {
 		if err := db.ensureUserAccountIndex(index.name, index.table, index.field); err != nil {
 			return err

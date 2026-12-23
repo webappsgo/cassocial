@@ -584,6 +584,7 @@ func NewRouterWithSetupToken(db *store.DB, authService *Auth, cfg *config.Config
 	if err := db.EnsureContactWebhookSchema(); err != nil {
 		panic("initialize contact webhook outbox: " + err.Error())
 	}
+	bindLegacyPasskeysToStartupRP(db, startupPasskeyRPIDForConfig(cfg))
 	if err := db.EnsureUserRoleAssignments(cfg.Server.Users.Roles.Permissions); err != nil {
 		panic("initialize regular-user role assignments: " + err.Error())
 	}

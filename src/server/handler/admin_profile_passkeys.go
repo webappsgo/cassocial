@@ -231,14 +231,14 @@ func (rt *Router) beginAdminPasskeyReauthentication(w http.ResponseWriter, r *ht
 		rt.adminPasskeyError(w, r, adminID, username, http.StatusUnauthorized, "authenticated admin session is unavailable")
 		return
 	}
-	principal, err := rt.passkeyPrincipalForLogin("admin", adminID)
-	if err != nil || len(principal.Credentials) == 0 {
-		rt.adminPasskeyError(w, r, adminID, username, http.StatusUnauthorized, "passkey reauthentication is unavailable")
-		return
-	}
 	instance, origin, err := rt.userPasskeyRelyingParty(r, "")
 	if err != nil {
 		rt.adminPasskeyError(w, r, adminID, username, http.StatusBadRequest, "request origin is not valid for passkey reauthentication")
+		return
+	}
+	principal, err := rt.passkeyPrincipalForLogin("admin", adminID, instance.Config.RPID)
+	if err != nil || len(principal.Credentials) == 0 {
+		rt.adminPasskeyError(w, r, adminID, username, http.StatusUnauthorized, "passkey reauthentication is unavailable")
 		return
 	}
 	options, session, err := instance.BeginLogin(principal, webauthn.WithLoginOrigin(origin), webauthn.WithUserVerification(protocol.VerificationRequired))
@@ -328,7 +328,7 @@ func (rt *Router) verifyAdminPasskeyReauthentication(r *http.Request, adminID st
 		return false
 	}
 	var session webauthn.SessionData
-	if json.Unmarshal([]byte(challenge.SessionData), &session) != nil || string(session.UserID) != adminID || session.Expires.Before(time.Now()) {
+	if json.Unmarshal([]byte(challenge.SessionData), &session) != nil || session.Expires.Before(time.Now()) {
 		return false
 	}
 	instance, origin, err := rt.userPasskeyRelyingParty(r, session.Origin)
@@ -336,8 +336,8 @@ func (rt *Router) verifyAdminPasskeyReauthentication(r *http.Request, adminID st
 	if err != nil || originErr != nil || session.RelyingPartyID == "" || originURL.Hostname() != session.RelyingPartyID {
 		return false
 	}
-	principal, err := rt.passkeyPrincipalForLogin("admin", adminID)
-	if err != nil {
+	principal, err := rt.passkeyPrincipalForLogin("admin", adminID, session.RelyingPartyID)
+	if err != nil || string(session.UserID) != principal.ID {
 		return false
 	}
 	ceremony := r.Clone(r.Context())
@@ -448,14 +448,14 @@ func (rt *Router) setupAdminProfilePasskey(w http.ResponseWriter, r *http.Reques
 		rt.adminPasskeyError(w, r, adminID, username, http.StatusInternalServerError, "unable to replace pending enrollment")
 		return
 	}
-	principal, err := rt.passkeyPrincipalForLogin("admin", adminID)
-	if err != nil {
-		rt.adminPasskeyError(w, r, adminID, username, http.StatusInternalServerError, "unable to load passkey account")
-		return
-	}
 	instance, origin, err := rt.userPasskeyRelyingParty(r, "")
 	if err != nil {
 		rt.adminPasskeyError(w, r, adminID, username, http.StatusBadRequest, "request origin is not valid for passkey registration")
+		return
+	}
+	principal, err := rt.passkeyPrincipalForLogin("admin", adminID, instance.Config.RPID)
+	if err != nil {
+		rt.adminPasskeyError(w, r, adminID, username, http.StatusInternalServerError, "unable to load passkey account")
 		return
 	}
 	residentKey := true
@@ -522,12 +522,12 @@ func (rt *Router) registerAdminProfilePasskey(w http.ResponseWriter, r *http.Req
 		return
 	}
 	var session webauthn.SessionData
-	if err := json.Unmarshal([]byte(challenge.SessionData), &session); err != nil || string(session.UserID) != adminID || session.Expires.Before(time.Now()) {
+	if err := json.Unmarshal([]byte(challenge.SessionData), &session); err != nil || session.Expires.Before(time.Now()) {
 		rt.adminPasskeyError(w, r, adminID, username, http.StatusBadRequest, "passkey challenge is invalid or expired")
 		return
 	}
-	principal, err := rt.passkeyPrincipalForLogin("admin", adminID)
-	if err != nil {
+	principal, err := rt.passkeyPrincipalForLogin("admin", adminID, session.RelyingPartyID)
+	if err != nil || string(session.UserID) != principal.ID {
 		rt.adminPasskeyError(w, r, adminID, username, http.StatusInternalServerError, "unable to load passkey account")
 		return
 	}
@@ -562,7 +562,7 @@ func (rt *Router) registerAdminProfilePasskey(w http.ResponseWriter, r *http.Req
 		return
 	}
 	transportJSON, _ := json.Marshal(credential.Transport)
-	passkey := store.PasskeyCredential{ID: generateUUID(), CredentialID: credentialID, UserType: "admin", UserID: adminID, Name: name,
+	passkey := store.PasskeyCredential{ID: generateUUID(), CredentialID: credentialID, UserType: "admin", UserID: adminID, RPID: session.RelyingPartyID, Name: name,
 		PublicKey: base64.StdEncoding.EncodeToString(credential.PublicKey), SignCount: credential.Authenticator.SignCount,
 		Transports: string(transportJSON), AAGUID: hex.EncodeToString(credential.Authenticator.AAGUID),
 		CredentialJSON: string(credentialData), CreatedAt: time.Now().UTC()}

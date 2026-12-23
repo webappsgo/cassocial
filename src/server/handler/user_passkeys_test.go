@@ -85,19 +85,36 @@ func TestUserPasskeyChallengeIsSingleUseAndOwnerBound(t *testing.T) {
 
 func TestPasskeyPrincipalForLoginResolvesServerAdminOwner(t *testing.T) {
 	rt := newTestRouter(t)
+	rpID := "example.com"
 	admin := &store.ServerAdmin{ID: "passkey-admin-login", Username: "passkey-admin-login", Email: "passkey-admin-login@example.invalid", PasswordHash: "hash", IsPrimary: true}
 	if err := rt.db.CreateServerAdmin(admin); err != nil {
 		t.Fatalf("create server admin: %v", err)
 	}
-	if _, err := rt.db.ExecR(`INSERT INTO passkeys (id, credential_id, user_type, user_id, name, public_key, transports, aaguid, credential_json, status) VALUES (?, ?, 'admin', ?, ?, ?, ?, ?, ?, 'active')`, "admin-login-passkey", "admin-login-credential", admin.ID, "Security key", "public-key", "[]", "test-aaguid", `{}`); err != nil {
+	if _, err := rt.db.ExecR(`INSERT INTO passkeys (id, credential_id, user_type, user_id, name, public_key, rp_id, transports, aaguid, credential_json, status) VALUES (?, ?, 'admin', ?, ?, ?, ?, ?, ?, ?, 'active')`, "admin-login-passkey", "admin-login-credential", admin.ID, "Security key", "public-key", rpID, "[]", "test-aaguid", `{}`); err != nil {
 		t.Fatalf("insert server admin passkey: %v", err)
 	}
-	principal, err := rt.passkeyPrincipalForLogin("admin", admin.ID)
+	principal, err := rt.passkeyPrincipalForLogin("admin", admin.ID, rpID)
 	if err != nil {
 		t.Fatalf("resolve admin passkey principal: %v", err)
 	}
 	if principal.ID != admin.ID || principal.Username != admin.Username || len(principal.Credentials) != 1 {
 		t.Fatalf("admin passkey principal = %+v; want account %q and one credential", principal, admin.ID)
+	}
+}
+
+func TestStartupBindsLegacyPasskeysToResolvedRP(t *testing.T) {
+	rt := newTestRouter(t)
+	admin := &store.ServerAdmin{ID: "startup-rp-admin", Username: "startup-rp-admin", Email: "startup-rp-admin@example.invalid", PasswordHash: "hash"}
+	if err := rt.db.CreateServerAdmin(admin); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := rt.db.ExecR(`INSERT INTO passkeys (id, credential_id, user_type, user_id, name, public_key, transports, aaguid, credential_json, status) VALUES (?, ?, 'admin', ?, ?, ?, ?, ?, ?, 'active')`, "startup-rp-passkey", "startup-rp-credential", admin.ID, "Security key", "public-key", "[]", "test-aaguid", `{}`); err != nil {
+		t.Fatalf("insert legacy passkey: %v", err)
+	}
+	bindLegacyPasskeysToStartupRP(rt.db, "example.com")
+	credentials, err := rt.db.GetPasskeyCredentialsForRP("admin", admin.ID, "example.com")
+	if err != nil || len(credentials) != 1 || credentials[0].RPID != "example.com" {
+		t.Fatalf("startup RP migration credentials = %#v, %v; want one example.com credential", credentials, err)
 	}
 }
 

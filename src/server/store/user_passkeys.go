@@ -2,18 +2,22 @@ package store
 
 import (
 	"context"
+	"crypto/rand"
 	"crypto/sha256"
 	"database/sql"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 )
 
 // UserPasskey contains the public metadata displayed for one user's passkey.
 type UserPasskey struct {
 	ID             string
+	RPID           string
 	Name           string
 	PreviousName   string `json:"-"`
 	CreatedAt      time.Time
@@ -29,11 +33,99 @@ type PasskeyChallenge struct {
 	BindingHash string
 }
 
+// GetOrCreateWebAuthnUserHandle returns the stable handle for one account and relying-party ID.
+func (db *DB) GetOrCreateWebAuthnUserHandle(userType, userID, rpID string) (string, error) {
+	if !validMFAOwner(userType, userID) || strings.TrimSpace(rpID) == "" {
+		return "", errors.New("invalid WebAuthn account or relying-party ID")
+	}
+	ownerID, err := db.polymorphicAccountIDArg(userType, userID)
+	if err != nil {
+		return "", err
+	}
+	read := func() (string, error) {
+		var handle string
+		err := db.QueryRowR(`SELECT user_handle FROM webauthn_users WHERE user_type = ? AND user_id = ? AND rp_id = ?`, userType, ownerID, rpID).Scan(&handle)
+		return handle, err
+	}
+	if handle, err := read(); err == nil {
+		return handle, nil
+	} else if !errors.Is(err, sql.ErrNoRows) {
+		return "", err
+	}
+	var handle string
+	var passkeyCount int
+	if err := db.QueryRowR(`SELECT COUNT(*) FROM passkeys WHERE user_type = ? AND user_id = ? AND rp_id = ?`, userType, ownerID, rpID).Scan(&passkeyCount); err != nil {
+		return "", err
+	}
+	if passkeyCount > 0 {
+		handle = userID
+	} else {
+		var randomHandle [32]byte
+		if _, err := rand.Read(randomHandle[:]); err != nil {
+			return "", err
+		}
+		handle = base64.RawURLEncoding.EncodeToString(randomHandle[:])
+	}
+	err = db.writeFor(context.Background(), true, func(tx *sql.Tx) error {
+		var existing string
+		err := tx.QueryRow(db.Rebind(`SELECT user_handle FROM webauthn_users WHERE user_type = ? AND user_id = ? AND rp_id = ?`), userType, ownerID, rpID).Scan(&existing)
+		if err == nil {
+			handle = existing
+			return nil
+		}
+		if !errors.Is(err, sql.ErrNoRows) {
+			return err
+		}
+		_, err = tx.Exec(db.Rebind(`INSERT INTO webauthn_users (user_type, user_id, rp_id, user_handle) VALUES (?, ?, ?, ?)`), userType, ownerID, rpID, handle)
+		return err
+	})
+	if err != nil {
+		if existing, readErr := read(); readErr == nil {
+			return existing, nil
+		}
+		return "", err
+	}
+	return handle, nil
+}
+
+// BindLegacyPasskeysToRP records the stable startup RP for credentials created before rp_id was stored.
+func (db *DB) BindLegacyPasskeysToRP(userType, userID, rpID string) error {
+	if !validMFAOwner(userType, userID) || strings.TrimSpace(rpID) == "" {
+		return errors.New("invalid legacy WebAuthn relying-party binding")
+	}
+	ownerID, err := db.polymorphicAccountIDArg(userType, userID)
+	if err != nil {
+		return err
+	}
+	_, err = db.ExecR(`UPDATE passkeys SET rp_id = ? WHERE user_type = ? AND user_id = ? AND rp_id = ''`, rpID, userType, ownerID)
+	return err
+}
+
+// BindUnscopedPasskeysToRP assigns the startup relying-party ID to legacy credentials without an RP ID.
+func (db *DB) BindUnscopedPasskeysToRP(rpID string) (int64, error) {
+	if strings.TrimSpace(rpID) == "" {
+		return 0, errors.New("WebAuthn relying-party ID is required")
+	}
+	result, err := db.ExecR(`UPDATE passkeys SET rp_id = ? WHERE user_type IN ('user', 'admin') AND rp_id = ''`, rpID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
+// CountUnscopedPasskeys reports legacy credentials whose relying-party ID is not recorded.
+func (db *DB) CountUnscopedPasskeys() (int64, error) {
+	var count int64
+	err := db.QueryRowR(`SELECT COUNT(*) FROM passkeys WHERE user_type IN ('user', 'admin') AND rp_id = ''`).Scan(&count)
+	return count, err
+}
+
 type PasskeyCredential struct {
 	ID             string
 	CredentialID   string
 	UserType       string
 	UserID         string
+	RPID           string
 	Name           string
 	PublicKey      string
 	SignCount      uint32
@@ -205,6 +297,18 @@ func (db *DB) GetUserPasskeyCredentials(userID string) ([]UserPasskey, error) {
 
 // GetPasskeyCredentials returns active credentials for a typed account owner.
 func (db *DB) GetPasskeyCredentials(userType, userID string) ([]UserPasskey, error) {
+	return db.getPasskeyCredentials(userType, userID, "")
+}
+
+// GetPasskeyCredentialsForRP returns only active credentials scoped to one relying-party ID.
+func (db *DB) GetPasskeyCredentialsForRP(userType, userID, rpID string) ([]UserPasskey, error) {
+	if strings.TrimSpace(rpID) == "" {
+		return nil, errors.New("WebAuthn relying-party ID is required")
+	}
+	return db.getPasskeyCredentials(userType, userID, rpID)
+}
+
+func (db *DB) getPasskeyCredentials(userType, userID, rpID string) ([]UserPasskey, error) {
 	if userType != "user" && userType != "admin" {
 		return nil, fmt.Errorf("unsupported passkey owner type %q", userType)
 	}
@@ -212,7 +316,14 @@ func (db *DB) GetPasskeyCredentials(userType, userID string) ([]UserPasskey, err
 	if err != nil {
 		return nil, err
 	}
-	rows, err := db.QueryR(`SELECT id, name, created_at, last_used_at, credential_json FROM passkeys WHERE user_type = ? AND user_id = ? AND status = 'active' ORDER BY created_at, id`, userType, ownerIDArg)
+	query := `SELECT id, name, created_at, last_used_at, credential_json, rp_id FROM passkeys WHERE user_type = ? AND user_id = ? AND status = 'active'`
+	args := []any{userType, ownerIDArg}
+	if rpID != "" {
+		query += ` AND rp_id = ?`
+		args = append(args, rpID)
+	}
+	query += ` ORDER BY created_at, id`
+	rows, err := db.QueryR(query, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -221,7 +332,7 @@ func (db *DB) GetPasskeyCredentials(userType, userID string) ([]UserPasskey, err
 	for rows.Next() {
 		var passkey UserPasskey
 		var lastUsedAt sql.NullTime
-		if err := rows.Scan(&passkey.ID, &passkey.Name, &passkey.CreatedAt, &lastUsedAt, &passkey.CredentialJSON); err != nil {
+		if err := rows.Scan(&passkey.ID, &passkey.Name, &passkey.CreatedAt, &lastUsedAt, &passkey.CredentialJSON, &passkey.RPID); err != nil {
 			return nil, err
 		}
 		if lastUsedAt.Valid {
@@ -412,6 +523,9 @@ func (db *DB) CreatePendingPasskey(passkey PasskeyCredential, acknowledgementHas
 	if passkey.UserType != "user" && passkey.UserType != "admin" {
 		return fmt.Errorf("unsupported passkey owner type %q", passkey.UserType)
 	}
+	if strings.TrimSpace(passkey.RPID) == "" {
+		return errors.New("passkey relying-party ID is required")
+	}
 	ownerIDArg, err := db.polymorphicAccountIDArg(passkey.UserType, passkey.UserID)
 	if err != nil {
 		return err
@@ -432,7 +546,7 @@ func (db *DB) CreatePendingPasskey(passkey PasskeyCredential, acknowledgementHas
 				return err
 			}
 		}
-		_, err := tx.Exec(db.Rebind(`INSERT INTO passkeys (id, credential_id, user_type, user_id, name, public_key, sign_count, transports, aaguid, credential_json, status, ack_hash, recovery_hashes, recovery_digest, pending_expires_at, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending_ack', ?, ?, ?, ?, ?)`), passkey.ID, passkey.CredentialID, passkey.UserType, ownerIDArg, passkey.Name, passkey.PublicKey, passkey.SignCount, passkey.Transports, passkey.AAGUID, passkey.CredentialJSON, acknowledgementHash, string(hashesJSON), recoveryDigest, db.BindTime(expires), db.BindTime(passkey.CreatedAt))
+		_, err := tx.Exec(db.Rebind(`INSERT INTO passkeys (id, credential_id, user_type, user_id, name, public_key, rp_id, sign_count, transports, aaguid, credential_json, status, ack_hash, recovery_hashes, recovery_digest, pending_expires_at, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending_ack', ?, ?, ?, ?, ?)`), passkey.ID, passkey.CredentialID, passkey.UserType, ownerIDArg, passkey.Name, passkey.PublicKey, passkey.RPID, passkey.SignCount, passkey.Transports, passkey.AAGUID, passkey.CredentialJSON, acknowledgementHash, string(hashesJSON), recoveryDigest, db.BindTime(expires), db.BindTime(passkey.CreatedAt))
 		return err
 	})
 }
@@ -453,7 +567,7 @@ func (db *DB) GetUserPasskeyByCredentialID(credentialID string) (*PasskeyCredent
 func (db *DB) GetPasskeyByCredentialID(credentialID string) (*PasskeyCredential, error) {
 	var passkey PasskeyCredential
 	var lastUsedAt sql.NullTime
-	err := db.QueryRowR(`SELECT id, credential_id, user_type, user_id, name, public_key, sign_count, transports, aaguid, credential_json, created_at, last_used_at FROM passkeys WHERE credential_id = ? AND user_type IN ('user', 'admin') AND status = 'active'`, credentialID).Scan(&passkey.ID, &passkey.CredentialID, &passkey.UserType, &passkey.UserID, &passkey.Name, &passkey.PublicKey, &passkey.SignCount, &passkey.Transports, &passkey.AAGUID, &passkey.CredentialJSON, &passkey.CreatedAt, &lastUsedAt)
+	err := db.QueryRowR(`SELECT id, credential_id, user_type, user_id, name, public_key, rp_id, sign_count, transports, aaguid, credential_json, created_at, last_used_at FROM passkeys WHERE credential_id = ? AND user_type IN ('user', 'admin') AND status = 'active'`, credentialID).Scan(&passkey.ID, &passkey.CredentialID, &passkey.UserType, &passkey.UserID, &passkey.Name, &passkey.PublicKey, &passkey.RPID, &passkey.SignCount, &passkey.Transports, &passkey.AAGUID, &passkey.CredentialJSON, &passkey.CreatedAt, &lastUsedAt)
 	if err != nil {
 		return nil, err
 	}

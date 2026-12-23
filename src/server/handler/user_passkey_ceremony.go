@@ -9,6 +9,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"log"
+	"net"
 	"net/http"
 	"net/url"
 	"strings"
@@ -18,12 +20,14 @@ import (
 
 	"github.com/go-webauthn/webauthn/protocol"
 	"github.com/go-webauthn/webauthn/webauthn"
+	"github.com/webappsgo/cassocial/src/config"
 	"github.com/webappsgo/cassocial/src/server"
 	"github.com/webappsgo/cassocial/src/server/store"
 )
 
 type userPasskeyPrincipal struct {
 	ID          string
+	AccountID   string
 	Username    string
 	DisplayName string
 	Credentials []webauthn.Credential
@@ -36,12 +40,17 @@ func (u userPasskeyPrincipal) WebAuthnCredentials() []webauthn.Credential {
 	return u.Credentials
 }
 
-func (rt *Router) userPasskeyPrincipal(userID string) (userPasskeyPrincipal, error) {
+func (rt *Router) userPasskeyPrincipal(userID, rpID string) (userPasskeyPrincipal, error) {
 	user, err := rt.db.GetUserByID(userID)
 	if err != nil {
 		return userPasskeyPrincipal{}, err
 	}
-	credentials, err := rt.db.GetUserPasskeyCredentials(userID)
+	if startupRPID := rt.startupPasskeyRPID(); startupRPID != "" && rpID == startupRPID {
+		if err := rt.db.BindLegacyPasskeysToRP("user", userID, startupRPID); err != nil {
+			return userPasskeyPrincipal{}, err
+		}
+	}
+	credentials, err := rt.db.GetPasskeyCredentialsForRP("user", userID, rpID)
 	if err != nil {
 		return userPasskeyPrincipal{}, err
 	}
@@ -49,7 +58,11 @@ func (rt *Router) userPasskeyPrincipal(userID string) (userPasskeyPrincipal, err
 	if settings, settingsErr := rt.db.GetUserSettings(userID); settingsErr == nil && settings.Account.DisplayName != "" {
 		displayName = settings.Account.DisplayName
 	}
-	principal := userPasskeyPrincipal{ID: user.ID, Username: user.Username, DisplayName: displayName}
+	handle, err := rt.db.GetOrCreateWebAuthnUserHandle("user", user.ID, rpID)
+	if err != nil {
+		return userPasskeyPrincipal{}, err
+	}
+	principal := userPasskeyPrincipal{ID: handle, AccountID: user.ID, Username: user.Username, DisplayName: displayName}
 	for _, row := range credentials {
 		var credential webauthn.Credential
 		if err := json.Unmarshal([]byte(row.CredentialJSON), &credential); err != nil {
@@ -58,6 +71,39 @@ func (rt *Router) userPasskeyPrincipal(userID string) (userPasskeyPrincipal, err
 		principal.Credentials = append(principal.Credentials, credential)
 	}
 	return principal, nil
+}
+
+func (rt *Router) startupPasskeyRPID() string {
+	return startupPasskeyRPIDForConfig(rt.cfg)
+}
+
+func startupPasskeyRPIDForConfig(cfg *config.Config) string {
+	startupURL, _ := config.BuildStartupURL(cfg, "")
+	parsed, err := url.Parse(startupURL)
+	if err != nil || net.ParseIP(parsed.Hostname()) != nil {
+		return ""
+	}
+	return strings.ToLower(strings.TrimSuffix(parsed.Hostname(), "."))
+}
+
+func bindLegacyPasskeysToStartupRP(db *store.DB, rpID string) {
+	count, err := db.CountUnscopedPasskeys()
+	if err != nil {
+		log.Printf("ERROR: unable to count legacy passkeys without an RP ID: %v", err)
+		return
+	}
+	if count == 0 {
+		return
+	}
+	if rpID == "" || net.ParseIP(rpID) != nil {
+		log.Printf("WARN: legacy passkey RP migration skipped because no safe startup RP ID is available")
+		return
+	}
+	if _, err := db.BindUnscopedPasskeysToRP(rpID); err != nil {
+		log.Printf("ERROR: unable to bind legacy passkeys to startup RP ID %s: %v", rpID, err)
+		return
+	}
+	log.Printf("Migrated legacy passkeys to startup RP ID %s", rpID)
 }
 
 func (rt *Router) userPasskeyRelyingParty(r *http.Request, expectedOrigin string) (*webauthn.WebAuthn, string, error) {
@@ -173,14 +219,14 @@ func (rt *Router) startUserPasskeyRegistration(w http.ResponseWriter, r *http.Re
 		rt.userPasskeyCeremonyError(w, r, http.StatusInternalServerError, "unable to replace pending enrollment")
 		return
 	}
-	principal, err := rt.userPasskeyPrincipal(userID)
-	if err != nil {
-		rt.userPasskeyCeremonyError(w, r, http.StatusInternalServerError, "unable to load passkey account")
-		return
-	}
 	instance, origin, err := rt.userPasskeyRelyingParty(r, "")
 	if err != nil {
 		rt.userPasskeyCeremonyError(w, r, http.StatusBadRequest, "request origin is not valid for passkey registration")
+		return
+	}
+	principal, err := rt.userPasskeyPrincipal(userID, instance.Config.RPID)
+	if err != nil {
+		rt.userPasskeyCeremonyError(w, r, http.StatusInternalServerError, "unable to load passkey account")
 		return
 	}
 	residentKey := true
@@ -259,19 +305,19 @@ func (rt *Router) completeUserPasskeyRegistration(w http.ResponseWriter, r *http
 		return
 	}
 	var session webauthn.SessionData
-	if err := json.Unmarshal([]byte(challenge.SessionData), &session); err != nil || string(session.UserID) != userID || session.Expires.Before(time.Now()) {
+	if err := json.Unmarshal([]byte(challenge.SessionData), &session); err != nil || session.Expires.Before(time.Now()) {
 		rt.userPasskeyCeremonyError(w, r, http.StatusBadRequest, "passkey challenge is invalid or expired")
-		return
-	}
-	principal, err := rt.userPasskeyPrincipal(userID)
-	if err != nil {
-		rt.userPasskeyCeremonyError(w, r, http.StatusInternalServerError, "unable to load passkey account")
 		return
 	}
 	instance, expectedOrigin, err := rt.userPasskeyRelyingParty(r, session.Origin)
 	originURL, originErr := url.Parse(expectedOrigin)
 	if err != nil || originErr != nil || session.RelyingPartyID == "" || originURL.Hostname() != session.RelyingPartyID {
 		rt.userPasskeyCeremonyError(w, r, http.StatusBadRequest, "passkey relying party is invalid")
+		return
+	}
+	principal, err := rt.userPasskeyPrincipal(userID, session.RelyingPartyID)
+	if err != nil || string(session.UserID) != principal.ID {
+		rt.userPasskeyCeremonyError(w, r, http.StatusBadRequest, "passkey challenge is invalid or expired")
 		return
 	}
 	ceremonyRequest := r.Clone(r.Context())
@@ -300,7 +346,7 @@ func (rt *Router) completeUserPasskeyRegistration(w http.ResponseWriter, r *http
 	}
 	transportJSON, _ := json.Marshal(credential.Transport)
 	passkey := store.PasskeyCredential{
-		ID: generateUUID(), CredentialID: credentialID, UserID: userID, Name: name,
+		ID: generateUUID(), CredentialID: credentialID, UserID: userID, RPID: session.RelyingPartyID, Name: name,
 		PublicKey: base64.StdEncoding.EncodeToString(credential.PublicKey), SignCount: credential.Authenticator.SignCount,
 		Transports: string(transportJSON), AAGUID: hex.EncodeToString(credential.Authenticator.AAGUID),
 		CredentialJSON: string(credentialData), CreatedAt: time.Now().UTC(),
@@ -352,7 +398,7 @@ func (rt *Router) beginUserPasskeyLogin(w http.ResponseWriter, r *http.Request) 
 	}
 	kind := "login"
 	if userID != "" {
-		account, accountErr := rt.userPasskeyPrincipal(userID)
+		account, accountErr := rt.userPasskeyPrincipal(userID, instance.Config.RPID)
 		if accountErr != nil || len(account.Credentials) == 0 {
 			respondError(w, http.StatusUnauthorized, "invalid passkey login request")
 			return
@@ -404,14 +450,14 @@ func (rt *Router) beginUserPasskeyReauthentication(w http.ResponseWriter, r *htt
 		respondError(w, http.StatusUnauthorized, "authentication required")
 		return
 	}
-	principal, err := rt.userPasskeyPrincipal(userID)
-	if err != nil || len(principal.Credentials) == 0 {
-		respondAPIError(w, http.StatusUnauthorized, "REAUTHENTICATION_REQUIRED", "fresh identity verification is required")
-		return
-	}
 	instance, origin, err := rt.userPasskeyRelyingParty(r, "")
 	if err != nil {
 		respondError(w, http.StatusBadRequest, "request origin is not valid for passkey reauthentication")
+		return
+	}
+	principal, err := rt.userPasskeyPrincipal(userID, instance.Config.RPID)
+	if err != nil || len(principal.Credentials) == 0 {
+		respondAPIError(w, http.StatusUnauthorized, "REAUTHENTICATION_REQUIRED", "fresh identity verification is required")
 		return
 	}
 	options, session, err := instance.BeginLogin(principal, webauthn.WithLoginOrigin(origin), webauthn.WithUserVerification(protocol.VerificationRequired))
@@ -488,7 +534,7 @@ func (rt *Router) verifyUserReauthentication(w http.ResponseWriter, r *http.Requ
 				return
 			}
 			var session webauthn.SessionData
-			if json.Unmarshal([]byte(challenge.SessionData), &session) != nil || session.UserID == nil || string(session.UserID) != userID || session.Expires.Before(time.Now()) {
+			if json.Unmarshal([]byte(challenge.SessionData), &session) != nil || session.UserID == nil || session.Expires.Before(time.Now()) {
 				respondAPIError(w, http.StatusUnauthorized, "REAUTHENTICATION_REQUIRED", "fresh identity verification is required")
 				return
 			}
@@ -498,8 +544,8 @@ func (rt *Router) verifyUserReauthentication(w http.ResponseWriter, r *http.Requ
 				respondAPIError(w, http.StatusUnauthorized, "REAUTHENTICATION_REQUIRED", "fresh identity verification is required")
 				return
 			}
-			principal, principalErr := rt.userPasskeyPrincipal(userID)
-			if principalErr != nil {
+			principal, principalErr := rt.userPasskeyPrincipal(userID, session.RelyingPartyID)
+			if principalErr != nil || string(session.UserID) != principal.ID {
 				respondAPIError(w, http.StatusUnauthorized, "REAUTHENTICATION_REQUIRED", "fresh identity verification is required")
 				return
 			}
@@ -560,7 +606,7 @@ func (rt *Router) verifyUserReauthentication(w http.ResponseWriter, r *http.Requ
 func updateUserPasskeyCredentialByCredential(db *store.DB, principal userPasskeyPrincipal, credential *webauthn.Credential, encoded string, now time.Time) error {
 	credentialID := base64.RawURLEncoding.EncodeToString(credential.ID)
 	passkey, err := db.GetUserPasskeyByCredentialID(credentialID)
-	if err != nil || passkey.UserID != principal.ID {
+	if err != nil || passkey.UserID != principal.AccountID {
 		return fmt.Errorf("passkey credential no longer exists")
 	}
 	return db.UpdateUserPasskeyCredential(passkey.ID, encoded, credential.Authenticator.SignCount, now)
@@ -596,21 +642,21 @@ func (rt *Router) finishUserPasskeyLogin(w http.ResponseWriter, r *http.Request)
 	ceremonyRequest.Body = io.NopCloser(strings.NewReader(request.Credential))
 	ceremonyRequest.Header.Set("Content-Type", "application/json")
 	var passkeyID string
-	var principal webauthn.User
+	var accountID string
 	var credential *webauthn.Credential
 	passkeyOwnerType := challenge.UserType
+	accountID = challenge.UserID
 	if challenge.UserID != "" {
 		if challenge.UserType != "user" {
 			respondError(w, http.StatusUnauthorized, "invalid passkey challenge")
 			return
 		}
-		known, principalErr := rt.userPasskeyPrincipal(challenge.UserID)
-		if principalErr != nil || string(session.UserID) != challenge.UserID {
+		known, principalErr := rt.userPasskeyPrincipal(challenge.UserID, session.RelyingPartyID)
+		if principalErr != nil || string(session.UserID) != known.ID {
 			respondError(w, http.StatusUnauthorized, "invalid passkey challenge")
 			return
 		}
 		credential, err = instance.FinishLogin(known, session, ceremonyRequest)
-		principal = known
 		if err == nil {
 			stored, getErr := rt.db.GetUserPasskeyByCredentialID(base64.RawURLEncoding.EncodeToString(credential.ID))
 			if getErr != nil || stored.UserID != challenge.UserID {
@@ -620,14 +666,18 @@ func (rt *Router) finishUserPasskeyLogin(w http.ResponseWriter, r *http.Request)
 			}
 		}
 	} else {
-		principal, credential, err = instance.FinishPasskeyLogin(func(rawID, userHandle []byte) (webauthn.User, error) {
+		_, credential, err = instance.FinishPasskeyLogin(func(rawID, userHandle []byte) (webauthn.User, error) {
 			stored, getErr := rt.db.GetPasskeyByCredentialID(base64.RawURLEncoding.EncodeToString(rawID))
-			if getErr != nil || string(userHandle) != stored.UserID {
+			if getErr != nil {
 				return nil, fmt.Errorf("passkey credential not found")
 			}
 			passkeyID = stored.ID
 			passkeyOwnerType = stored.UserType
-			account, accountErr := rt.passkeyPrincipalForLogin(stored.UserType, stored.UserID)
+			accountID = stored.UserID
+			account, accountErr := rt.passkeyPrincipalForLogin(stored.UserType, stored.UserID, session.RelyingPartyID)
+			if accountErr == nil && string(userHandle) != account.ID {
+				return nil, fmt.Errorf("passkey user handle does not match the account")
+			}
 			return account, accountErr
 		}, session, ceremonyRequest)
 	}
@@ -640,8 +690,7 @@ func (rt *Router) finishUserPasskeyLogin(w http.ResponseWriter, r *http.Request)
 		respondError(w, http.StatusInternalServerError, "unable to update passkey")
 		return
 	}
-	userID := string(principal.WebAuthnID())
-	user, isAdmin, err := rt.authHandlers.auth.GetPartialSessionAccount(passkeyOwnerType, userID)
+	user, isAdmin, err := rt.authHandlers.auth.GetPartialSessionAccount(passkeyOwnerType, accountID)
 	if err != nil || passkeyOwnerType == "user" && rt.cfg.Server.Users.Registration.RequireEmailVerification && !user.EmailVerified {
 		respondError(w, http.StatusUnauthorized, "invalid passkey assertion")
 		return
@@ -679,9 +728,9 @@ func (rt *Router) finishUserPasskeyLogin(w http.ResponseWriter, r *http.Request)
 	respondJSON(w, http.StatusOK, map[string]any{"ok": true, "data": map[string]any{"token": token, "user": responseUser}})
 }
 
-func (rt *Router) passkeyPrincipalForLogin(userType, userID string) (userPasskeyPrincipal, error) {
+func (rt *Router) passkeyPrincipalForLogin(userType, userID, rpID string) (userPasskeyPrincipal, error) {
 	if userType == "user" {
-		return rt.userPasskeyPrincipal(userID)
+		return rt.userPasskeyPrincipal(userID, rpID)
 	}
 	if userType != "admin" {
 		return userPasskeyPrincipal{}, fmt.Errorf("unsupported passkey owner type %q", userType)
@@ -693,11 +742,20 @@ func (rt *Router) passkeyPrincipalForLogin(userType, userID string) (userPasskey
 	if _, isAdmin, err := rt.authHandlers.auth.GetPartialSessionAccount("admin", userID); err != nil || !isAdmin {
 		return userPasskeyPrincipal{}, fmt.Errorf("server admin passkey owner is unavailable")
 	}
-	rows, err := rt.db.GetPasskeyCredentials("admin", userID)
+	if startupRPID := rt.startupPasskeyRPID(); startupRPID != "" && rpID == startupRPID {
+		if err := rt.db.BindLegacyPasskeysToRP("admin", userID, startupRPID); err != nil {
+			return userPasskeyPrincipal{}, err
+		}
+	}
+	rows, err := rt.db.GetPasskeyCredentialsForRP("admin", userID, rpID)
 	if err != nil {
 		return userPasskeyPrincipal{}, err
 	}
-	principal := userPasskeyPrincipal{ID: admin.ID, Username: admin.Username, DisplayName: admin.Username}
+	handle, err := rt.db.GetOrCreateWebAuthnUserHandle("admin", admin.ID, rpID)
+	if err != nil {
+		return userPasskeyPrincipal{}, err
+	}
+	principal := userPasskeyPrincipal{ID: handle, AccountID: admin.ID, Username: admin.Username, DisplayName: admin.Username}
 	for _, row := range rows {
 		var credential webauthn.Credential
 		if err := json.Unmarshal([]byte(row.CredentialJSON), &credential); err != nil {

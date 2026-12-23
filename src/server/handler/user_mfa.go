@@ -331,7 +331,7 @@ func (rt *Router) verifyUserMFAReauthPasskey(r *http.Request, userID string, req
 		return false
 	}
 	var session webauthn.SessionData
-	if json.Unmarshal([]byte(challenge.SessionData), &session) != nil || session.UserID == nil || string(session.UserID) != userID || session.Expires.Before(time.Now()) {
+	if json.Unmarshal([]byte(challenge.SessionData), &session) != nil || session.UserID == nil || session.Expires.Before(time.Now()) {
 		return false
 	}
 	instance, origin, err := rt.userPasskeyRelyingParty(r, session.Origin)
@@ -342,8 +342,8 @@ func (rt *Router) verifyUserMFAReauthPasskey(r *http.Request, userID string, req
 	if err != nil || originURL.Hostname() != session.RelyingPartyID {
 		return false
 	}
-	principal, err := rt.userPasskeyPrincipal(userID)
-	if err != nil {
+	principal, err := rt.userPasskeyPrincipal(userID, session.RelyingPartyID)
+	if err != nil || string(session.UserID) != principal.ID {
 		return false
 	}
 	assertion := r.Clone(r.Context())

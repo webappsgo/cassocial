@@ -205,7 +205,7 @@ func TestPasskeyAcknowledgementUsesCanonicalRecoveryKeys(t *testing.T) {
 	digest := sha256.Sum256(digestInput)
 	ackID := "one-time-passkey-acknowledgement"
 	now := time.Now().UTC()
-	passkey := PasskeyCredential{ID: "passkey-row", CredentialID: "credential-id", UserType: "user", UserID: userID, Name: "Laptop", PublicKey: "public-key", CredentialJSON: `{}`, CreatedAt: now}
+	passkey := PasskeyCredential{ID: "passkey-row", CredentialID: "credential-id", UserType: "user", UserID: userID, RPID: "example.test", Name: "Laptop", PublicKey: "public-key", CredentialJSON: `{}`, CreatedAt: now}
 	if err := db.CreatePendingUserPasskey(passkey, hashMFAValue(ackID), hashes, hex.EncodeToString(digest[:]), now.Add(15*time.Minute)); err != nil {
 		t.Fatalf("create pending passkey: %v", err)
 	}
@@ -339,6 +339,51 @@ func TestLegacyPasskeyChallengeMigratesToWebAuthnSchema(t *testing.T) {
 	}
 }
 
+func TestWebAuthnUserHandleIsStablePerRelyingParty(t *testing.T) {
+	db := newTestDB(t)
+	admin := &ServerAdmin{ID: "stable-webauthn-admin", Username: "stable-webauthn-admin", Email: "stable-webauthn@example.invalid", PasswordHash: "hash"}
+	if err := db.CreateServerAdmin(admin); err != nil {
+		t.Fatal(err)
+	}
+	handle, err := db.GetOrCreateWebAuthnUserHandle("admin", admin.ID, "example.test")
+	if err != nil || len(handle) != 43 {
+		t.Fatalf("first handle = %q, %v; want a 32-byte base64url handle", handle, err)
+	}
+	repeated, err := db.GetOrCreateWebAuthnUserHandle("admin", admin.ID, "example.test")
+	if err != nil || repeated != handle {
+		t.Fatalf("repeated handle = %q, %v; want %q", repeated, err, handle)
+	}
+	otherRP, err := db.GetOrCreateWebAuthnUserHandle("admin", admin.ID, "other.example.test")
+	if err != nil || otherRP == handle {
+		t.Fatalf("other RP handle = %q, %v; want a distinct handle", otherRP, err)
+	}
+
+	legacy := &ServerAdmin{ID: "legacy-webauthn-handle", Username: "legacy-webauthn-handle", Email: "legacy-webauthn-handle@example.invalid", PasswordHash: "hash"}
+	if err := db.CreateServerAdmin(legacy); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.ExecR(`INSERT INTO passkeys (id, credential_id, user_type, user_id, name, public_key, transports, aaguid, credential_json, status, created_at) VALUES (?, ?, 'admin', ?, ?, ?, ?, ?, ?, 'active', ?)`, "legacy-handle-passkey", "legacy-handle-credential", legacy.ID, "Key", "key", "[]", "aaguid", `{}`, db.BindTime(time.Now().UTC())); err != nil {
+		t.Fatal(err)
+	}
+	if count, err := db.CountUnscopedPasskeys(); err != nil || count != 1 {
+		t.Fatalf("count unscoped legacy passkeys = %d, %v; want 1", count, err)
+	}
+	if count, err := db.BindUnscopedPasskeysToRP("example.test"); err != nil || count != 1 {
+		t.Fatalf("bind all legacy passkeys to startup RP = %d, %v; want 1", count, err)
+	}
+	if count, err := db.CountUnscopedPasskeys(); err != nil || count != 0 {
+		t.Fatalf("unscoped legacy passkeys after binding = %d, %v; want 0", count, err)
+	}
+	legacyHandle, err := db.GetOrCreateWebAuthnUserHandle("admin", legacy.ID, "example.test")
+	if err != nil || legacyHandle != legacy.ID {
+		t.Fatalf("existing credential handle = %q, %v; want preserved legacy account handle %q", legacyHandle, err, legacy.ID)
+	}
+	otherRPHandle, err := db.GetOrCreateWebAuthnUserHandle("admin", legacy.ID, "different.example.test")
+	if err != nil || otherRPHandle == legacyHandle {
+		t.Fatalf("other RP handle = %q, %v; want a new RP-scoped handle", otherRPHandle, err)
+	}
+}
+
 func TestAdminPasskeyAcknowledgementCreatesTypedRecoveryKeys(t *testing.T) {
 	db := newTestDB(t)
 	admin := &ServerAdmin{ID: "admin-passkey-ack", Username: "admin-passkey-ack", Email: "admin-passkey-ack@example.invalid", PasswordHash: "hash", IsPrimary: true}
@@ -356,7 +401,7 @@ func TestAdminPasskeyAcknowledgementCreatesTypedRecoveryKeys(t *testing.T) {
 		digestData = append(digestData, '\n')
 	}
 	now := time.Now().UTC()
-	passkey := PasskeyCredential{ID: "admin-pending-passkey", CredentialID: "admin-pending-credential", UserType: "admin", UserID: admin.ID, Name: "Security key", PublicKey: "public-key", Transports: "[]", AAGUID: "test-aaguid", CredentialJSON: `{}`, CreatedAt: now}
+	passkey := PasskeyCredential{ID: "admin-pending-passkey", CredentialID: "admin-pending-credential", UserType: "admin", UserID: admin.ID, RPID: "example.test", Name: "Security key", PublicKey: "public-key", Transports: "[]", AAGUID: "test-aaguid", CredentialJSON: `{}`, CreatedAt: now}
 	acknowledgementHash := hashMFAValue("admin-passkey-acknowledgement")
 	digest := sha256.Sum256(digestData)
 	if err := db.CreatePendingPasskey(passkey, acknowledgementHash, hashes, hex.EncodeToString(digest[:]), now.Add(15*time.Minute)); err != nil {
