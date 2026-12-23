@@ -30,8 +30,17 @@ func TestSQLServerIntegrationSchemaAccountsAndProfiles(t *testing.T) {
 	defer func() { _ = adminDB.Close() }()
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
-	if err := adminDB.PingContext(ctx); err != nil {
-		t.Fatalf("connect to SQL Server: %v", err)
+	var pingErr error
+	for {
+		pingErr = adminDB.PingContext(ctx)
+		if pingErr == nil {
+			break
+		}
+		select {
+		case <-ctx.Done():
+			t.Fatalf("connect to SQL Server before timeout: %v (last error: %v)", ctx.Err(), pingErr)
+		case <-time.After(2 * time.Second):
+		}
 	}
 
 	databaseName := "cassocial_test_" + strings.ReplaceAll(NewUUID(), "-", "")
