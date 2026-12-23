@@ -42,6 +42,13 @@ jobs:
     container:
       image: casjaysdev/go:latest
       options: "--user 0:0"
+    services:
+      sqlserver:
+        image: mcr.microsoft.com/mssql/server:2022-latest
+        env:
+          ACCEPT_EULA: Y
+          MSSQL_PID: Developer
+          MSSQL_SA_PASSWORD: CassocialA${{ gitea.run_id }}z9
     env:
       TMPDIR: /root/.local/tmp
       PROJECT_ORG: webappsgo
@@ -50,6 +57,7 @@ jobs:
       GOMODCACHE: /root/.local/tmp/webappsgo/cassocial/go/mod
       GOCACHE: /root/.local/tmp/webappsgo/cassocial/go/build
       CGO_ENABLED: "0"
+      CASSOCIAL_TEST_SQLSERVER_URL: sqlserver://sa:CassocialA${{ gitea.run_id }}z9@sqlserver:1433?database=master&encrypt=disable
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
       - name: Run tests with coverage

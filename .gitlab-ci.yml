@@ -52,6 +52,15 @@ lint:
 test:
   <<: *linux_go_rules
   stage: test
+  services:
+    - name: mcr.microsoft.com/mssql/server:2022-latest
+      alias: sqlserver
+      variables:
+        ACCEPT_EULA: "Y"
+        MSSQL_PID: Developer
+        MSSQL_SA_PASSWORD: "CassocialA${CI_JOB_ID}z9"
+  variables:
+    CASSOCIAL_TEST_SQLSERVER_URL: "sqlserver://sa:CassocialA${CI_JOB_ID}z9@sqlserver:1433?database=master&encrypt=disable"
   script:
     - |
       PROJECT_TMP_DIR="${TMPDIR:-$HOME/.local/tmp}/${PROJECT_ORG}/${INTERNAL_NAME}"

@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/go-chi/chi/v5"
+	"github.com/webappsgo/cassocial/src/config"
 	"github.com/webappsgo/cassocial/src/server"
 )
 
@@ -31,8 +32,19 @@ func (rt *Router) resolvedCORSOrigins(now time.Time) ([]string, bool, bool) {
 		origins = append(origins, origin)
 	}
 	for _, item := range strings.Split(configured, ",") {
-		if origin, ok := normalizeExplicitOrigin(strings.TrimSpace(item)); ok {
-			add(origin)
+		item = strings.TrimSpace(item)
+		switch strings.ToLower(item) {
+		case "fqdn":
+			if host := config.DetectPublicHostForMode(rt.cfg.Server.Mode); host != "" {
+				if origin, ok := publicOrigin("https", host); ok {
+					add(origin)
+				}
+			}
+		case "remote":
+		default:
+			if origin, ok := normalizeExplicitOrigin(item); ok {
+				add(origin)
+			}
 		}
 	}
 	for _, domain := range configuredPublicDomains() {
@@ -47,7 +59,7 @@ func (rt *Router) resolvedCORSOrigins(now time.Time) ([]string, bool, bool) {
 		}
 	}
 	if len(origins) == 0 {
-		return []string{"*"}, false, false
+		return nil, true, false
 	}
 	return origins, true, false
 }

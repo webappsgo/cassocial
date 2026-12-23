@@ -110,6 +110,10 @@ func (db *DB) ensureUserAccountTables() error {
 	if err != nil {
 		return fmt.Errorf("resolve account token and passkey owner key type: %w", err)
 	}
+	rpIDType := "VARCHAR(253)"
+	if db.Driver == "sqlserver" {
+		rpIDType = "NVARCHAR(253)"
+	}
 	preferenceDDL := fmt.Sprintf(`CREATE TABLE IF NOT EXISTS user_preferences (
 		user_id %s PRIMARY KEY,
 		show_email BOOLEAN NOT NULL DEFAULT FALSE,
@@ -160,7 +164,7 @@ func (db *DB) ensureUserAccountTables() error {
 		user_id %s NOT NULL,
 		name VARCHAR(64) NOT NULL,
 		public_key TEXT NOT NULL,
-		rp_id TEXT NOT NULL DEFAULT '',
+		rp_id %s NOT NULL DEFAULT '',
 		sign_count BIGINT NOT NULL DEFAULT 0,
 		transports TEXT,
 		aaguid VARCHAR(128),
@@ -172,13 +176,13 @@ func (db *DB) ensureUserAccountTables() error {
 		pending_expires_at TIMESTAMP,
 		created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
 		last_used_at TIMESTAMP
-	)`, ownerIDType)
+	)`, ownerIDType, rpIDType)
 	if _, err := db.Exec(passkeyDDL); err != nil {
 		return fmt.Errorf("create passkey schema: %w", err)
 	}
 	trustedDeviceDDL := fmt.Sprintf(`CREATE TABLE IF NOT EXISTS trusted_devices (
 		id TEXT PRIMARY KEY,
-		user_type TEXT NOT NULL,
+		user_type VARCHAR(16) NOT NULL,
 		user_id %s NOT NULL,
 		device_hash TEXT NOT NULL,
 		name TEXT,
@@ -196,23 +200,23 @@ func (db *DB) ensureUserAccountTables() error {
 		user_id %s,
 		binding TEXT,
 		challenge TEXT NOT NULL,
-		rp_id TEXT NOT NULL,
+		rp_id %s NOT NULL,
 		origin TEXT NOT NULL,
 		session_data TEXT NOT NULL,
 		expires_at INTEGER NOT NULL,
 		used_at INTEGER
-	)`, ownerIDType)
+	)`, ownerIDType, rpIDType)
 	if _, err := db.Exec(db.adaptSQL(webAuthnChallengeDDL)); err != nil {
 		return fmt.Errorf("create WebAuthn challenge schema: %w", err)
 	}
 	webAuthnUserDDL := fmt.Sprintf(`CREATE TABLE IF NOT EXISTS webauthn_users (
 		user_type TEXT NOT NULL,
 		user_id %s NOT NULL,
-		rp_id TEXT NOT NULL,
+		rp_id %s NOT NULL,
 		user_handle TEXT NOT NULL UNIQUE,
 		created_at INTEGER NOT NULL DEFAULT (strftime('%%s', 'now')),
 		PRIMARY KEY (user_type, user_id, rp_id)
-	)`, ownerIDType)
+	)`, ownerIDType, rpIDType)
 	if _, err := db.Exec(db.adaptSQL(webAuthnUserDDL)); err != nil {
 		return fmt.Errorf("create WebAuthn user schema: %w", err)
 	}
@@ -288,9 +292,13 @@ func (db *DB) ensureUserAccountColumns() error {
 			return fmt.Errorf("add tokens.token_last4: %w", err)
 		}
 	}
+	rpIDType := "VARCHAR(253)"
+	if db.Driver == "sqlserver" {
+		rpIDType = "NVARCHAR(253)"
+	}
 	for _, column := range []struct{ name, typeSQL string }{
 		{"user_type", "VARCHAR(16) NOT NULL DEFAULT 'user'"},
-		{"rp_id", "TEXT NOT NULL DEFAULT ''"},
+		{"rp_id", rpIDType + " NOT NULL DEFAULT ''"},
 		{"aaguid", "VARCHAR(128)"},
 		{"credential_json", "TEXT NOT NULL DEFAULT '{}'"},
 		{"ack_hash", "CHAR(64)"},
@@ -307,6 +315,86 @@ func (db *DB) ensureUserAccountColumns() error {
 				return fmt.Errorf("add passkeys.%s: %w", column.name, err)
 			}
 		}
+	}
+	if err := db.ensureSQLServerPasskeyRPIDWidth(); err != nil {
+		return err
+	}
+	if err := db.ensureSQLServerVarcharWidth(db.tableName("trusted_devices"), "user_type", "NVARCHAR(16)", 32); err != nil {
+		return fmt.Errorf("migrate SQL Server trusted_devices.user_type: %w", err)
+	}
+	return nil
+}
+
+func (db *DB) ensureSQLServerVarcharWidth(table, column, typeSQL string, maxBytes int) error {
+	if db.Driver != "sqlserver" {
+		return nil
+	}
+	var currentBytes int
+	if err := db.QueryRow(`SELECT max_length FROM sys.columns WHERE object_id = OBJECT_ID(?) AND name = ?`, table, column).Scan(&currentBytes); err != nil {
+		return fmt.Errorf("inspect %s.%s width: %w", table, column, err)
+	}
+	if currentBytes >= 0 && currentBytes <= maxBytes {
+		return nil
+	}
+	quotedColumn := "[" + strings.ReplaceAll(column, "]", "]]") + "]"
+	var oversized int
+	if err := db.QueryRow(fmt.Sprintf(`SELECT COUNT(*) FROM %s WHERE DATALENGTH(%s) > ?`, table, quotedColumn), maxBytes).Scan(&oversized); err != nil {
+		return fmt.Errorf("check %s.%s values before narrowing: %w", table, column, err)
+	}
+	if oversized > 0 {
+		return fmt.Errorf("cannot narrow %s.%s: %d stored values exceed %d bytes", table, column, oversized, maxBytes)
+	}
+	if _, err := db.Exec(fmt.Sprintf(`ALTER TABLE %s ALTER COLUMN %s %s NOT NULL`, table, quotedColumn, typeSQL)); err != nil {
+		return fmt.Errorf("narrow %s.%s: %w", table, column, err)
+	}
+	return nil
+}
+
+func (db *DB) ensureSQLServerPasskeyRPIDWidth() error {
+	if db.Driver != "sqlserver" {
+		return nil
+	}
+	table := db.tableName("passkeys")
+	var maxLength int
+	if err := db.QueryRow(`SELECT max_length FROM sys.columns WHERE object_id = OBJECT_ID(?) AND name = 'rp_id'`, table).Scan(&maxLength); err != nil {
+		return fmt.Errorf("inspect SQL Server passkeys.rp_id width: %w", err)
+	}
+	if maxLength == -1 {
+		var oversized int
+		if err := db.QueryRow(fmt.Sprintf(`SELECT COUNT(*) FROM %s WHERE LEN(rp_id) > 253`, table)).Scan(&oversized); err != nil {
+			return fmt.Errorf("check SQL Server passkeys.rp_id values before narrowing: %w", err)
+		}
+		if oversized > 0 {
+			return fmt.Errorf("cannot narrow SQL Server passkeys.rp_id: %d stored values exceed 253 characters", oversized)
+		}
+		var oldDefault sql.NullString
+		if err := db.QueryRow(`SELECT dc.name FROM sys.default_constraints dc
+			JOIN sys.columns c ON c.object_id = dc.parent_object_id AND c.column_id = dc.parent_column_id
+			WHERE dc.parent_object_id = OBJECT_ID(?) AND c.name = 'rp_id'`, table).Scan(&oldDefault); err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return fmt.Errorf("inspect SQL Server passkeys.rp_id default: %w", err)
+		}
+		if oldDefault.Valid {
+			constraintName := strings.ReplaceAll(oldDefault.String, "]", "]]")
+			if _, err := db.Exec(fmt.Sprintf(`ALTER TABLE %s DROP CONSTRAINT [%s]`, table, constraintName)); err != nil {
+				return fmt.Errorf("remove SQL Server passkeys.rp_id default for narrowing: %w", err)
+			}
+		}
+		if _, err := db.Exec(fmt.Sprintf(`ALTER TABLE %s ALTER COLUMN rp_id NVARCHAR(253) NOT NULL`, table)); err != nil {
+			return fmt.Errorf("narrow SQL Server passkeys.rp_id for indexing: %w", err)
+		}
+	}
+	var defaultConstraint sql.NullString
+	if err := db.QueryRow(`SELECT dc.name FROM sys.default_constraints dc
+		JOIN sys.columns c ON c.object_id = dc.parent_object_id AND c.column_id = dc.parent_column_id
+		WHERE dc.parent_object_id = OBJECT_ID(?) AND c.name = 'rp_id'`, table).Scan(&defaultConstraint); err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return fmt.Errorf("inspect SQL Server passkeys.rp_id default: %w", err)
+	}
+	if defaultConstraint.Valid {
+		return nil
+	}
+	constraintName := "DF_" + strings.ReplaceAll(sqlServerUnqualifiedTable(table), ".", "_") + "_rp_id"
+	if _, err := db.Exec(fmt.Sprintf(`ALTER TABLE %s ADD CONSTRAINT [%s] DEFAULT ('') FOR rp_id`, table, constraintName)); err != nil {
+		return fmt.Errorf("restore SQL Server passkeys.rp_id default: %w", err)
 	}
 	return nil
 }

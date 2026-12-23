@@ -58,8 +58,9 @@ pipeline {
             agent { label 'amd64' }
             steps {
                 sh '''
+                    runner_suffix="$(od -An -N4 -tx4 /dev/urandom | tr -d ' \n' | tr '[:upper:]' '[:lower:]')"
                     docker run --rm \
-                        --name "${PROJECT_NAME}-$(tr -dc 'a-z0-9' </dev/urandom | head -c8)" \
+                        --name "${PROJECT_NAME}-${runner_suffix}" \
                         -v "${WORKSPACE}:/app" \
                         -v "${PROJECT_TMP_DIR}:/project-tmp" \
                         -w /app \
@@ -68,7 +69,7 @@ pipeline {
                         -e GOCACHE=/project-tmp/go/build \
                         -e CGO_ENABLED=0 \
                         -e GOFLAGS=-buildvcs=false \
-                        -e INTERNAL_NAME=${INTERNAL_NAME} \
+                        -e "INTERNAL_NAME=${INTERNAL_NAME}" \
                         casjaysdev/go:latest \
                         sh -c 'go vet ./... && staticcheck ./...'
                 '''
@@ -82,8 +83,20 @@ pipeline {
             agent { label 'amd64' }
             steps {
                 sh '''
+                    suffix="$(od -An -N4 -tx4 /dev/urandom | tr -d ' \n' | tr '[:upper:]' '[:lower:]')"
+                    network_name="${PROJECT_NAME}-sql-${suffix}"
+                    server_name="${PROJECT_NAME}-${suffix}"
+                    password="CassocialA${suffix}z9"
+                    docker network create "$network_name" >/dev/null
+                    trap 'docker rm -f "$server_name" >/dev/null 2>&1 || true; docker network rm "$network_name" >/dev/null 2>&1 || true' EXIT INT TERM
+                    docker run -d --name "$server_name" --network "$network_name" \
+                        -e ACCEPT_EULA=Y -e MSSQL_PID=Developer -e MSSQL_SA_PASSWORD="$password" \
+                        mcr.microsoft.com/mssql/server:2022-latest >/dev/null
+                    sqlserver_ip="$(docker inspect --format '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' "$server_name")"
+                    runner_suffix="$(od -An -N4 -tx4 /dev/urandom | tr -d ' \n' | tr '[:upper:]' '[:lower:]')"
                     docker run --rm \
-                        --name "${PROJECT_NAME}-$(tr -dc 'a-z0-9' </dev/urandom | head -c8)" \
+                        --name "${PROJECT_NAME}-${runner_suffix}" \
+                        --network "$network_name" \
                         -v "${WORKSPACE}:/app" \
                         -v "${PROJECT_TMP_DIR}:/project-tmp" \
                         -w /app \
@@ -92,7 +105,8 @@ pipeline {
                         -e GOCACHE=/project-tmp/go/build \
                         -e CGO_ENABLED=0 \
                         -e GOFLAGS=-buildvcs=false \
-                        -e INTERNAL_NAME=${INTERNAL_NAME} \
+                        -e "INTERNAL_NAME=${INTERNAL_NAME}" \
+                        -e "CASSOCIAL_TEST_SQLSERVER_URL=sqlserver://sa:${password}@${sqlserver_ip}:1433?database=master&encrypt=disable" \
                         casjaysdev/go:latest \
                         sh -c 'mkdir -p "${PROJECT_TMP_DIR}/runs" && RUN_DIR=$(mktemp -d "${PROJECT_TMP_DIR}/runs/${INTERNAL_NAME}-XXXXXX") && trap '\''rm -r -- "$RUN_DIR"'\'' EXIT && mkdir -p "$RUN_DIR/generated-api" "$RUN_DIR/data" && go run ./src/cmd/graphql-schema "$RUN_DIR/generated-api/schema.graphql" && cmp src/graphql/schema.graphql "$RUN_DIR/generated-api/schema.graphql" && go run ./src/cmd/openapi-schema "$RUN_DIR/generated-api/openapi.json" && cmp src/swagger/openapi.json "$RUN_DIR/generated-api/openapi.json" && COVDIR="$RUN_DIR" && go test -cover ./... -timeout=30m -args -test.gocoverdir="$COVDIR/data" && go tool covdata textfmt -i="$COVDIR/data" -o="$COVDIR/coverage.out" && PCT=$(go tool cover -func="$COVDIR/coverage.out" | awk '\''/^total:/ {gsub("%", "", $3); print int($3)}'\'') && echo "Coverage: ${PCT}%" && [ "$PCT" -ge 60 ]'
                 '''

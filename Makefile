@@ -105,7 +105,7 @@ GO_DOCKER := $(GO_DOCKER_RUN) casjaysdev/go:latest
 # CGO_ENABLED=0 and GOFLAGS=-buildvcs=false are casjaysdev/go:latest defaults; set explicitly for clarity
 
 .DEFAULT_GOAL := help
-.PHONY: build release docker test clean help
+.PHONY: build release docker test test-sqlserver clean help
 
 # =============================================================================
 # BUILD - Debug binaries for all platforms (via Docker with cached modules)
@@ -234,7 +234,7 @@ docker:
 # =============================================================================
 # TEST - Run all tests with coverage enforcement (via Docker)
 # =============================================================================
-test:
+test: test-sqlserver
 	@mkdir -p $(GO_CACHE) $(GO_BUILD) $(GO_TMP)
 	@echo "Running tests with coverage..."
 	@$(GO_DOCKER) sh -c " \
@@ -262,6 +262,20 @@ test:
 		echo \"Tests complete - Coverage: \$$COVERAGE% (>= 60% required) ✓\""
 	@echo "Running the binary checks (start, --help, --version, CLI)..."
 	@./tests/run_tests.sh
+
+test-sqlserver:
+	@mkdir -p $(GO_CACHE) $(GO_BUILD) $(GO_TMP)
+	@set -eu; \
+	SUFFIX=$$(od -An -N4 -tx4 /dev/urandom | tr -d ' \n' | tr '[:upper:]' '[:lower:]'); \
+	NETWORK_NAME=$(PROJECT_NAME)-sql-$$SUFFIX; \
+	SERVER_NAME=$(PROJECT_NAME)-$$SUFFIX; \
+	PASSWORD=CassocialA$${SUFFIX}z9; \
+	cleanup() { docker rm -f "$$SERVER_NAME" >/dev/null 2>&1 || true; docker network rm "$$NETWORK_NAME" >/dev/null 2>&1 || true; }; \
+	trap cleanup EXIT INT TERM; \
+	docker network create "$$NETWORK_NAME" >/dev/null; \
+	docker run -d --name "$$SERVER_NAME" --network "$$NETWORK_NAME" -e ACCEPT_EULA=Y -e MSSQL_PID=Developer -e MSSQL_SA_PASSWORD="$$PASSWORD" mcr.microsoft.com/mssql/server:2022-latest >/dev/null; \
+	SERVER_IP=$$(docker inspect --format '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' "$$SERVER_NAME"); \
+	$(GO_DOCKER_RUN) --network "$$NETWORK_NAME" -e "CASSOCIAL_TEST_SQLSERVER_URL=sqlserver://sa:$$PASSWORD@$$SERVER_IP:1433?database=master&encrypt=disable" casjaysdev/go:latest go test ./src/server/store -run '^TestSQLServerIntegrationSchemaAccountsAndProfiles$$' -count=1 -v
 
 # =============================================================================
 # CLEAN - Remove build artifacts

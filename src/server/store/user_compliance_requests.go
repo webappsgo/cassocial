@@ -83,6 +83,10 @@ func (db *DB) ensureUserComplianceRequestSchemaPhase(phase schemaPhase) error {
 	requestTable := complianceUserTable(db, "privacy_requests")
 	subjectTable := complianceUserTable(db, "privacy_subjects")
 	if phase == schemaPhaseTables {
+		requestIDType := "VARCHAR(36)"
+		if db.Driver == "sqlserver" {
+			requestIDType = "NVARCHAR(36)"
+		}
 		userIDType, err := db.accountIDColumnType("user")
 		if err != nil {
 			return fmt.Errorf("resolve privacy request user key type: %w", err)
@@ -131,7 +135,7 @@ func (db *DB) ensureUserComplianceRequestSchemaPhase(phase schemaPhase) error {
 		outboxTable := complianceUserTable(db, "privacy_cleanup_outbox")
 		outboxDDL := fmt.Sprintf(`CREATE TABLE IF NOT EXISTS %s (
 			id TEXT PRIMARY KEY,
-			request_id TEXT NOT NULL,
+			request_id %s NOT NULL,
 			subject_ref TEXT NOT NULL,
 			target_kind TEXT NOT NULL CHECK (target_kind IN ('database', 'file', 'provider')),
 			target TEXT NOT NULL,
@@ -142,12 +146,21 @@ func (db *DB) ensureUserComplianceRequestSchemaPhase(phase schemaPhase) error {
 			last_error_code TEXT,
 			created_at INTEGER NOT NULL,
 			updated_at INTEGER NOT NULL
-		)`, outboxTable)
+		)`, outboxTable, requestIDType)
 		if err := db.writeUsers(context.Background(), func(tx *sql.Tx) error {
 			_, err := tx.Exec(db.Rebind(db.adaptSQL(outboxDDL)))
 			return err
 		}); err != nil {
 			return fmt.Errorf("create privacy cleanup outbox schema: %w", err)
+		}
+		return nil
+	}
+	if phase == schemaPhaseColumns {
+		if db.Driver == "sqlserver" {
+			outboxTable := complianceUserTable(db, "privacy_cleanup_outbox")
+			if err := db.ensureSQLServerVarcharWidth(outboxTable, "request_id", "NVARCHAR(36)", 72); err != nil {
+				return fmt.Errorf("migrate SQL Server privacy_cleanup_outbox.request_id: %w", err)
+			}
 		}
 		return nil
 	}

@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"database/sql"
+	"fmt"
 	"net/url"
 	"os"
 	"strings"
@@ -13,6 +14,9 @@ import (
 func TestSQLServerIntegrationSchemaAccountsAndProfiles(t *testing.T) {
 	connectionURL := strings.TrimSpace(os.Getenv("CASSOCIAL_TEST_SQLSERVER_URL"))
 	if connectionURL == "" {
+		if strings.EqualFold(os.Getenv("CI"), "true") {
+			t.Fatal("CASSOCIAL_TEST_SQLSERVER_URL is required in CI")
+		}
 		t.Skip("CASSOCIAL_TEST_SQLSERVER_URL is not set")
 	}
 	adminURL, err := url.Parse(connectionURL)
@@ -61,11 +65,100 @@ func TestSQLServerIntegrationSchemaAccountsAndProfiles(t *testing.T) {
 		t.Fatalf("open isolated SQL Server database: %v", err)
 	}
 	defer func() { _ = db.Close() }()
+	passkeysTable := db.tableName("passkeys")
+	legacyPasskeysDDL := fmt.Sprintf(`CREATE TABLE %s (
+		id NVARCHAR(128) PRIMARY KEY,
+		credential_id NVARCHAR(255) NOT NULL UNIQUE,
+		user_id BIGINT NOT NULL,
+		name NVARCHAR(64) NOT NULL,
+		public_key NVARCHAR(MAX) NOT NULL,
+		rp_id NVARCHAR(MAX) NOT NULL DEFAULT '',
+		sign_count BIGINT NOT NULL DEFAULT 0,
+		created_at DATETIME2 NOT NULL DEFAULT SYSUTCDATETIME()
+	)`, passkeysTable)
+	if _, err := db.Exec(legacyPasskeysDDL); err != nil {
+		t.Fatalf("create legacy SQL Server passkey schema: %v", err)
+	}
+	trustedDevicesTable := db.tableName("trusted_devices")
+	if _, err := db.Exec(fmt.Sprintf(`CREATE TABLE %s (
+		id NVARCHAR(128) PRIMARY KEY,
+		user_type NVARCHAR(MAX) NOT NULL,
+		user_id BIGINT NOT NULL,
+		device_hash NVARCHAR(128) NOT NULL,
+		name NVARCHAR(128),
+		created_at BIGINT NOT NULL,
+		expires_at BIGINT NOT NULL,
+		last_used BIGINT
+	)`, trustedDevicesTable)); err != nil {
+		t.Fatalf("create legacy SQL Server trusted device schema: %v", err)
+	}
+	outboxTable := complianceUserTable(db, "privacy_cleanup_outbox")
+	if _, err := db.Exec(fmt.Sprintf(`CREATE TABLE %s (
+		id NVARCHAR(128) PRIMARY KEY,
+		request_id NVARCHAR(MAX) NOT NULL,
+		subject_ref NVARCHAR(128) NOT NULL,
+		target_kind NVARCHAR(16) NOT NULL,
+		target NVARCHAR(255) NOT NULL,
+		action NVARCHAR(64) NOT NULL,
+		reference_enc NVARCHAR(512) NOT NULL,
+		attempts INT NOT NULL DEFAULT 0,
+		next_attempt_at BIGINT NOT NULL,
+		last_error_code NVARCHAR(64),
+		created_at BIGINT NOT NULL,
+		updated_at BIGINT NOT NULL
+	)`, outboxTable)); err != nil {
+		t.Fatalf("create legacy SQL Server privacy outbox schema: %v", err)
+	}
+	if _, err := db.ExecR(fmt.Sprintf(`INSERT INTO %s (id, credential_id, user_id, name, public_key, rp_id) VALUES (?, ?, ?, ?, ?, ?)`, passkeysTable), "legacy-passkey", "legacy-credential", 1, "Legacy passkey", "legacy-public-key", "example.invalid"); err != nil {
+		t.Fatalf("seed legacy SQL Server passkey: %v", err)
+	}
+	if _, err := db.ExecR(fmt.Sprintf(`INSERT INTO %s (id, user_type, user_id, device_hash, created_at, expires_at) VALUES (?, ?, ?, ?, ?, ?)`, trustedDevicesTable), "legacy-device", "user", 1, "legacy-device-hash", 1, 2); err != nil {
+		t.Fatalf("seed legacy SQL Server trusted device: %v", err)
+	}
+	legacyRequestID := "11111111-1111-4111-8111-111111111111"
+	if _, err := db.ExecR(fmt.Sprintf(`INSERT INTO %s (id, request_id, subject_ref, target_kind, target, action, reference_enc, next_attempt_at, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, outboxTable), "legacy-cleanup", legacyRequestID, "legacy-subject", "database", "users", "delete", "enc:v1:legacy", 1, 1, 1); err != nil {
+		t.Fatalf("seed legacy SQL Server privacy cleanup request: %v", err)
+	}
 	if err := db.EnsureSchema(); err != nil {
 		t.Fatalf("initialize SQL Server schema: %v", err)
 	}
+	var migratedRPID string
+	if err := db.QueryRowR(fmt.Sprintf(`SELECT rp_id FROM %s WHERE id = ?`, passkeysTable), "legacy-passkey").Scan(&migratedRPID); err != nil || migratedRPID != "example.invalid" {
+		t.Fatalf("migrate SQL Server passkey RP ID: value=%q error=%v", migratedRPID, err)
+	}
 	if err := db.EnsureSchema(); err != nil {
 		t.Fatalf("repeat SQL Server schema initialization: %v", err)
+	}
+	for _, column := range []struct {
+		table string
+		name  string
+		bytes int
+	}{
+		{trustedDevicesTable, "user_type", 32},
+		{outboxTable, "request_id", 72},
+	} {
+		var maxLength int
+		if err := db.QueryRow(`SELECT max_length FROM sys.columns WHERE object_id = OBJECT_ID(?) AND name = ?`, column.table, column.name).Scan(&maxLength); err != nil || maxLength != column.bytes {
+			t.Fatalf("SQL Server %s.%s width = %d bytes, want %d (error: %v)", column.table, column.name, maxLength, column.bytes, err)
+		}
+	}
+	var migratedRequestID string
+	if err := db.QueryRowR(fmt.Sprintf(`SELECT request_id FROM %s WHERE id = ?`, outboxTable), "legacy-cleanup").Scan(&migratedRequestID); err != nil || migratedRequestID != legacyRequestID {
+		t.Fatalf("migrate SQL Server privacy cleanup request ID: value=%q error=%v", migratedRequestID, err)
+	}
+	widthGuardTable := db.tableName("legacy_width_guard")
+	if _, err := db.Exec(fmt.Sprintf(`CREATE TABLE %s (value NVARCHAR(MAX) NOT NULL)`, widthGuardTable)); err != nil {
+		t.Fatalf("create SQL Server width guard table: %v", err)
+	}
+	if _, err := db.Exec(fmt.Sprintf(`INSERT INTO %s (value) VALUES (?)`, widthGuardTable), strings.Repeat("x", 17)); err != nil {
+		t.Fatalf("seed oversized SQL Server width guard value: %v", err)
+	}
+	if err := db.ensureSQLServerVarcharWidth(widthGuardTable, "value", "NVARCHAR(16)", 32); err == nil {
+		t.Fatal("SQL Server width migration accepted an oversized stored value")
+	}
+	var guardedMaxLength int
+	if err := db.QueryRow(`SELECT max_length FROM sys.columns WHERE object_id = OBJECT_ID(?) AND name = 'value'`, widthGuardTable).Scan(&guardedMaxLength); err != nil || guardedMaxLength != -1 {
+		t.Fatalf("SQL Server oversized value changed column width to %d bytes (error: %v)", guardedMaxLength, err)
 	}
 	shared := map[string]string{"server.name": `"Cassocial SQL Server"`, "limit.max_body_size": `"16MiB"`}
 	seeded, err := db.InitializeClusterConfig(ctx, shared, "node-sqlserver-test")

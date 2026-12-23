@@ -343,6 +343,20 @@ func TestCORSAndCSPUseResolvedOrigins(t *testing.T) {
 	if !reflect.DeepEqual(origins, want) || !credentials || disabled {
 		t.Fatalf("listed CORS origins = %v, credentials=%t, disabled=%t", origins, credentials, disabled)
 	}
+	t.Setenv("DOMAIN", "")
+	t.Setenv("HOSTNAME", "resolved.example.org")
+	fqdnRouter := newTestRouter(t)
+	fqdnRouter.cfg.Web.CORS = "fqdn"
+	origins, credentials, disabled = fqdnRouter.resolvedCORSOrigins(now)
+	if !reflect.DeepEqual(origins, []string{"https://resolved.example.org"}) || !credentials || disabled {
+		t.Fatalf("fqdn CORS origins = %v, credentials=%t, disabled=%t", origins, credentials, disabled)
+	}
+	fqdnRouter.cfg.Web.CORS = "invalid-origin"
+	origins, credentials, disabled = fqdnRouter.resolvedCORSOrigins(now)
+	if len(origins) != 0 || !credentials || disabled {
+		t.Fatalf("invalid CORS list = %v, credentials=%t, disabled=%t", origins, credentials, disabled)
+	}
+	t.Setenv("DOMAIN", "domain.example,other.example")
 	policy = rt.contentSecurityPolicy(httptest.NewRequest(http.MethodGet, "https://cassocial.example", nil))
 	for _, origin := range want {
 		if !strings.Contains(policy, origin) {
