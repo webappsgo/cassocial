@@ -240,6 +240,47 @@ func TestSQLServerIntegrationSchemaAccountsAndProfiles(t *testing.T) {
 	if err := json.Unmarshal(concurrentState.Value, &concurrentValue); err != nil || concurrentValue.Writer < 0 || concurrentValue.Writer >= concurrentWriters {
 		t.Fatalf("concurrent SQL Server cluster state value %q is invalid (error: %v)", concurrentState.Value, err)
 	}
+	clusterKey := []byte("0123456789abcdef0123456789abcdef")
+	seededSecrets, err := db.InitializeClusterSecrets(ctx, map[string]string{"server.token": "sqlserver-initial-token"}, clusterKey, "node-sqlserver-test")
+	if err != nil || !seededSecrets {
+		t.Fatalf("seed SQL Server cluster secrets: seeded=%t error=%v", seededSecrets, err)
+	}
+	secretVersion, err := db.WriteClusterSecret(ctx, "server.token", "sqlserver-updated-token", clusterKey, "node:node-sqlserver-test")
+	if err != nil || secretVersion != 2 {
+		t.Fatalf("update SQL Server cluster secret: version=%d error=%v", secretVersion, err)
+	}
+	secretEntries, err := db.ListClusterSecretEntries()
+	if err != nil || len(secretEntries) != 1 || !strings.HasPrefix(secretEntries[0].ValueEnc, "enc:v1:") || secretEntries[0].ValueEnc == "sqlserver-updated-token" {
+		t.Fatalf("SQL Server cluster secret is not encrypted at rest: entries=%#v error=%v", secretEntries, err)
+	}
+	secretValues, err := db.DecryptedClusterSecrets(clusterKey)
+	if err != nil || secretValues["server.token"] != "sqlserver-updated-token" {
+		t.Fatalf("read SQL Server cluster secret: values=%#v error=%v", secretValues, err)
+	}
+	deletedSecretVersion, err := db.DeleteClusterSecret(ctx, "server.token", clusterKey, "node:node-sqlserver-test")
+	if err != nil || deletedSecretVersion != 3 {
+		t.Fatalf("delete SQL Server cluster secret: version=%d error=%v", deletedSecretVersion, err)
+	}
+	secretValues, err = db.DecryptedClusterSecrets(clusterKey)
+	if err != nil || len(secretValues) != 0 {
+		t.Fatalf("read deleted SQL Server cluster secret: values=%#v error=%v", secretValues, err)
+	}
+	secretAudits, err := db.PendingClusterSecretAudits(ctx)
+	if err != nil || len(secretAudits) != 3 {
+		t.Fatalf("list SQL Server cluster secret audit events: events=%#v error=%v", secretAudits, err)
+	}
+	for _, event := range secretAudits {
+		if event.Key != "server.token" || event.NodeID != "node-sqlserver-test" || event.Version < 1 {
+			t.Fatalf("SQL Server cluster secret audit event is invalid: %#v", event)
+		}
+		if err := db.MarkClusterSecretAuditDelivered(ctx, event.Key, event.Version); err != nil {
+			t.Fatalf("mark SQL Server cluster secret audit delivered: %v", err)
+		}
+	}
+	secretAudits, err = db.PendingClusterSecretAudits(ctx)
+	if err != nil || len(secretAudits) != 0 {
+		t.Fatalf("list delivered SQL Server cluster secret audit events: events=%#v error=%v", secretAudits, err)
+	}
 	roles, err := db.ListServerRoles()
 	if err != nil {
 		t.Fatalf("list SQL Server built-in roles: %v", err)

@@ -22,11 +22,24 @@ type ClusterSecretAuditEvent struct {
 
 func insertClusterSecretAudit(ctx context.Context, tx *sql.Tx, db *DB, key string, version int64, nodeID string, createdAt time.Time) error {
 	table := clusterSecretAuditTable(db)
-	query := db.Rebind(`INSERT INTO ` + table + ` (key, version, node_id, created_at, delivered_at) VALUES (?, ?, ?, ?, NULL)`)
+	keyColumn := clusterSecretKeyColumn(db.Driver)
+	query := db.Rebind(`INSERT INTO ` + table + ` (` + keyColumn + `, version, node_id, created_at, delivered_at) VALUES (?, ?, ?, ?, NULL)`)
 	if _, err := tx.ExecContext(ctx, query, key, version, nodeID, createdAt); err != nil {
 		return fmt.Errorf("queue shared secret audit for %q: %w", key, err)
 	}
 	return nil
+}
+
+func clusterSecretInsertQuery(db *DB) string {
+	keyColumn := clusterSecretKeyColumn(db.Driver)
+	return db.Rebind(`INSERT INTO srv_secrets (` + keyColumn + `, value_enc, version, updated_at, updated_by) VALUES (?, ?, ?, ?, ?)`)
+}
+
+func clusterSecretKeyColumn(driver string) string {
+	if driver == "sqlserver" {
+		return "[key]"
+	}
+	return "key"
 }
 
 // PendingClusterSecretAudits returns changes whose local audit log write
@@ -38,7 +51,8 @@ func (db *DB) PendingClusterSecretAudits(ctx context.Context) ([]ClusterSecretAu
 	if ctx == nil {
 		return nil, errors.New("cluster secret audit context is required")
 	}
-	query := db.Rebind(`SELECT key, version, node_id, created_at FROM ` + clusterSecretAuditTable(db) + ` WHERE delivered_at IS NULL ORDER BY version, key`)
+	keyColumn := clusterSecretKeyColumn(db.Driver)
+	query := db.Rebind(`SELECT ` + keyColumn + `, version, node_id, created_at FROM ` + clusterSecretAuditTable(db) + ` WHERE delivered_at IS NULL ORDER BY version, ` + keyColumn)
 	rows, err := db.writeDB.QueryContext(ctx, query)
 	if err != nil {
 		return nil, fmt.Errorf("list pending cluster secret audits: %w", err)
@@ -71,7 +85,7 @@ func (db *DB) MarkClusterSecretAuditDelivered(ctx context.Context, key string, v
 	if ctx == nil || strings.TrimSpace(key) == "" || version < 1 {
 		return errors.New("cluster secret audit key and version are required")
 	}
-	query := db.Rebind(`UPDATE ` + clusterSecretAuditTable(db) + ` SET delivered_at = ? WHERE key = ? AND version = ? AND delivered_at IS NULL`)
+	query := db.Rebind(`UPDATE ` + clusterSecretAuditTable(db) + ` SET delivered_at = ? WHERE ` + clusterSecretKeyColumn(db.Driver) + ` = ? AND version = ? AND delivered_at IS NULL`)
 	_, err := db.writeDB.ExecContext(ctx, query, time.Now().UTC(), key, version)
 	if err != nil {
 		return fmt.Errorf("mark cluster secret audit delivered: %w", err)
@@ -135,7 +149,7 @@ func (db *DB) ClusterEncryptionKeyRotation(currentKey []byte) ([]byte, int64, er
 	if len(currentKey) != 32 {
 		return nil, 0, errors.New("cluster encryption key must be 32 bytes")
 	}
-	query := db.Rebind(`SELECT value_enc, version FROM srv_secrets WHERE key = ?`)
+	query := db.Rebind(`SELECT value_enc, version FROM srv_secrets WHERE ` + clusterSecretKeyColumn(db.Driver) + ` = ?`)
 	var encrypted string
 	var version int64
 	if err := db.writeDB.QueryRow(query, "security.encryption_key_rotation").Scan(&encrypted, &version); err != nil {
@@ -177,7 +191,7 @@ func (db *DB) ReencryptClusterSecrets(oldKey, newKey []byte, nodeID string) erro
 				if err != nil {
 					return fmt.Errorf("encrypt shared secret %q during key rotation: %w", entry.Key, err)
 				}
-				query := db.Rebind(`UPDATE srv_secrets SET value_enc = ?, updated_at = ?, updated_by = ? WHERE key = ?`)
+				query := db.Rebind(`UPDATE srv_secrets SET value_enc = ?, updated_at = ?, updated_by = ? WHERE ` + clusterSecretKeyColumn(db.Driver) + ` = ?`)
 				if _, err := tx.ExecContext(ctx, query, encoded, time.Now().UTC(), "node:"+nodeID, entry.Key); err != nil {
 					return fmt.Errorf("update shared secret %q during key rotation: %w", entry.Key, err)
 				}
@@ -202,7 +216,7 @@ func (db *DB) CompleteClusterEncryptionKeyRotation(version int64) (bool, error) 
 	if lagging != 0 {
 		return false, nil
 	}
-	query := db.Rebind(`DELETE FROM srv_secrets WHERE key = ? AND version <= ?`)
+	query := db.Rebind(`DELETE FROM srv_secrets WHERE ` + clusterSecretKeyColumn(db.Driver) + ` = ? AND version <= ?`)
 	if _, err := db.writeDB.Exec(query, "security.encryption_key_rotation", version); err != nil {
 		return false, fmt.Errorf("remove completed cluster encryption key handoff: %w", err)
 	}
@@ -254,7 +268,7 @@ func (db *DB) InitializeClusterSecrets(ctx context.Context, values map[string]st
 		if err != nil {
 			return false, fmt.Errorf("encrypt shared secret %q: %w", key, err)
 		}
-		query := db.Rebind(`INSERT INTO srv_secrets (key, value_enc, version, updated_at, updated_by) VALUES (?, ?, ?, ?, ?)`)
+		query := clusterSecretInsertQuery(db)
 		if _, err := tx.ExecContext(ctx, query, key, value, version, createdAt, "node:"+nodeID); err != nil {
 			return false, fmt.Errorf("seed shared secret %q: %w", key, err)
 		}
@@ -295,7 +309,7 @@ func (db *DB) WriteClusterSecret(ctx context.Context, key, value string, encrypt
 	}
 	updatedAt := time.Now().UTC()
 	if db.Driver == "sqlserver" {
-		update := db.Rebind(`UPDATE srv_secrets SET value_enc = ?, version = ?, updated_at = ?, updated_by = ? WHERE key = ?`)
+		update := db.Rebind(`UPDATE srv_secrets SET value_enc = ?, version = ?, updated_at = ?, updated_by = ? WHERE ` + clusterSecretKeyColumn(db.Driver) + ` = ?`)
 		result, err := tx.ExecContext(ctx, update, encoded, next, updatedAt, updatedBy, key)
 		if err != nil {
 			return 0, fmt.Errorf("update shared secret %q: %w", key, err)
@@ -305,7 +319,7 @@ func (db *DB) WriteClusterSecret(ctx context.Context, key, value string, encrypt
 			return 0, fmt.Errorf("check shared secret update %q: %w", key, err)
 		}
 		if rows == 0 {
-			insert := db.Rebind(`INSERT INTO srv_secrets (key, value_enc, version, updated_at, updated_by) VALUES (?, ?, ?, ?, ?)`)
+			insert := clusterSecretInsertQuery(db)
 			if _, err := tx.ExecContext(ctx, insert, key, encoded, next, updatedAt, updatedBy); err != nil {
 				return 0, fmt.Errorf("insert shared secret %q: %w", key, err)
 			}
