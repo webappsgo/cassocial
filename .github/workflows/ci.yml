@@ -78,7 +78,7 @@ jobs:
           restore-keys: go-${{ runner.os }}-
       - name: Run tests with coverage
         run: |
-          RUNS_DIR="${TMPDIR:-$HOME/.local/tmp}/${PROJECT_ORG}/${INTERNAL_NAME}/runs"
+          RUNS_DIR="$PROJECT_TMP_DIR/runs"
           mkdir -p "$RUNS_DIR"
           RUN_DIR="$RUNS_DIR/${{ github.run_id }}-${{ github.run_attempt }}"
           mkdir -p "$RUN_DIR"
