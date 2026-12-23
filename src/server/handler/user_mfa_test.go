@@ -126,3 +126,38 @@ func TestUserTOTPEnrollmentRequiresRecoveryAcknowledgement(t *testing.T) {
 		t.Fatalf("disabled TOTP active=%v err=%v; want false", enabled, err)
 	}
 }
+
+func TestPasskeyOnlyRecoveryRegenerationRequiresReauthentication(t *testing.T) {
+	_, db := newTestProfileHandlers(t)
+	userID := createTestUser(t, db, "passkey-recovery-reauth", "passkey-recovery-reauth@example.invalid")
+	password := "Passkey recovery password 123!"
+	passwordHash, err := server.HashPassword(password)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.ExecR(`UPDATE users SET password_hash = ? WHERE id = ?`, passwordHash, userID); err != nil {
+		t.Fatal(err)
+	}
+	originalKeys := []string{"00000000-0000", "00000000-0001", "00000000-0002", "00000000-0003", "00000000-0004", "00000000-0005", "00000000-0006", "00000000-0007", "00000000-0008", "00000000-0009"}
+	if err := db.ReplaceRecoveryKeys("user", userID, originalKeys, time.Now().UTC()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.ExecR(`INSERT INTO passkeys (id, credential_id, user_type, user_id, name, public_key, rp_id, credential_json, state) VALUES (?, ?, 'user', ?, ?, ?, ?, ?, 'active')`, "passkey-recovery-factor", "passkey-recovery-credential", userID, "Security key", "public-key", "example.invalid", `{}`); err != nil {
+		t.Fatal(err)
+	}
+	key := []byte(strings.Repeat("k", 32))
+	request := httptest.NewRequest(http.MethodPost, "/api/v1/users/security/recovery/regenerate", strings.NewReader(`{"current_password":"`+password+`"}`))
+	request.Header.Set("Content-Type", "application/json")
+	request = request.WithContext(context.WithValue(request.Context(), server.ContextKeyUserID, userID))
+	response := httptest.NewRecorder()
+	rt := &Router{db: db, cfg: &config.Config{}, authHandlers: &AuthHandlers{auth: server.NewAuth(db, "test-jwt-secret")}}
+	rt.cfg.Server.Security.EncryptionKey = key
+	rt.regenerateUserRecoveryKeys(response, request)
+	if response.Code != http.StatusUnauthorized {
+		t.Fatalf("passkey-only recovery regeneration without proof status=%d body=%s", response.Code, response.Body.String())
+	}
+	_, consumed, err := db.ConsumeRecoveryKey("user", userID, originalKeys[0], time.Now().UTC())
+	if err != nil || !consumed {
+		t.Fatalf("rejected regeneration changed the existing recovery key: consumed=%v err=%v", consumed, err)
+	}
+}
