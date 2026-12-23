@@ -96,25 +96,29 @@ done
 [ "$LAST_DATABASE_STATE" = "ok" ] || __die "database health did not become ok (last state: $LAST_DATABASE_STATE)"
 [ "$TOR_STATE_FOUND" -eq 1 ] || __die "health response does not include features.tor.status"
 
-docker exec "$CONTAINER_NAME" sed -i 's/scram-sha-256/trust/' /data/db/postgres/pg_hba.conf ||
-  __die "could not prepare the persisted PostgreSQL configuration for the restart check"
-docker stop --time 30 "$CONTAINER_NAME" >/dev/null
-docker start "$CONTAINER_NAME" >/dev/null
-DEADLINE=$(($(date +%s) + 90))
-LAST_DATABASE_STATE="starting"
-while [ "$(date +%s)" -lt "$DEADLINE" ]; do
-  BODY="$(docker exec "$CONTAINER_NAME" curl -q -sS --max-time 5 -H 'Accept: application/json' "$HEALTH_URL" 2>/dev/null || true)"
-  DATABASE_STATUS="$(printf '%s\n' "$BODY" | sed -n 's/.*"checks"[[:space:]]*:[[:space:]]*{[^}]*"database"[[:space:]]*:[[:space:]]*"\([a-z][a-z]*\)".*/\1/p')"
-  if [ "$DATABASE_STATUS" = "ok" ]; then
-    LAST_DATABASE_STATE=ok
-    break
-  fi
-  sleep 3
-done
-[ "$LAST_DATABASE_STATE" = "ok" ] || __die "database health did not recover after PostgreSQL SCRAM restart"
-PG_HBA_METHOD="$(docker exec "$CONTAINER_NAME" sed -n 's/^local[[:space:]]\+all[[:space:]]\+all[[:space:]]\+//p' /data/db/postgres/pg_hba.conf)"
-[ "$PG_HBA_METHOD" = "scram-sha-256" ] || __die "PostgreSQL SCRAM auth was not restored on restart"
-printf 'PASS: persisted PostgreSQL authentication is restored to SCRAM and database health recovers\n'
+if docker exec "$CONTAINER_NAME" test -f /data/db/postgres/PG_VERSION; then
+  docker exec "$CONTAINER_NAME" sed -i 's/scram-sha-256/trust/' /data/db/postgres/pg_hba.conf ||
+    __die "could not prepare the persisted PostgreSQL configuration for the restart check"
+  docker stop --time 30 "$CONTAINER_NAME" >/dev/null
+  docker start "$CONTAINER_NAME" >/dev/null
+  DEADLINE=$(($(date +%s) + 90))
+  LAST_DATABASE_STATE="starting"
+  while [ "$(date +%s)" -lt "$DEADLINE" ]; do
+    BODY="$(docker exec "$CONTAINER_NAME" curl -q -sS --max-time 5 -H 'Accept: application/json' "$HEALTH_URL" 2>/dev/null || true)"
+    DATABASE_STATUS="$(printf '%s\n' "$BODY" | sed -n 's/.*"checks"[[:space:]]*:[[:space:]]*{[^}]*"database"[[:space:]]*:[[:space:]]*"\([a-z][a-z]*\)".*/\1/p')"
+    if [ "$DATABASE_STATUS" = "ok" ]; then
+      LAST_DATABASE_STATE=ok
+      break
+    fi
+    sleep 3
+  done
+  [ "$LAST_DATABASE_STATE" = "ok" ] || __die "database health did not recover after PostgreSQL SCRAM restart"
+  PG_HBA_METHOD="$(docker exec "$CONTAINER_NAME" sed -n 's/^local[[:space:]]\+all[[:space:]]\+all[[:space:]]\+//p' /data/db/postgres/pg_hba.conf)"
+  [ "$PG_HBA_METHOD" = "scram-sha-256" ] || __die "PostgreSQL SCRAM auth was not restored on restart"
+  printf 'PASS: persisted PostgreSQL authentication is restored to SCRAM and database health recovers\n'
+else
+  printf 'SKIP: PostgreSQL SCRAM restart check does not apply to this image\n'
+fi
 
 if [ "$LAST_STATE" != "healthy" ] && [ "${REQUIRE_OVERLAY:-0}" != "1" ]; then
   printf 'SKIP: Tor network bootstrap did not complete; image health reports %s\n' "$LAST_STATE" >&2
