@@ -407,9 +407,13 @@ func TestSQLServerIntegrationSchemaAccountsAndProfiles(t *testing.T) {
 	if err := db.CreateCaptchaChallenge(captchaID, "answer-hash", activityAt.Add(-time.Minute)); err != nil {
 		t.Fatalf("create SQL Server expired CAPTCHA challenge: %v", err)
 	}
+	removedExpiredTokens, err := db.CleanupExpiredTokens(ctx, activityAt)
+	if err != nil || removedExpiredTokens != 1 {
+		t.Fatalf("clean SQL Server expired tokens: removed=%d error=%v", removedExpiredTokens, err)
+	}
 	removedChallenges, err := db.CleanupExpiredCaptchaChallenges(activityAt)
-	if err != nil || removedChallenges != 1 {
-		t.Fatalf("clean SQL Server CAPTCHA challenges: removed=%d error=%v", removedChallenges, err)
+	if err != nil || removedChallenges != 0 {
+		t.Fatalf("clean SQL Server CAPTCHA challenges after token cleanup: removed=%d error=%v", removedChallenges, err)
 	}
 	blockTime := activityAt.Truncate(time.Second)
 	if err := db.SaveIPBlock(ctx, IPBlockRecord{CIDR: "203.0.113.0/24", IP: "203.0.113.8", Type: "manual", Reason: "integration", BlockedAt: blockTime, BlockedBy: "admin"}); err != nil {

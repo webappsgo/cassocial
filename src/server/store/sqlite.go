@@ -3464,8 +3464,11 @@ func (db *DB) cleanupExpiredRows(ctx context.Context, users bool, table, primary
 	var total int64
 	for {
 		subquery := `SELECT ` + primary + ` FROM ` + table + ` WHERE (` + condition + `) ORDER BY ` + primary + ` LIMIT 500`
-		if db.Driver == "mysql" {
+		switch db.Driver {
+		case "mysql":
 			subquery = `SELECT ` + primary + ` FROM (SELECT ` + primary + ` FROM ` + table + ` WHERE (` + condition + `) ORDER BY ` + primary + ` LIMIT 500) AS expired_rows`
+		case "sqlserver":
+			subquery = `SELECT TOP (500) ` + primary + ` FROM ` + table + ` WHERE (` + condition + `) ORDER BY ` + primary
 		}
 		query := `DELETE FROM ` + table + ` WHERE ` + primary + ` IN (` + subquery + `)`
 		var result sql.Result
