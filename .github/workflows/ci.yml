@@ -85,7 +85,7 @@ jobs:
           restore-keys: go-${{ runner.os }}-
       - name: Run tests with coverage
         run: |
-          sqlserver_container="$(docker ps --filter ancestor=mcr.microsoft.com/mssql/server:2022-latest --format '{{.ID}}' | sed -n '1p')"
+          sqlserver_container="$(docker ps --format '{{.ID}} {{.Image}}' | awk 'index($2, "mcr.microsoft.com/mssql/server:") == 1 { print $1; exit }')"
           if [ -z "$sqlserver_container" ]; then
             echo "::error::SQL Server service container was not found"
             exit 1
