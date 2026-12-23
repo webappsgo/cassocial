@@ -44,6 +44,124 @@ type PasskeyCredential struct {
 	LastUsedAt     *time.Time
 }
 
+type storedWebAuthnSession struct {
+	Challenge      string `json:"challenge"`
+	RelyingPartyID string `json:"rpId"`
+	Origin         string `json:"origin"`
+}
+
+func (db *DB) saveWebAuthnChallenge(idHash, userType, userID, kind, sessionData, bindingHash string, expires time.Time) error {
+	var ownerIDArg any
+	var err error
+	if userID != "" {
+		ownerIDArg, err = db.polymorphicAccountIDArg(userType, userID)
+		if err != nil {
+			return err
+		}
+	}
+	purpose := webAuthnPurpose(kind)
+	var session storedWebAuthnSession
+	if err := json.Unmarshal([]byte(sessionData), &session); err != nil || session.Challenge == "" || session.RelyingPartyID == "" || session.Origin == "" {
+		return errors.New("invalid WebAuthn session data")
+	}
+	var binding any
+	if bindingHash != "" {
+		binding = bindingHash
+	}
+	_, err = db.ExecR(`INSERT INTO webauthn_challenges (id, purpose, user_type, user_id, binding, challenge, rp_id, origin, session_data, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, idHash, purpose, nullableOwnerType(userType, userID), ownerIDArg, binding, session.Challenge, session.RelyingPartyID, session.Origin, sessionData, expires.Unix())
+	return err
+}
+
+func (db *DB) migrateLegacyPasskeyChallenges() error {
+	exists, err := db.tableColumnExists("passkey_challenges", "id_hash")
+	if err != nil || !exists {
+		return err
+	}
+	rows, err := db.QueryR(`SELECT id_hash, user_type, user_id, kind, session_data, binding_hash, expires_at, consumed_at FROM passkey_challenges`)
+	if err != nil {
+		return err
+	}
+	type legacyChallenge struct {
+		id, userType, userID, kind, sessionData, binding string
+		expires                                          time.Time
+		used                                             sql.NullTime
+	}
+	var challenges []legacyChallenge
+	for rows.Next() {
+		var challenge legacyChallenge
+		var userID sql.NullString
+		if err := rows.Scan(&challenge.id, &challenge.userType, &userID, &challenge.kind, &challenge.sessionData, &challenge.binding, &challenge.expires, &challenge.used); err != nil {
+			_ = rows.Close()
+			return err
+		}
+		if userID.Valid {
+			challenge.userID = userID.String
+		}
+		challenges = append(challenges, challenge)
+	}
+	if err := rows.Err(); err != nil {
+		_ = rows.Close()
+		return err
+	}
+	if err := rows.Close(); err != nil {
+		return err
+	}
+	return db.writeFor(context.Background(), true, func(tx *sql.Tx) error {
+		for _, old := range challenges {
+			if old.id == "" || webAuthnPurpose(old.kind) == "" {
+				return fmt.Errorf("legacy WebAuthn challenge has an unsupported identifier or purpose")
+			}
+			var session storedWebAuthnSession
+			if err := json.Unmarshal([]byte(old.sessionData), &session); err != nil || session.Challenge == "" || session.RelyingPartyID == "" || session.Origin == "" {
+				return fmt.Errorf("legacy WebAuthn challenge %s has invalid session data", old.id)
+			}
+			var ownerID any
+			if old.userID != "" {
+				ownerID, err = db.polymorphicAccountIDArg(old.userType, old.userID)
+				if err != nil {
+					return err
+				}
+			}
+			var ownerType, binding, usedAt any
+			if old.userID != "" {
+				ownerType = old.userType
+			}
+			if old.binding != "" {
+				binding = old.binding
+			}
+			if old.used.Valid {
+				usedAt = old.used.Time.Unix()
+			}
+			query := `INSERT INTO webauthn_challenges (id, purpose, user_type, user_id, binding, challenge, rp_id, origin, session_data, expires_at, used_at) SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ? WHERE NOT EXISTS (SELECT 1 FROM webauthn_challenges WHERE id = ?)`
+			if _, err := tx.Exec(db.Rebind(query), old.id, webAuthnPurpose(old.kind), ownerType, ownerID, binding, session.Challenge, session.RelyingPartyID, session.Origin, old.sessionData, old.expires.Unix(), usedAt, old.id); err != nil {
+				return fmt.Errorf("migrate legacy WebAuthn challenge: %w", err)
+			}
+		}
+		return nil
+	})
+}
+
+func webAuthnPurpose(kind string) string {
+	if kind == "registration" {
+		return "register"
+	}
+	return map[string]string{"login": "login", "login_mfa": "login", "reauth": "reauth"}[kind]
+}
+
+func storedChallengeKind(purpose string) string {
+	if purpose == "register" {
+		return "registration"
+	}
+	return purpose
+}
+
+func nullableOwnerType(userType, userID string) any {
+	if userType == "" {
+		return nil
+	}
+	return userType
+}
+
 var ErrPasskeyNotAcknowledgable = errors.New("passkey acknowledgement is invalid or expired")
 
 // ListUserPasskeys returns passkey metadata owned by the specified user.
@@ -116,16 +234,7 @@ func (db *DB) GetPasskeyCredentials(userType, userID string) ([]UserPasskey, err
 
 // SavePasskeyChallenge persists immutable library session data behind a hashed opaque ID.
 func (db *DB) SavePasskeyChallenge(idHash, userType, userID, kind, sessionData string, expires time.Time) error {
-	var ownerIDArg any
-	var err error
-	if userID != "" {
-		ownerIDArg, err = db.polymorphicAccountIDArg(userType, userID)
-		if err != nil {
-			return err
-		}
-	}
-	_, err = db.ExecR(`INSERT INTO passkey_challenges (id_hash, user_type, user_id, kind, session_data, expires_at) VALUES (?, ?, ?, ?, ?, ?)`, idHash, userType, ownerIDArg, kind, sessionData, db.BindTime(expires))
-	return err
+	return db.saveWebAuthnChallenge(idHash, userType, userID, kind, sessionData, "", expires)
 }
 
 // SaveBoundPasskeyChallenge stores a challenge tied to one authenticated session or token.
@@ -138,12 +247,7 @@ func (db *DB) SaveBoundPasskeyChallengeForOwner(idHash, userType, userID, kind, 
 	if !validMFAOwner(userType, userID) || idHash == "" || kind == "" || bindingHash == "" {
 		return errors.New("invalid bound passkey challenge")
 	}
-	ownerIDArg, err := db.polymorphicAccountIDArg(userType, userID)
-	if err != nil {
-		return err
-	}
-	_, err = db.ExecR(`INSERT INTO passkey_challenges (id_hash, user_type, user_id, kind, session_data, binding_hash, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?)`, idHash, userType, ownerIDArg, kind, sessionData, bindingHash, db.BindTime(expires))
-	return err
+	return db.saveWebAuthnChallenge(idHash, userType, userID, kind, sessionData, bindingHash, expires)
 }
 
 // ConsumePasskeyChallenge atomically claims one unexpired challenge for one ceremony.
@@ -152,7 +256,7 @@ func (db *DB) ConsumePasskeyChallenge(idHash, userType, userID, kind string, now
 	if err != nil {
 		return nil, err
 	}
-	result, err := db.ExecR(`UPDATE passkey_challenges SET consumed_at = ? WHERE id_hash = ? AND user_type = ? AND user_id = ? AND kind = ? AND expires_at > ? AND consumed_at IS NULL`, db.BindTime(now), idHash, userType, ownerIDArg, kind, db.BindTime(now))
+	result, err := db.ExecR(`UPDATE webauthn_challenges SET used_at = ? WHERE id = ? AND user_type = ? AND user_id = ? AND purpose = ? AND expires_at > ? AND used_at IS NULL`, now.Unix(), idHash, userType, ownerIDArg, webAuthnPurpose(kind), now.Unix())
 	if err != nil {
 		return nil, err
 	}
@@ -165,9 +269,10 @@ func (db *DB) ConsumePasskeyChallenge(idHash, userType, userID, kind string, now
 	}
 	var challenge PasskeyChallenge
 	var storedUserID sql.NullString
-	if err := db.QueryRowR(`SELECT user_type, user_id, kind, session_data FROM passkey_challenges WHERE id_hash = ?`, idHash).Scan(&challenge.UserType, &storedUserID, &challenge.Kind, &challenge.SessionData); err != nil {
+	if err := db.QueryRowR(`SELECT user_type, user_id, purpose, session_data, COALESCE(binding, '') FROM webauthn_challenges WHERE id = ?`, idHash).Scan(&challenge.UserType, &storedUserID, &challenge.Kind, &challenge.SessionData, &challenge.BindingHash); err != nil {
 		return nil, err
 	}
+	challenge.Kind = storedChallengeKind(challenge.Kind)
 	if storedUserID.Valid {
 		challenge.UserID = storedUserID.String
 	}
@@ -181,7 +286,7 @@ func (db *DB) ConsumeUserPasskeyLoginChallenge(idHash string, now time.Time) (*P
 
 // ConsumePasskeyLoginChallenge atomically claims one unexpired account login ceremony.
 func (db *DB) ConsumePasskeyLoginChallenge(idHash string, now time.Time) (*PasskeyChallenge, error) {
-	result, err := db.ExecR(`UPDATE passkey_challenges SET consumed_at = ? WHERE id_hash = ? AND user_type IN ('user', 'admin') AND kind IN ('login', 'login_mfa') AND expires_at > ? AND consumed_at IS NULL`, db.BindTime(now), idHash, db.BindTime(now))
+	result, err := db.ExecR(`UPDATE webauthn_challenges SET used_at = ? WHERE id = ? AND user_type IN ('user', 'admin') AND purpose = 'login' AND expires_at > ? AND used_at IS NULL`, now.Unix(), idHash, now.Unix())
 	if err != nil {
 		return nil, err
 	}
@@ -191,9 +296,10 @@ func (db *DB) ConsumePasskeyLoginChallenge(idHash string, now time.Time) (*Passk
 	}
 	var challenge PasskeyChallenge
 	var userID sql.NullString
-	if err := db.QueryRowR(`SELECT user_type, user_id, kind, session_data FROM passkey_challenges WHERE id_hash = ?`, idHash).Scan(&challenge.UserType, &userID, &challenge.Kind, &challenge.SessionData); err != nil {
+	if err := db.QueryRowR(`SELECT user_type, user_id, purpose, session_data FROM webauthn_challenges WHERE id = ?`, idHash).Scan(&challenge.UserType, &userID, &challenge.Kind, &challenge.SessionData); err != nil {
 		return nil, err
 	}
+	challenge.Kind = storedChallengeKind(challenge.Kind)
 	if userID.Valid {
 		challenge.UserID = userID.String
 	}
@@ -214,7 +320,7 @@ func (db *DB) ConsumeBoundPasskeyChallengeForOwner(idHash, userType, userID, kin
 	if err != nil {
 		return nil, err
 	}
-	result, err := db.ExecR(`UPDATE passkey_challenges SET consumed_at = ? WHERE id_hash = ? AND user_type = ? AND user_id = ? AND kind = ? AND binding_hash = ? AND expires_at > ? AND consumed_at IS NULL`, db.BindTime(now), idHash, userType, ownerIDArg, kind, bindingHash, db.BindTime(now))
+	result, err := db.ExecR(`UPDATE webauthn_challenges SET used_at = ? WHERE id = ? AND user_type = ? AND user_id = ? AND purpose = ? AND binding = ? AND expires_at > ? AND used_at IS NULL`, now.Unix(), idHash, userType, ownerIDArg, webAuthnPurpose(kind), bindingHash, now.Unix())
 	if err != nil {
 		return nil, err
 	}
@@ -224,9 +330,10 @@ func (db *DB) ConsumeBoundPasskeyChallengeForOwner(idHash, userType, userID, kin
 	}
 	var challenge PasskeyChallenge
 	var storedUserID sql.NullString
-	if err := db.QueryRowR(`SELECT user_type, user_id, kind, session_data, binding_hash FROM passkey_challenges WHERE id_hash = ?`, idHash).Scan(&challenge.UserType, &storedUserID, &challenge.Kind, &challenge.SessionData, &challenge.BindingHash); err != nil {
+	if err := db.QueryRowR(`SELECT user_type, user_id, purpose, session_data, COALESCE(binding, '') FROM webauthn_challenges WHERE id = ?`, idHash).Scan(&challenge.UserType, &storedUserID, &challenge.Kind, &challenge.SessionData, &challenge.BindingHash); err != nil {
 		return nil, err
 	}
+	challenge.Kind = storedChallengeKind(challenge.Kind)
 	if storedUserID.Valid {
 		challenge.UserID = storedUserID.String
 	}
@@ -284,7 +391,7 @@ func (db *DB) ConsumeUserBackupCode(userID, codeHash string, now time.Time) (boo
 
 // DeleteExpiredPasskeyState removes expired ceremonies and unacknowledged credentials.
 func (db *DB) DeleteExpiredPasskeyState(now time.Time) error {
-	if _, err := db.ExecR(`DELETE FROM passkey_challenges WHERE expires_at <= ? OR consumed_at IS NOT NULL`, db.BindTime(now)); err != nil {
+	if _, err := db.ExecR(`DELETE FROM webauthn_challenges WHERE expires_at <= ? OR used_at IS NOT NULL`, now.Unix()); err != nil {
 		return err
 	}
 	if _, err := db.ExecR(`DELETE FROM reauth_proofs WHERE expires_at <= ? OR used_at IS NOT NULL`, db.BindTime(now)); err != nil {
@@ -315,7 +422,7 @@ func (db *DB) CreatePendingPasskey(passkey PasskeyCredential, acknowledgementHas
 	}
 	return db.writeFor(context.Background(), true, func(tx *sql.Tx) error {
 		for _, query := range []string{
-			`DELETE FROM passkey_challenges WHERE user_type = ? AND user_id = ? AND kind = 'registration' AND consumed_at IS NULL`,
+			`DELETE FROM webauthn_challenges WHERE user_type = ? AND user_id = ? AND purpose = 'register' AND used_at IS NULL`,
 			`DELETE FROM passkeys WHERE user_type = ? AND user_id = ? AND status = 'pending_ack'`,
 			`DELETE FROM totp_secrets WHERE user_type = ? AND user_id = ? AND state <> 'active'`,
 			`DELETE FROM recovery_acknowledgements WHERE user_type = ? AND user_id = ? AND used_at IS NULL`,

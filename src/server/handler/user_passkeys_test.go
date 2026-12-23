@@ -68,14 +68,14 @@ func TestUserPasskeyChallengeIsSingleUseAndOwnerBound(t *testing.T) {
 	otherID := createTestUser(t, db, "passkey-challenge-other", "passkey-challenge-other@example.invalid")
 	challengeID := strings.Repeat("a", 64)
 	expires := time.Now().UTC().Add(time.Minute)
-	if err := db.SavePasskeyChallenge(challengeID, "user", ownerID, "registration", `{"test":true}`, expires); err != nil {
+	if err := db.SavePasskeyChallenge(challengeID, "user", ownerID, "registration", `{"challenge":"test","rpId":"example.test","origin":"https://example.test"}`, expires); err != nil {
 		t.Fatalf("SavePasskeyChallenge: %v", err)
 	}
 	if _, err := db.ConsumePasskeyChallenge(challengeID, "user", otherID, "registration", time.Now().UTC()); err == nil {
 		t.Fatal("foreign user consumed another user's passkey challenge")
 	}
 	challenge, err := db.ConsumePasskeyChallenge(challengeID, "user", ownerID, "registration", time.Now().UTC())
-	if err != nil || challenge.SessionData != `{"test":true}` {
+	if err != nil || challenge.SessionData != `{"challenge":"test","rpId":"example.test","origin":"https://example.test"}` {
 		t.Fatalf("owner consume = (%v, %v), want stored session", challenge, err)
 	}
 	if _, err := db.ConsumePasskeyChallenge(challengeID, "user", ownerID, "registration", time.Now().UTC()); err == nil {
@@ -120,7 +120,7 @@ func TestBoundPasskeyChallengeAndReauthenticationProofAreSingleUse(t *testing.T)
 	now := time.Now().UTC()
 	challengeHash := strings.Repeat("b", 64)
 	bindingHash := strings.Repeat("c", 64)
-	if err := db.SaveBoundPasskeyChallenge(challengeHash, userID, "reauth", `{"bound":true}`, bindingHash, now.Add(time.Minute)); err != nil {
+	if err := db.SaveBoundPasskeyChallenge(challengeHash, userID, "reauth", `{"challenge":"test","rpId":"example.test","origin":"https://example.test"}`, bindingHash, now.Add(time.Minute)); err != nil {
 		t.Fatalf("SaveBoundPasskeyChallenge: %v", err)
 	}
 	if _, err := db.ConsumeBoundPasskeyChallenge(challengeHash, userID, "reauth", strings.Repeat("d", 64), now); err == nil {

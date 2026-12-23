@@ -98,7 +98,10 @@ func (db *DB) ensureMFACredentialSchemaPhase(phase schemaPhase) error {
 		return nil
 	}
 	if phase == schemaPhaseData {
-		return db.migrateLegacyUserBackupCodes()
+		if err := db.migrateLegacyUserBackupCodes(); err != nil {
+			return err
+		}
+		return db.migrateLegacyPasskeyChallenges()
 	}
 	if phase != schemaPhaseIndexes {
 		return nil
@@ -436,7 +439,7 @@ func (db *DB) StoreTOTPSecret(userType, userID, secret, state string, expiresAt 
 		var id int64
 		err := db.writeFor(context.Background(), true, func(tx *sql.Tx) error {
 			for _, pendingQuery := range []string{
-				`DELETE FROM passkey_challenges WHERE user_type = ? AND user_id = ? AND kind = 'registration' AND consumed_at IS NULL`,
+				`DELETE FROM webauthn_challenges WHERE user_type = ? AND user_id = ? AND purpose = 'register' AND used_at IS NULL`,
 				`DELETE FROM passkeys WHERE user_type = ? AND user_id = ? AND status = 'pending_ack'`,
 				`DELETE FROM totp_secrets WHERE user_type = ? AND user_id = ? AND state <> 'active'`,
 				`DELETE FROM recovery_acknowledgements WHERE user_type = ? AND user_id = ? AND used_at IS NULL`,
@@ -829,7 +832,7 @@ func (db *DB) ClearPendingMFAEnrollment(userType, userID string) error {
 	}
 	return db.writeFor(context.Background(), true, func(tx *sql.Tx) error {
 		for _, query := range []string{
-			`DELETE FROM passkey_challenges WHERE user_type = ? AND user_id = ? AND kind = 'registration' AND consumed_at IS NULL`,
+			`DELETE FROM webauthn_challenges WHERE user_type = ? AND user_id = ? AND purpose = 'register' AND used_at IS NULL`,
 			`DELETE FROM passkeys WHERE user_type = ? AND user_id = ? AND status = 'pending_ack'`,
 			`DELETE FROM totp_secrets WHERE user_type = ? AND user_id = ? AND state <> 'active'`,
 			`DELETE FROM recovery_acknowledgements WHERE user_type = ? AND user_id = ? AND used_at IS NULL`,

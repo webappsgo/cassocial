@@ -188,19 +188,6 @@ func (db *DB) ensureUserAccountTables() error {
 	if _, err := db.Exec(db.adaptSQL(trustedDeviceDDL)); err != nil {
 		return fmt.Errorf("create trusted device schema: %w", err)
 	}
-	passkeyChallengeDDL := fmt.Sprintf(`CREATE TABLE IF NOT EXISTS passkey_challenges (
-		id_hash CHAR(64) PRIMARY KEY,
-		user_type VARCHAR(16) NOT NULL,
-		user_id %s,
-		kind VARCHAR(32) NOT NULL,
-		session_data TEXT NOT NULL,
-		binding_hash CHAR(64) NOT NULL DEFAULT '',
-		expires_at TIMESTAMP NOT NULL,
-		consumed_at TIMESTAMP
-	)`, ownerIDType)
-	if _, err := db.Exec(passkeyChallengeDDL); err != nil {
-		return fmt.Errorf("create passkey challenge schema: %w", err)
-	}
 	webAuthnChallengeDDL := fmt.Sprintf(`CREATE TABLE IF NOT EXISTS webauthn_challenges (
 		id TEXT PRIMARY KEY,
 		purpose TEXT NOT NULL CHECK (purpose IN ('register', 'login', 'reauth')),
@@ -319,13 +306,6 @@ func (db *DB) ensureUserAccountColumns() error {
 			}
 		}
 	}
-	if exists, err := db.tableColumnExists("passkey_challenges", "binding_hash"); err != nil {
-		return err
-	} else if !exists {
-		if _, err := db.Exec(`ALTER TABLE ` + db.tableName("passkey_challenges") + ` ADD COLUMN binding_hash CHAR(64) NOT NULL DEFAULT ''`); err != nil {
-			return fmt.Errorf("add passkey challenge binding: %w", err)
-		}
-	}
 	return nil
 }
 
@@ -358,7 +338,6 @@ func (db *DB) ensureUserAccountIndexes() error {
 	}
 	for _, index := range []struct{ name, table, field string }{
 		{"idx_reauth_proofs_user", "reauth_proofs", "user_id"},
-		{"idx_passkey_challenges_expiry", "passkey_challenges", "expires_at"},
 		{"idx_webauthn_challenges_expires", "webauthn_challenges", "expires_at"},
 		{"idx_user_consents_user_time", "user_consents", "user_id, occurred_at"},
 		{"idx_trusted_devices_user", "trusted_devices", "user_type, user_id"},

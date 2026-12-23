@@ -254,7 +254,7 @@ func TestTypedAdminPasskeyLoginPersistence(t *testing.T) {
 		t.Fatalf("update admin passkey use: %v", err)
 	}
 	challengeID := strings.Repeat("a", 64)
-	if err := db.SavePasskeyChallenge(challengeID, "admin", "", "login", `{}`, now.Add(time.Minute)); err != nil {
+	if err := db.SavePasskeyChallenge(challengeID, "admin", "", "login", `{"challenge":"test","rpId":"example.test","origin":"https://example.test"}`, now.Add(time.Minute)); err != nil {
 		t.Fatalf("save admin discoverable-login challenge: %v", err)
 	}
 	challenge, err := db.ConsumePasskeyLoginChallenge(challengeID, now)
@@ -300,7 +300,7 @@ func TestBoundPasskeyChallengeIsTypedToAdminOwner(t *testing.T) {
 	}
 	now := time.Now().UTC()
 	idHash, binding := strings.Repeat("a", 64), strings.Repeat("b", 64)
-	if err := db.SaveBoundPasskeyChallengeForOwner(idHash, "admin", admin.ID, "reauth", `{}`, binding, now.Add(time.Minute)); err != nil {
+	if err := db.SaveBoundPasskeyChallengeForOwner(idHash, "admin", admin.ID, "reauth", `{"challenge":"test","rpId":"example.test","origin":"https://example.test"}`, binding, now.Add(time.Minute)); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := db.ConsumeBoundPasskeyChallengeForOwner(idHash, "user", admin.ID, "reauth", binding, now); !errors.Is(err, sql.ErrNoRows) {
@@ -309,6 +309,33 @@ func TestBoundPasskeyChallengeIsTypedToAdminOwner(t *testing.T) {
 	challenge, err := db.ConsumeBoundPasskeyChallengeForOwner(idHash, "admin", admin.ID, "reauth", binding, now)
 	if err != nil || challenge.UserType != "admin" || challenge.UserID != admin.ID {
 		t.Fatalf("Admin challenge consume=%#v err=%v", challenge, err)
+	}
+}
+
+func TestLegacyPasskeyChallengeMigratesToWebAuthnSchema(t *testing.T) {
+	db := newTestDB(t)
+	admin := &ServerAdmin{ID: "legacy-webauthn-admin", Username: "legacy-webauthn-admin", Email: "legacy-webauthn@example.invalid", PasswordHash: "hash"}
+	if err := db.CreateServerAdmin(admin); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC().Truncate(time.Second)
+	expires := now.Add(time.Minute)
+	session := `{"challenge":"legacy-challenge","rpId":"example.test","origin":"https://example.test"}`
+	if _, err := db.ExecR(`CREATE TABLE passkey_challenges (id_hash CHAR(64) PRIMARY KEY, user_type TEXT NOT NULL, user_id TEXT, kind TEXT NOT NULL, session_data TEXT NOT NULL, binding_hash CHAR(64) NOT NULL DEFAULT '', expires_at TIMESTAMP NOT NULL, consumed_at TIMESTAMP)`); err != nil {
+		t.Fatalf("create legacy challenge table: %v", err)
+	}
+	if _, err := db.ExecR(`INSERT INTO passkey_challenges (id_hash, user_type, user_id, kind, session_data, binding_hash, expires_at) VALUES (?, 'admin', ?, 'registration', ?, '', ?)`, "legacy-challenge-hash", admin.ID, session, db.BindTime(expires)); err != nil {
+		t.Fatalf("insert legacy challenge: %v", err)
+	}
+	if err := db.migrateLegacyPasskeyChallenges(); err != nil {
+		t.Fatalf("migrate legacy challenge: %v", err)
+	}
+	if err := db.migrateLegacyPasskeyChallenges(); err != nil {
+		t.Fatalf("repeat legacy challenge migration: %v", err)
+	}
+	challenge, err := db.ConsumePasskeyChallenge("legacy-challenge-hash", "admin", admin.ID, "registration", now)
+	if err != nil || challenge.UserType != "admin" || challenge.UserID != admin.ID || challenge.SessionData != session {
+		t.Fatalf("consume migrated challenge = %#v, %v", challenge, err)
 	}
 }
 
@@ -387,7 +414,7 @@ func TestClearPendingMFAEnrollmentPreservesActivePasskeys(t *testing.T) {
 	if _, err := db.StoreTOTPSecret("admin", admin.ID, "JBSWY3DPEHPK3PXP", "pending_setup", &expires, []byte(strings.Repeat("k", 32)), now); err != nil {
 		t.Fatalf("store pending TOTP: %v", err)
 	}
-	if err := db.SavePasskeyChallenge("pending-registration-challenge", "admin", admin.ID, "registration", `{}`, expires); err != nil {
+	if err := db.SavePasskeyChallenge("pending-registration-challenge", "admin", admin.ID, "registration", `{"challenge":"test","rpId":"example.test","origin":"https://example.test"}`, expires); err != nil {
 		t.Fatalf("save pending passkey challenge: %v", err)
 	}
 	if err := db.ClearPendingMFAEnrollment("admin", admin.ID); err != nil {
@@ -402,7 +429,7 @@ func TestClearPendingMFAEnrollmentPreservesActivePasskeys(t *testing.T) {
 		{`SELECT COUNT(*) FROM passkeys WHERE user_type = 'admin' AND user_id = ? AND status = 'active'`, []any{admin.ID}, &activePasskeys},
 		{`SELECT COUNT(*) FROM passkeys WHERE user_type = 'admin' AND user_id = ? AND status = 'pending_ack'`, []any{admin.ID}, &pendingPasskeys},
 		{`SELECT COUNT(*) FROM totp_secrets WHERE user_type = 'admin' AND user_id = ? AND state <> 'active'`, []any{admin.ID}, &pendingTOTP},
-		{`SELECT COUNT(*) FROM passkey_challenges WHERE user_type = 'admin' AND user_id = ? AND kind = 'registration' AND consumed_at IS NULL`, []any{admin.ID}, &registrationChallenges},
+		{`SELECT COUNT(*) FROM webauthn_challenges WHERE user_type = 'admin' AND user_id = ? AND purpose = 'register' AND used_at IS NULL`, []any{admin.ID}, &registrationChallenges},
 	}
 	for _, item := range queries {
 		if err := db.QueryRowR(item.query, item.args...).Scan(item.count); err != nil {
