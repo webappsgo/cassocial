@@ -15,7 +15,8 @@ func (rt *Router) learnedURLData(now time.Time) ([]string, []string) {
 	if rt == nil || rt.db == nil || rt.cfg == nil {
 		return nil, nil
 	}
-	window, err := time.ParseDuration(rt.cfg.Server.URLDetection.SampleWindow)
+	urlConfig := rt.urlConfig()
+	window, err := time.ParseDuration(urlConfig.detection.SampleWindow)
 	if err != nil || window <= 0 {
 		window = 5 * time.Minute
 	}
@@ -23,7 +24,7 @@ func (rt *Router) learnedURLData(now time.Time) ([]string, []string) {
 	rt.learnedURLMu.RLock()
 	loaded := rt.learnedURLLoaded
 	rt.learnedURLMu.RUnlock()
-	if rt.cfg.Server.URLDetection.LiveReload || !loaded {
+	if urlConfig.detection.LiveReload || !loaded {
 		hosts, hostsErr := rt.db.ListLearnedOrigins(now)
 		samples, samplesErr := rt.db.ListLearnedOriginSampleRecords(now, window)
 		rt.learnedURLMu.Lock()
@@ -55,7 +56,8 @@ func (rt *Router) learnedURLData(now time.Time) ([]string, []string) {
 func (rt *Router) learnedOriginsMiddleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if host := learnedProxyOriginHost(r); host != "" && rt.db != nil && rt.cfg != nil {
-			learnHost := rt.cfg.Server.URLDetection.Learning && rt.shouldLearnProxyDomain(host)
+			urlConfig := rt.urlConfig()
+			learnHost := urlConfig.detection.Learning && rt.shouldLearnProxyDomain(host)
 			domains := config.NormalizeDomainList(os.Getenv("DOMAIN"))
 			configuredHost := domainAllowed(host, domains, "")
 			if !learnHost && !configuredHost {
@@ -71,7 +73,7 @@ func (rt *Router) learnedOriginsMiddleware(next http.Handler) http.Handler {
 				scheme = "https"
 			}
 			if learnHost {
-				window, err := time.ParseDuration(rt.cfg.Server.URLDetection.SampleWindow)
+				window, err := time.ParseDuration(urlConfig.detection.SampleWindow)
 				if err != nil || window <= 0 {
 					window = 5 * time.Minute
 				}
@@ -100,7 +102,7 @@ func (rt *Router) learnedOriginsMiddleware(next http.Handler) http.Handler {
 						config.SetRememberedProxyScheme(latest)
 					}
 				}
-				if learnHost && !known && rt.cfg.Server.URLDetection.LogChanges {
+				if learnHost && !known && urlConfig.detection.LogChanges {
 					log.Printf("learned trusted proxy origin %q", host)
 				}
 			}

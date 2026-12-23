@@ -100,7 +100,7 @@ func TestPublicSecurityPolicyAPIReturnsSourceWithPlaceholders(t *testing.T) {
 func TestSecurityPolicyDoesNotUseConfiguredFQDNAsOrigin(t *testing.T) {
 	rt := newTestRouter(t)
 	rt.cfg.Server.FQDN = "identity-only.invalid"
-	rt.cfg.Server.PublicOrigin = ""
+	rt.SetRuntimeURLConfig("", rt.cfg.Server.URLDetection)
 	request := httptest.NewRequest(http.MethodGet, "https://untrusted.invalid/server/security/policy", nil)
 	request.Host = "untrusted.invalid"
 

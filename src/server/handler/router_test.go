@@ -64,7 +64,7 @@ func TestNewRouter_NotNil(t *testing.T) {
 func TestRouterMetadataRequiresAbsoluteSitemapOrigin(t *testing.T) {
 	t.Setenv("DOMAIN", "")
 	rt := newTestRouter(t)
-	rt.cfg.Server.PublicOrigin = ""
+	rt.SetRuntimeURLConfig("", rt.cfg.Server.URLDetection)
 	rt.cfg.Server.FQDN = ""
 	request := httptest.NewRequest(http.MethodGet, "/sitemap.xml", nil)
 	request.Host = "invalid host"

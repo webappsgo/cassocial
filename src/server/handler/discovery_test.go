@@ -204,7 +204,7 @@ func TestLearnedOriginsRequireTrustedProxyAndArePublished(t *testing.T) {
 
 func TestInferredWildcardWaitsForConfiguredSampleCount(t *testing.T) {
 	router := newTestRouter(t)
-	router.cfg.Server.URLDetection = config.URLDetectionConfig{Learning: true, MinSamples: 3, SampleWindow: "5m", LogChanges: true, LiveReload: true}
+	router.SetRuntimeURLConfig(router.cfg.Server.PublicOrigin, config.URLDetectionConfig{Learning: true, MinSamples: 3, SampleWindow: "5m", LogChanges: true, LiveReload: true})
 	t.Setenv("DOMAIN", "example.com")
 	now := time.Now()
 	if err := router.db.RecordLearnedOriginSample("www.example.com", now.Add(-time.Minute), 5*time.Minute); err != nil {
@@ -231,7 +231,7 @@ func TestInferredWildcardWaitsForConfiguredSampleCount(t *testing.T) {
 
 func TestBuildURLUsesInferredWildcardRequestHost(t *testing.T) {
 	router := newTestRouter(t)
-	router.cfg.Server.URLDetection = config.URLDetectionConfig{Learning: true, MinSamples: 3, SampleWindow: "5m", LiveReload: true}
+	router.SetRuntimeURLConfig(router.cfg.Server.PublicOrigin, config.URLDetectionConfig{Learning: true, MinSamples: 3, SampleWindow: "5m", LiveReload: true})
 	t.Setenv("DOMAIN", "example.com")
 	now := time.Now()
 	for index := 0; index < 3; index++ {
@@ -248,7 +248,7 @@ func TestBuildURLUsesInferredWildcardRequestHost(t *testing.T) {
 
 func TestURLDetectionLiveReloadControlsLearnedHostRefresh(t *testing.T) {
 	router := newTestRouter(t)
-	router.cfg.Server.URLDetection.LiveReload = false
+	router.SetRuntimeURLConfig(router.cfg.Server.PublicOrigin, config.URLDetectionConfig{Learning: true, MinSamples: 3, SampleWindow: "5m", LiveReload: false})
 	now := time.Now().Truncate(time.Second)
 	if err := router.db.RecordLearnedOrigin("www.example.com", "https", now); err != nil {
 		t.Fatal(err)
@@ -270,12 +270,12 @@ func TestURLDetectionLiveReloadControlsLearnedHostRefresh(t *testing.T) {
 	if !reflect.DeepEqual(hosts, []string{"www.example.com"}) || !reflect.DeepEqual(samples, []string{"www.example.com"}) {
 		t.Fatalf("disabled live reload exposed new learned URL data = %v, %v", hosts, samples)
 	}
-	router.cfg.Server.URLDetection.LiveReload = true
+	router.SetRuntimeURLConfig(router.cfg.Server.PublicOrigin, config.URLDetectionConfig{Learning: true, MinSamples: 3, SampleWindow: "5m", LiveReload: true})
 	hosts, samples = router.learnedURLData(now.Add(time.Second))
 	if !reflect.DeepEqual(hosts, []string{"api.example.com", "www.example.com"}) || !reflect.DeepEqual(samples, []string{"api.example.com", "www.example.com"}) {
 		t.Fatalf("enabled live reload did not expose new learned URL data = %v, %v", hosts, samples)
 	}
-	router.cfg.Server.URLDetection.LiveReload = false
+	router.SetRuntimeURLConfig(router.cfg.Server.PublicOrigin, config.URLDetectionConfig{Learning: true, MinSamples: 3, SampleWindow: "5m", LiveReload: false})
 	_, samples = router.learnedURLData(now.Add(10 * time.Minute))
 	if len(samples) != 0 {
 		t.Fatalf("expired cached samples remained active: %v", samples)

@@ -75,6 +75,7 @@ type Router struct {
 	cache                   server.Cache
 	cacheFallbackWarned     atomic.Bool
 	runtimeTorConfig        atomic.Pointer[config.TorConfig]
+	runtimeURLConfig        atomic.Pointer[urlRuntimeConfig]
 	publicOriginWarned      atomic.Bool
 	clusterNodeURLValidator func(context.Context, string) (string, error)
 	rateLimitConfigMu       sync.RWMutex
@@ -102,6 +103,37 @@ type Router struct {
 	learnedURLLoaded        bool
 	learnedURLHosts         []string
 	learnedURLSamples       []store.LearnedOriginSample
+}
+
+type urlRuntimeConfig struct {
+	publicOrigin string
+	detection    config.URLDetectionConfig
+}
+
+func (rt *Router) SetRuntimeURLConfig(origin string, detection config.URLDetectionConfig) {
+	if rt == nil {
+		return
+	}
+	snapshot := &urlRuntimeConfig{publicOrigin: origin, detection: detection}
+	previous := rt.runtimeURLConfig.Swap(snapshot)
+	if previous != nil && !previous.detection.LiveReload && detection.LiveReload {
+		rt.learnedURLMu.Lock()
+		rt.learnedURLLoaded = false
+		rt.learnedURLMu.Unlock()
+		rt.learnedURLData(time.Now())
+	}
+}
+
+func (rt *Router) urlConfig() urlRuntimeConfig {
+	if rt != nil {
+		if snapshot := rt.runtimeURLConfig.Load(); snapshot != nil {
+			return *snapshot
+		}
+		if rt.cfg != nil {
+			return urlRuntimeConfig{publicOrigin: rt.cfg.Server.PublicOrigin, detection: rt.cfg.Server.URLDetection}
+		}
+	}
+	return urlRuntimeConfig{}
 }
 
 // SetRuntimeLimits publishes a complete request-limit snapshot for live requests.
@@ -685,6 +717,7 @@ func NewRouterWithSetupToken(db *store.DB, authService *Auth, cfg *config.Config
 		submissionReplay:     newSubmissionReplayStore(),
 		tokenReveals:         make(map[string]userTokenReveal),
 	}
+	rt.SetRuntimeURLConfig(cfg.Server.PublicOrigin, cfg.Server.URLDetection)
 	rt.authHandlers.ConfigurePartialSessionTTL(partialSessionTTL)
 	if !cfg.Server.URLDetection.LiveReload {
 		rt.learnedURLData(time.Now())

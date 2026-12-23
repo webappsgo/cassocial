@@ -46,10 +46,13 @@ type RestoreRequest struct {
 
 // Server represents the HTTP server
 type Server struct {
-	config                   *config.Config
-	runtimeLimits            atomic.Pointer[config.LimitConfig]
-	runtimeLimitApplier      interface{ SetRuntimeLimits(config.LimitConfig) }
-	runtimeTorApplier        interface{ SetRuntimeTorConfig(config.TorConfig) }
+	config              *config.Config
+	runtimeLimits       atomic.Pointer[config.LimitConfig]
+	runtimeLimitApplier interface{ SetRuntimeLimits(config.LimitConfig) }
+	runtimeTorApplier   interface{ SetRuntimeTorConfig(config.TorConfig) }
+	runtimeURLApplier   interface {
+		SetRuntimeURLConfig(string, config.URLDetectionConfig)
+	}
 	runtimeConfigManager     *runtimeLimitConfigManager
 	runtimeConfigCancel      context.CancelFunc
 	runtimeConfigDone        <-chan struct{}
@@ -160,6 +163,12 @@ func New(cfg *config.Config, db *store.DB, h http.Handler, version string) (*Ser
 		s.runtimeTorApplier = torAware
 		s.runtimeTorApplier.SetRuntimeTorConfig(cfg.Tor)
 	}
+	if urlAware, ok := h.(interface {
+		SetRuntimeURLConfig(string, config.URLDetectionConfig)
+	}); ok {
+		s.runtimeURLApplier = urlAware
+		urlAware.SetRuntimeURLConfig(cfg.Server.PublicOrigin, cfg.Server.URLDetection)
+	}
 	if torServiceAware, ok := h.(interface{ SetTorService(*TorService) }); ok {
 		torServiceAware.SetTorService(s.tor)
 	}
@@ -169,6 +178,9 @@ func New(cfg *config.Config, db *store.DB, h http.Handler, version string) (*Ser
 		s.runtimeConfigManager, err = newRuntimeLimitConfigManager(cfg, db, s.ApplyRuntimeLimits, s.ApplyRuntimeTorConfig)
 		if err != nil {
 			return nil, fmt.Errorf("initialize runtime configuration reload: %w", err)
+		}
+		if s.runtimeURLApplier != nil {
+			s.runtimeConfigManager.applyURL = s.runtimeURLApplier.SetRuntimeURLConfig
 		}
 		if restartStatusAware, ok := h.(interface{ SetRestartStatusProvider(func() (bool, []string)) }); ok {
 			restartStatusAware.SetRestartStatusProvider(s.runtimeConfigManager.PendingRestart)

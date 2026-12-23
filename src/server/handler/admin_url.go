@@ -14,15 +14,16 @@ import (
 )
 
 func (rt *Router) serveAdminURLSettings(w http.ResponseWriter, r *http.Request) {
+	urlConfig := rt.urlConfig()
 	base := newBaseData(rt, r)
 	base.MetaTitle = base.T("admin.url.title")
 	base.ActiveNav = "url"
-	base.Settings["public_origin"] = rt.cfg.Server.PublicOrigin
-	base.Settings["url_learning"] = strconv.FormatBool(rt.cfg.Server.URLDetection.Learning)
-	base.Settings["url_min_samples"] = strconv.Itoa(rt.cfg.Server.URLDetection.MinSamples)
-	base.Settings["url_sample_window"] = rt.cfg.Server.URLDetection.SampleWindow
-	base.Settings["url_log_changes"] = strconv.FormatBool(rt.cfg.Server.URLDetection.LogChanges)
-	base.Settings["url_live_reload"] = strconv.FormatBool(rt.cfg.Server.URLDetection.LiveReload)
+	base.Settings["public_origin"] = urlConfig.publicOrigin
+	base.Settings["url_learning"] = strconv.FormatBool(urlConfig.detection.Learning)
+	base.Settings["url_min_samples"] = strconv.Itoa(urlConfig.detection.MinSamples)
+	base.Settings["url_sample_window"] = urlConfig.detection.SampleWindow
+	base.Settings["url_log_changes"] = strconv.FormatBool(urlConfig.detection.LogChanges)
+	base.Settings["url_live_reload"] = strconv.FormatBool(urlConfig.detection.LiveReload)
 	base.Settings["detected_domains"] = strings.Join(rt.detectedURLDomains(), ", ")
 	base.Settings["inferred_wildcard"] = rt.inferredWildcardDomain(time.Now())
 	base.Settings["public_origin_owner"] = "server.yml"
@@ -33,7 +34,7 @@ func (rt *Router) serveAdminURLSettings(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	base.Settings["http_link_notice"] = "false"
-	if strings.TrimSpace(rt.cfg.Server.PublicOrigin) == "" && requestOrRememberedScheme(rt, nil) == "http" {
+	if strings.TrimSpace(urlConfig.publicOrigin) == "" && requestOrRememberedScheme(rt, nil) == "http" {
 		base.Settings["http_link_notice"] = "true"
 	}
 	if r.URL.Query().Get("saved") == "1" {
@@ -47,7 +48,7 @@ func (rt *Router) saveAdminURLSettings(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Invalid form", http.StatusBadRequest)
 		return
 	}
-	updated := rt.cfg.Server.URLDetection
+	updated := rt.urlConfig().detection
 	var err error
 	if updated.Learning, err = config.ParseBool(r.FormValue("learning"), false); err != nil {
 		http.Error(w, "server.url_detection.learning must be a boolean", http.StatusUnprocessableEntity)
@@ -88,12 +89,13 @@ func (rt *Router) getAdminURLSettingsAPI(w http.ResponseWriter, r *http.Request)
 }
 
 func (rt *Router) adminURLSettings() map[string]any {
+	urlConfig := rt.urlConfig()
 	return map[string]any{
-		"public_origin": rt.cfg.Server.PublicOrigin,
+		"public_origin": urlConfig.publicOrigin,
 		"url_detection": map[string]any{
-			"learning": rt.cfg.Server.URLDetection.Learning, "min_samples": rt.cfg.Server.URLDetection.MinSamples,
-			"sample_window": rt.cfg.Server.URLDetection.SampleWindow, "log_changes": rt.cfg.Server.URLDetection.LogChanges,
-			"live_reload": rt.cfg.Server.URLDetection.LiveReload,
+			"learning": urlConfig.detection.Learning, "min_samples": urlConfig.detection.MinSamples,
+			"sample_window": urlConfig.detection.SampleWindow, "log_changes": urlConfig.detection.LogChanges,
+			"live_reload": urlConfig.detection.LiveReload,
 		},
 		"detected_domains": rt.detectedURLDomains(), "inferred_wildcard": rt.inferredWildcardDomain(time.Now()),
 	}
@@ -140,7 +142,8 @@ func (rt *Router) updateAdminURLSettingsAPI(w http.ResponseWriter, r *http.Reque
 		respondError(w, http.StatusBadRequest, "invalid URL settings request")
 		return
 	}
-	origin := rt.cfg.Server.PublicOrigin
+	urlConfig := rt.urlConfig()
+	origin := urlConfig.publicOrigin
 	if raw, ok := settings["public_origin"]; ok {
 		if err := json.Unmarshal(raw, &origin); err != nil {
 			respondError(w, http.StatusUnprocessableEntity, "server.public_origin must be a string origin")
@@ -153,7 +156,7 @@ func (rt *Router) updateAdminURLSettingsAPI(w http.ResponseWriter, r *http.Reque
 			return
 		}
 	}
-	updated := rt.cfg.Server.URLDetection
+	updated := urlConfig.detection
 	if raw, ok := settings["url_detection"]; ok {
 		var detection map[string]json.RawMessage
 		if err := json.Unmarshal(raw, &detection); err != nil || detection == nil {
@@ -238,8 +241,9 @@ func (rt *Router) saveURLSettings(r *http.Request, value string, detection confi
 	if err := validateURLDetection(detection); err != nil {
 		return err
 	}
-	previousOrigin := rt.cfg.Server.PublicOrigin
-	previousDetection := rt.cfg.Server.URLDetection
+	previous := rt.urlConfig()
+	previousOrigin := previous.publicOrigin
+	previousDetection := previous.detection
 	if previousOrigin == origin && previousDetection == detection {
 		return nil
 	}
@@ -250,6 +254,7 @@ func (rt *Router) saveURLSettings(r *http.Request, value string, detection confi
 		rt.cfg.Server.URLDetection = previousDetection
 		return err
 	}
+	rt.SetRuntimeURLConfig(origin, detection)
 	if rt.logger != nil {
 		adminID, _ := server.GetUserIDFromContext(r.Context())
 		if previousOrigin != origin {

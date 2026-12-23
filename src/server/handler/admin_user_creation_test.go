@@ -31,7 +31,7 @@ func TestCreateAdminUserRequiresPublicOriginBeforeWriting(t *testing.T) {
 
 func TestCreateAdminUserReturnsMaskedPendingActivation(t *testing.T) {
 	router := newTestRouter(t)
-	router.cfg.Server.PublicOrigin = "https://public.example.com"
+	router.SetRuntimeURLConfig("https://public.example.com", router.cfg.Server.URLDetection)
 	request := httptest.NewRequest(http.MethodPost, "/api/v1/server/manage/users", strings.NewReader(`{"username":"valid-user","email":"User.Name@example.com"}`))
 	request.Host = "attacker.example"
 	response := httptest.NewRecorder()
@@ -85,6 +85,7 @@ func TestValidateAdminCreatedUsernameAndEmail(t *testing.T) {
 func TestConfiguredPublicOriginSeedsRouterActivationFlow(t *testing.T) {
 	router := newTestRouter(t)
 	router.cfg.Server = config.ServerConfig{PublicOrigin: "https://public.example.com"}
+	router.SetRuntimeURLConfig(router.cfg.Server.PublicOrigin, router.cfg.Server.URLDetection)
 	if got, ok := router.userActivationURL(httptest.NewRequest(http.MethodPost, "http://host.invalid", nil), "token"); !ok || got != "https://public.example.com/server/auth/activate/token" {
 		t.Fatalf("activation URL = %q, %t", got, ok)
 	}

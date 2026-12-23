@@ -431,7 +431,7 @@ func (rt *Router) inferredWildcardDomain(now time.Time) string {
 				break
 			}
 		}
-		if strictSubdomain && (explicitByBase[base] >= 2 || sampleCount[base] >= rt.cfg.Server.URLDetection.MinSamples) {
+		if strictSubdomain && (explicitByBase[base] >= 2 || sampleCount[base] >= rt.urlConfig().detection.MinSamples) {
 			return "*." + base
 		}
 	}

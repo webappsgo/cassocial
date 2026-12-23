@@ -54,6 +54,50 @@ func TestRuntimeLimitConfigManagerReloadsValidCandidateAndRejectsInvalidFiles(t 
 	}
 }
 
+func TestRuntimeLimitConfigManagerPublishesURLSettingsAfterValidation(t *testing.T) {
+	configDir := t.TempDir()
+	configPath := filepath.Join(configDir, "server.yml")
+	writeConfig := func(data string) {
+		t.Helper()
+		if err := os.WriteFile(configPath, []byte(data), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	writeConfig("server:\n  url_detection:\n    learning: true\n    live_reload: true\n")
+	cfg := &config.Config{ConfigDir: configDir, Server: config.ServerConfig{URLDetection: config.URLDetectionConfig{Learning: true, MinSamples: 3, SampleWindow: "5m", LogChanges: true, LiveReload: true}}}
+	var origins []string
+	var detections []config.URLDetectionConfig
+	manager, err := newRuntimeLimitConfigManager(cfg, nil, func(config.LimitConfig) {})
+	if err != nil {
+		t.Fatalf("newRuntimeLimitConfigManager() error = %v", err)
+	}
+	manager.applyURL = func(origin string, detection config.URLDetectionConfig) {
+		origins = append(origins, origin)
+		detections = append(detections, detection)
+	}
+	writeConfig("server:\n  public_origin: https://social.example.com\n  url_detection:\n    learning: false\n    live_reload: true\n")
+	if err := manager.Check(context.Background()); err != nil {
+		t.Fatalf("Check() valid URL settings error = %v", err)
+	}
+	if len(origins) != 1 || origins[0] != "https://social.example.com" || detections[0].Learning {
+		t.Fatalf("published URL settings = origins %v, detections %v", origins, detections)
+	}
+	writeConfig("server:\n  url_detection:\n    learning: true\n    live_reload: true\n")
+	if err := manager.Check(context.Background()); err != nil {
+		t.Fatalf("Check() reverted URL settings error = %v", err)
+	}
+	if len(origins) != 2 || origins[1] != "" || !detections[1].Learning {
+		t.Fatalf("reverted URL settings = origins %v, detections %v", origins, detections)
+	}
+	writeConfig("server: [invalid\n")
+	if err := manager.Check(context.Background()); err == nil {
+		t.Fatal("Check() accepted invalid configuration")
+	}
+	if len(origins) != 2 {
+		t.Fatalf("invalid URL settings were published: origins %v", origins)
+	}
+}
+
 func TestRuntimeLimitConfigManagerPublishesHandEditedClusterSecrets(t *testing.T) {
 	configDir := t.TempDir()
 	logDir := t.TempDir()

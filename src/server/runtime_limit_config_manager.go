@@ -21,6 +21,9 @@ type runtimeLimitConfigManager struct {
 	db                   *store.DB
 	apply                func(config.LimitConfig)
 	applyTor             func(config.TorConfig) error
+	applyURL             func(string, config.URLDetectionConfig)
+	lastPublicOrigin     string
+	lastURLDetection     config.URLDetectionConfig
 	lastTorConfig        config.TorConfig
 	lastFileSet          string
 	lastSecretsFileStamp string
@@ -44,7 +47,7 @@ func newRuntimeLimitConfigManager(cfg *config.Config, db *store.DB, apply func(c
 	if err != nil {
 		return nil, err
 	}
-	manager := &runtimeLimitConfigManager{config: cfg, db: db, apply: apply, lastFileSet: stamp, lastSecretsFileStamp: secretsFileStamp, lastTorConfig: cfg.Tor}
+	manager := &runtimeLimitConfigManager{config: cfg, db: db, apply: apply, lastFileSet: stamp, lastSecretsFileStamp: secretsFileStamp, lastTorConfig: cfg.Tor, lastPublicOrigin: cfg.Server.PublicOrigin, lastURLDetection: cfg.Server.URLDetection}
 	if len(applyTor) > 0 {
 		manager.applyTor = applyTor[0]
 	}
@@ -146,6 +149,11 @@ func (manager *runtimeLimitConfigManager) Check(ctx context.Context) error {
 		manager.lastTorConfig = candidate.Tor
 	}
 	manager.apply(candidate.Limit.Clone())
+	if manager.applyURL != nil && (manager.lastPublicOrigin != candidate.Server.PublicOrigin || manager.lastURLDetection != candidate.Server.URLDetection) {
+		manager.applyURL(candidate.Server.PublicOrigin, candidate.Server.URLDetection)
+		manager.lastPublicOrigin = candidate.Server.PublicOrigin
+		manager.lastURLDetection = candidate.Server.URLDetection
+	}
 	manager.pendingRestart = len(restartSettings) > 0
 	manager.restartSettings = append(manager.restartSettings[:0], restartSettings...)
 	if manager.clusterMode {

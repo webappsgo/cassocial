@@ -16,7 +16,7 @@ func (rt *Router) userActivationURL(r *http.Request, token string) (string, bool
 	if rt == nil || rt.cfg == nil || token == "" {
 		return "", false
 	}
-	origin := strings.TrimSpace(rt.cfg.Server.PublicOrigin)
+	origin := strings.TrimSpace(rt.urlConfig().publicOrigin)
 	if origin == "" {
 		host := firstValidDomain(os.Getenv("DOMAIN"), rt.cfg.Server.Mode)
 		if host == "" {
@@ -59,7 +59,7 @@ func requestOrRememberedScheme(rt *Router, r *http.Request) string {
 		return "http"
 	}
 	if rt != nil && rt.cfg != nil {
-		if origin, err := config.NormalizePublicOrigin(rt.cfg.Server.PublicOrigin); err == nil && origin != "" {
+		if origin, err := config.NormalizePublicOrigin(rt.urlConfig().publicOrigin); err == nil && origin != "" {
 			return strings.SplitN(origin, ":", 2)[0]
 		}
 		settings := rt.cfg.Server
