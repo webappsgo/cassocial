@@ -46,6 +46,51 @@ func TestPartialSessionIsHashedAndConsumedOnce(t *testing.T) {
 	}
 }
 
+func TestEnsureMFACredentialSchemaMigratesLegacyBackupCodes(t *testing.T) {
+	db := newTestDB(t)
+	user := &User{Username: "legacybackupowner", Email: "legacybackupowner@example.invalid", PasswordHash: "hash", Role: "user", Status: "active"}
+	if err := db.CreateUser(user); err != nil {
+		t.Fatalf("create owner: %v", err)
+	}
+	if _, err := db.userWrite.Exec(`CREATE TABLE two_factor_backup_codes (
+		id TEXT PRIMARY KEY,
+		user_id TEXT NOT NULL,
+		code_hash TEXT NOT NULL,
+		used_at TIMESTAMP,
+		created_at TIMESTAMP NOT NULL
+	)`); err != nil {
+		t.Fatalf("create legacy backup-code table: %v", err)
+	}
+	usedAt := time.Now().UTC().Truncate(time.Second)
+	createdAt := usedAt.Add(-time.Hour)
+	for _, code := range []struct {
+		id     string
+		hash   string
+		usedAt any
+	}{{"unused", hashToken("unused-code"), nil}, {"used", hashToken("used-code"), usedAt}} {
+		if _, err := db.userWrite.Exec(`INSERT INTO two_factor_backup_codes (id, user_id, code_hash, used_at, created_at) VALUES (?, ?, ?, ?, ?)`, code.id, user.ID, code.hash, code.usedAt, createdAt); err != nil {
+			t.Fatalf("insert legacy backup code %q: %v", code.id, err)
+		}
+	}
+	for range 2 {
+		if err := db.EnsureMFACredentialSchema(); err != nil {
+			t.Fatalf("migrate legacy backup codes: %v", err)
+		}
+	}
+	ownerID := accountTestID(t, db, "user", user.ID)
+	var total, used int
+	if err := db.QueryRowR(`SELECT COUNT(*), SUM(CASE WHEN used_at IS NOT NULL THEN 1 ELSE 0 END) FROM recovery_keys WHERE user_type = 'user' AND user_id = ? AND set_id = 'legacy'`, ownerID).Scan(&total, &used); err != nil {
+		t.Fatalf("inspect migrated recovery keys: %v", err)
+	}
+	if total != 2 || used != 1 {
+		t.Fatalf("migrated total=%d used=%d, want total=2 used=1", total, used)
+	}
+	var retained int
+	if err := db.QueryRowR(`SELECT COUNT(*) FROM two_factor_backup_codes`).Scan(&retained); err != nil || retained != 2 {
+		t.Fatalf("legacy rows retained=%d err=%v, want 2", retained, err)
+	}
+}
+
 func TestPartialSessionRejectsExpiredToken(t *testing.T) {
 	db := newTestDB(t)
 	if err := db.EnsureMFACredentialSchema(); err != nil {

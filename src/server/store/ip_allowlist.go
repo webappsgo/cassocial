@@ -19,7 +19,7 @@ type IPAllowlistEntry struct {
 }
 
 func (db *DB) ListIPAllowlistEntries() ([]IPAllowlistEntry, error) {
-	rows, err := db.QueryR(`SELECT id, cidr, description, added_at, added_by FROM ip_allowlist ORDER BY added_at, id`)
+	rows, err := db.QueryR(`SELECT id, cidr, description, added_at, added_by FROM security_allowlist ORDER BY added_at, id`)
 	if err != nil {
 		return nil, err
 	}
@@ -55,7 +55,7 @@ func (db *DB) CreateIPAllowlistEntry(cidr, description, addedBy string) (*IPAllo
 		return nil, fmt.Errorf("generate allowlist ID: %w", err)
 	}
 	entry := &IPAllowlistEntry{ID: hex.EncodeToString(rawID), CIDR: canonical, Description: description, AddedAt: time.Now().UTC(), AddedBy: addedBy}
-	_, err = db.ExecR(`INSERT INTO ip_allowlist (id, cidr, description, added_at, added_by) VALUES (?, ?, ?, ?, ?)`, entry.ID, entry.CIDR, entry.Description, entry.AddedAt.Format(time.RFC3339Nano), entry.AddedBy)
+	_, err = db.ExecR(`INSERT INTO security_allowlist (id, cidr, description, added_at, added_by) VALUES (?, ?, ?, ?, ?)`, entry.ID, entry.CIDR, entry.Description, entry.AddedAt.Format(time.RFC3339Nano), entry.AddedBy)
 	if err != nil {
 		return nil, err
 	}
@@ -63,7 +63,7 @@ func (db *DB) CreateIPAllowlistEntry(cidr, description, addedBy string) (*IPAllo
 }
 
 func (db *DB) DeleteIPAllowlistEntry(id string) error {
-	result, err := db.ExecR(`DELETE FROM ip_allowlist WHERE id = ?`, strings.TrimSpace(id))
+	result, err := db.ExecR(`DELETE FROM security_allowlist WHERE id = ?`, strings.TrimSpace(id))
 	if err != nil {
 		return err
 	}

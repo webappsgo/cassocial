@@ -1341,9 +1341,7 @@ func (db *DB) EnsureSchema() error {
 		db.ensureMFACredentialSchemaPhase,
 		db.ensureUserEmailSchemaPhase,
 		db.ensureUserActivationSchemaPhase,
-	}
-	if db.Driver == "sqlite" {
-		steps = append(steps, db.ensureWebSessionSchemaPhase)
+		db.ensureWebSessionSchemaPhase,
 	}
 	steps = append(steps,
 		db.ensurePublicSecuritySchemaPhase,
@@ -2442,8 +2440,17 @@ func (db *DB) adaptSQL(sql string) string {
 		sql = strings.ReplaceAll(sql, "strftime('%s', 'now')", "EXTRACT(EPOCH FROM CURRENT_TIMESTAMP)::bigint")
 		sql = regexp.MustCompile(`\bINTEGER\b`).ReplaceAllString(sql, "BIGINT")
 		sql = strings.ReplaceAll(sql, " TIMESTAMP", " TIMESTAMPTZ")
-		sql = strings.ReplaceAll(sql, "BOOLEAN DEFAULT 0", "BOOLEAN DEFAULT false")
-		sql = strings.ReplaceAll(sql, "BOOLEAN DEFAULT 1", "BOOLEAN DEFAULT true")
+		booleanDefault := regexp.MustCompile(`(?i)(\bBOOLEAN\b(?:\s+NOT\s+NULL)?\s+DEFAULT\s+)([01])\b`)
+		sql = booleanDefault.ReplaceAllStringFunc(sql, func(value string) string {
+			parts := booleanDefault.FindStringSubmatch(value)
+			if len(parts) != 3 {
+				return value
+			}
+			if parts[2] == "0" {
+				return parts[1] + "false"
+			}
+			return parts[1] + "true"
+		})
 		if strings.Contains(sql, "INSERT OR IGNORE INTO") {
 			sql = strings.Replace(sql, "INSERT OR IGNORE INTO", "INSERT INTO", 1) + " ON CONFLICT DO NOTHING"
 		}
@@ -2491,6 +2498,8 @@ func (db *DB) adaptSQLServer(statement string) string {
 		statement = regexp.MustCompile(`(?i)\bTEXT\b`).ReplaceAllString(statement, "NVARCHAR(MAX)")
 		statement = regexp.MustCompile(`(?i)\bINTEGER\b`).ReplaceAllString(statement, "BIGINT")
 		statement = regexp.MustCompile(`(?i)\bBOOLEAN\b`).ReplaceAllString(statement, "BIT")
+		booleanCheck := regexp.MustCompile(`(?i)(CHECK\s*\(\s*granted\s+IN\s*)\(\s*FALSE\s*,\s*TRUE\s*\)`)
+		statement = booleanCheck.ReplaceAllString(statement, `${1}(0, 1)`)
 		statement = regexp.MustCompile(`(?i)\bDEFAULT\s+FALSE\b`).ReplaceAllString(statement, "DEFAULT 0")
 		statement = regexp.MustCompile(`(?i)\bDEFAULT\s+TRUE\b`).ReplaceAllString(statement, "DEFAULT 1")
 		statement = regexp.MustCompile(`(?i)\bBLOB\b`).ReplaceAllString(statement, "VARBINARY(MAX)")
@@ -3221,8 +3230,8 @@ func (db *DB) GetPrimaryAdmin() (*ServerAdmin, error) {
 	err := db.QueryRowR(`
 SELECT id, username, email, email_verified, password_hash, is_primary,
        created_at, updated_at, last_login
-FROM server_admins WHERE is_primary = 1
-`).Scan(
+FROM server_admins WHERE is_primary = ?
+`, true).Scan(
 		&admin.ID, &admin.Username, &admin.Email, &admin.EmailVerified, &admin.PasswordHash,
 		&admin.IsPrimary,
 		&admin.CreatedAt, &admin.UpdatedAt, &admin.LastLogin,

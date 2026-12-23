@@ -128,6 +128,27 @@ func (db *DB) ensureUserComplianceRequestSchemaPhase(phase schemaPhase) error {
 		}); err != nil {
 			return fmt.Errorf("create privacy subject schema: %w", err)
 		}
+		outboxTable := complianceUserTable(db, "privacy_cleanup_outbox")
+		outboxDDL := fmt.Sprintf(`CREATE TABLE IF NOT EXISTS %s (
+			id TEXT PRIMARY KEY,
+			request_id TEXT NOT NULL,
+			subject_ref TEXT NOT NULL,
+			target_kind TEXT NOT NULL CHECK (target_kind IN ('database', 'file', 'provider')),
+			target TEXT NOT NULL,
+			action TEXT NOT NULL,
+			reference_enc TEXT NOT NULL,
+			attempts INTEGER NOT NULL DEFAULT 0,
+			next_attempt_at INTEGER NOT NULL,
+			last_error_code TEXT,
+			created_at INTEGER NOT NULL,
+			updated_at INTEGER NOT NULL
+		)`, outboxTable)
+		if err := db.writeUsers(context.Background(), func(tx *sql.Tx) error {
+			_, err := tx.Exec(db.Rebind(db.adaptSQL(outboxDDL)))
+			return err
+		}); err != nil {
+			return fmt.Errorf("create privacy cleanup outbox schema: %w", err)
+		}
 		return nil
 	}
 	if phase == schemaPhaseData {
@@ -140,7 +161,14 @@ func (db *DB) ensureUserComplianceRequestSchemaPhase(phase schemaPhase) error {
 		if err := ensurePrivacyIndex(db, requestTable, "idx_privacy_requests_user", "user_id, created_at"); err != nil {
 			return err
 		}
-		return ensurePrivacyIndex(db, requestTable, "idx_privacy_requests_claim", "status, run_after")
+		if err := ensurePrivacyIndex(db, requestTable, "idx_privacy_requests_claim", "status, run_after"); err != nil {
+			return err
+		}
+		outboxTable := complianceUserTable(db, "privacy_cleanup_outbox")
+		if err := ensurePrivacyIndex(db, outboxTable, "idx_privacy_cleanup_outbox_due", "next_attempt_at"); err != nil {
+			return err
+		}
+		return ensurePrivacyIndex(db, outboxTable, "idx_privacy_cleanup_outbox_request", "request_id")
 	}
 	return nil
 }
@@ -267,7 +295,7 @@ func (db *DB) migrateLegacyPrivacySchema(requestTable, subjectTable string) erro
 		legacyRequests := complianceUserTable(db, "user_data_requests")
 		legacySubjects := complianceUserTable(db, "privacy_subjects_legacy")
 		legacyExists, err := physicalTableExistsTx(tx, db, legacyRequests)
-		if err != nil || !legacyExists {
+		if err != nil {
 			return err
 		}
 		// A legacy subject row is copied before requests so each opaque subject ID remains stable.
@@ -311,6 +339,9 @@ func (db *DB) migrateLegacyPrivacySchema(requestTable, subjectTable string) erro
 			if err := rows.Err(); err != nil {
 				return err
 			}
+		}
+		if !legacyExists {
+			return nil
 		}
 		query := fmt.Sprintf(`SELECT id, user_id, subject_id, kind, status, active_key, failure_code, file_path, file_size,
 			created_at, updated_at, claimed_at, claimed_by, attempts, expires_at, cooling_off_until, terminal_at,

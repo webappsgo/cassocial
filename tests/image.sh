@@ -14,6 +14,8 @@ IMAGE="${1:-}"
 CONTAINER_NAME=""
 API_REACHABLE=0
 TOR_STATE_FOUND=0
+DATABASE_STATE_FOUND=0
+LAST_DATABASE_STATE="starting"
 
 __die() {
   printf 'ERROR: %s\n' "$*" >&2
@@ -69,7 +71,7 @@ while [ "$(date +%s)" -lt "$DEADLINE" ]; do
     docker logs "$CONTAINER_NAME" >&2 || true
     __die "image container exited before Tor became healthy"
   fi
-  BODY="$(docker exec "$CONTAINER_NAME" curl -q -fsS --max-time 5 -H 'Accept: application/json' "$HEALTH_URL" 2>/dev/null || true)"
+  BODY="$(docker exec "$CONTAINER_NAME" curl -q -sS --max-time 5 -H 'Accept: application/json' "$HEALTH_URL" 2>/dev/null || true)"
   if [ -n "$BODY" ]; then
     API_REACHABLE=1
     TOR_STATUS="$(printf '%s\n' "$BODY" | sed -n 's/.*"tor"[[:space:]]*:[[:space:]]*{[^}]*"status"[[:space:]]*:[[:space:]]*"\([a-z][a-z]*\)".*/\1/p')"
@@ -77,16 +79,42 @@ while [ "$(date +%s)" -lt "$DEADLINE" ]; do
       TOR_STATE_FOUND=1
       LAST_STATE="$TOR_STATUS"
     fi
-    if [ "$LAST_STATE" = "healthy" ]; then
-      printf 'PASS: image Tor health is healthy\n'
-      exit 0
+    DATABASE_STATUS="$(printf '%s\n' "$BODY" | sed -n 's/.*"checks"[[:space:]]*:[[:space:]]*{[^}]*"database"[[:space:]]*:[[:space:]]*"\([a-z][a-z]*\)".*/\1/p')"
+    if [ -n "$DATABASE_STATUS" ]; then
+      DATABASE_STATE_FOUND=1
+      LAST_DATABASE_STATE="$DATABASE_STATUS"
+    fi
+    if [ "$LAST_DATABASE_STATE" = "ok" ]; then
+      break
     fi
   fi
   sleep 5
 done
 
 [ "$API_REACHABLE" -eq 1 ] || __die "container health endpoint did not respond within ${BOOTSTRAP_TIMEOUT}s"
+[ "$DATABASE_STATE_FOUND" -eq 1 ] || __die "health response does not include checks.database"
+[ "$LAST_DATABASE_STATE" = "ok" ] || __die "database health did not become ok (last state: $LAST_DATABASE_STATE)"
 [ "$TOR_STATE_FOUND" -eq 1 ] || __die "health response does not include features.tor.status"
+
+docker exec "$CONTAINER_NAME" sed -i 's/scram-sha-256/trust/' /data/db/postgres/pg_hba.conf ||
+  __die "could not prepare the persisted PostgreSQL configuration for the restart check"
+docker stop --time 30 "$CONTAINER_NAME" >/dev/null
+docker start "$CONTAINER_NAME" >/dev/null
+DEADLINE=$(($(date +%s) + 90))
+LAST_DATABASE_STATE="starting"
+while [ "$(date +%s)" -lt "$DEADLINE" ]; do
+  BODY="$(docker exec "$CONTAINER_NAME" curl -q -sS --max-time 5 -H 'Accept: application/json' "$HEALTH_URL" 2>/dev/null || true)"
+  DATABASE_STATUS="$(printf '%s\n' "$BODY" | sed -n 's/.*"checks"[[:space:]]*:[[:space:]]*{[^}]*"database"[[:space:]]*:[[:space:]]*"\([a-z][a-z]*\)".*/\1/p')"
+  if [ "$DATABASE_STATUS" = "ok" ]; then
+    LAST_DATABASE_STATE=ok
+    break
+  fi
+  sleep 3
+done
+[ "$LAST_DATABASE_STATE" = "ok" ] || __die "database health did not recover after PostgreSQL SCRAM restart"
+PG_HBA_METHOD="$(docker exec "$CONTAINER_NAME" sed -n 's/^local[[:space:]]\+all[[:space:]]\+all[[:space:]]\+//p' /data/db/postgres/pg_hba.conf)"
+[ "$PG_HBA_METHOD" = "scram-sha-256" ] || __die "PostgreSQL SCRAM auth was not restored on restart"
+printf 'PASS: persisted PostgreSQL authentication is restored to SCRAM and database health recovers\n'
 
 if [ "$LAST_STATE" != "healthy" ] && [ "${REQUIRE_OVERLAY:-0}" != "1" ]; then
   printf 'SKIP: Tor network bootstrap did not complete; image health reports %s\n' "$LAST_STATE" >&2

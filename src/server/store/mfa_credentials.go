@@ -98,7 +98,7 @@ func (db *DB) ensureMFACredentialSchemaPhase(phase schemaPhase) error {
 		return nil
 	}
 	if phase == schemaPhaseData {
-		return nil
+		return db.migrateLegacyUserBackupCodes()
 	}
 	if phase != schemaPhaseIndexes {
 		return nil
@@ -155,6 +155,70 @@ func (db *DB) ensureMFACredentialSchemaPhase(phase schemaPhase) error {
 		}
 	}
 	return nil
+}
+
+type legacyUserBackupCode struct {
+	userID    string
+	codeHash  string
+	usedAt    sql.NullTime
+	createdAt time.Time
+}
+
+func (db *DB) migrateLegacyUserBackupCodes() error {
+	legacyTable := db.tableName("two_factor_backup_codes")
+	return db.writeUsers(context.Background(), func(tx *sql.Tx) error {
+		exists, err := physicalTableExistsTx(tx, db, legacyTable)
+		if err != nil || !exists {
+			return err
+		}
+		rows, err := tx.QueryContext(context.Background(), "SELECT user_id, code_hash, used_at, created_at FROM "+legacyTable)
+		if err != nil {
+			return fmt.Errorf("read legacy user backup codes: %w", err)
+		}
+		legacyCodes := make([]legacyUserBackupCode, 0)
+		for rows.Next() {
+			var code legacyUserBackupCode
+			var rawUserID any
+			if err := rows.Scan(&rawUserID, &code.codeHash, &code.usedAt, &code.createdAt); err != nil {
+				_ = rows.Close()
+				return fmt.Errorf("scan legacy user backup code: %w", err)
+			}
+			code.userID = fmt.Sprint(rawUserID)
+			if code.userID == "<nil>" || code.codeHash == "" || code.createdAt.IsZero() {
+				_ = rows.Close()
+				return errors.New("legacy user backup code has incomplete fields")
+			}
+			legacyCodes = append(legacyCodes, code)
+		}
+		if err := rows.Err(); err != nil {
+			_ = rows.Close()
+			return fmt.Errorf("iterate legacy user backup codes: %w", err)
+		}
+		if err := rows.Close(); err != nil {
+			return fmt.Errorf("close legacy user backup codes: %w", err)
+		}
+		for _, code := range legacyCodes {
+			userID, err := db.polymorphicAccountIDArg("user", code.userID)
+			if err != nil {
+				return fmt.Errorf("resolve legacy backup-code owner: %w", err)
+			}
+			var existing int
+			if err := tx.QueryRowContext(context.Background(), db.Rebind(`SELECT COUNT(*) FROM recovery_keys WHERE key_hash = ?`), code.codeHash).Scan(&existing); err != nil {
+				return fmt.Errorf("check migrated recovery key: %w", err)
+			}
+			if existing != 0 {
+				continue
+			}
+			var usedAt any
+			if code.usedAt.Valid {
+				usedAt = code.usedAt.Time.Unix()
+			}
+			if _, err := tx.ExecContext(context.Background(), db.Rebind(`INSERT INTO recovery_keys (user_type, user_id, set_id, key_hash, state, used_at, created_at) VALUES ('user', ?, 'legacy', ?, 'active', ?, ?)`), userID, code.codeHash, usedAt, code.createdAt.Unix()); err != nil {
+				return fmt.Errorf("migrate legacy user backup code: %w", err)
+			}
+		}
+		return nil
+	})
 }
 
 func (db *DB) polymorphicOwnerIDType() (string, error) {

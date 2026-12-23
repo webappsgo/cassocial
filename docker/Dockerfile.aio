@@ -38,11 +38,13 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     tzdata \
     && rm -rf /var/lib/apt/lists/*
 
+RUN ln -s "$(ls -d /usr/lib/postgresql/*/bin | sort -V | tail -n 1)" /usr/local/lib/postgresql-bin
+
 RUN mkdir -p /data/db/postgres /data/db/valkey /data/log/postgres /run/postgresql /run/valkey \
     && chown -R postgres:postgres /data/db/postgres /data/log/postgres /run/postgresql
 
 COPY docker/rootfs/ /
-COPY docker/aio-rootfs/ /
+COPY docker/rootfs-aio/ /
 COPY --from=builder /app/cassocial /usr/local/bin/cassocial
 
 RUN chmod 0755 /usr/local/bin/cassocial /usr/local/bin/entrypoint.sh \
@@ -54,18 +56,10 @@ RUN chmod 0755 /usr/local/bin/cassocial /usr/local/bin/entrypoint.sh \
 ENV PORT=80 \
     DEBUG=false \
     TZ=America/New_York \
-    CONFIG_DIR=/config \
-    DATA_DIR=/data \
-    LOG_DIR=/data/logs \
-    BACKUP_DIR=/data/backup \
-    DATABASE_DIR=/data/db/sqlite \
-    DATABASE_DRIVER=pgx \
-    DATABASE_URL=postgres:///cassocial?host=/run/postgresql \
     PGDATA=/data/db/postgres \
-    DB_HOST=/run/postgresql \
     DB_NAME=cassocial \
     DB_USER=cassocial \
-    VALKEY_SOCKET=/run/valkey/valkey.sock
+    CACHE_URL=unix:///run/valkey/valkey.sock
 
 EXPOSE 80
 

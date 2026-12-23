@@ -30,6 +30,21 @@ type ClusterExportExclusion struct {
 	Destination string
 }
 
+var nonExportableProjectTables = map[string]string{
+	"agents":             "none (optional feature not implemented)",
+	"agent_metrics":      "none (optional feature not implemented)",
+	"agent_instructions": "none (optional feature not implemented)",
+	"cluster_nodes":      "none (legacy table; current cluster state uses nodes)",
+	"ip_allowlist":       "none (legacy table migrated to security_allowlist)",
+}
+
+var nonExportableUserTables = map[string]string{
+	"privacy_subjects_legacy": "none (legacy subject mappings are copied to privacy_subjects)",
+	"user_data_requests":      "none (legacy requests are migrated to privacy_requests)",
+	"user_reauth_proofs":      "none (legacy proofs are migrated to reauth_proofs)",
+	"two_factor_backup_codes": "none (legacy table; current recovery keys replace backup codes)",
+}
+
 // ClusterExportSnapshot keeps all source reads in one serializable
 // transaction and records the expected row count for every exported table.
 type ClusterExportSnapshot struct {
@@ -443,12 +458,18 @@ func ClusterExportInventory() ([]ClusterExportTable, []ClusterExportExclusion) {
 		if clusterOnlyExportTables[name] || name == "config" || name == "config_meta" || name == "server_admins" {
 			continue
 		}
+		if _, excluded := nonExportableUserTables[name]; excluded {
+			continue
+		}
 		tables = append(tables, ClusterExportTable{
 			SQLiteName: name, RemoteName: exportRemoteName("usr_", name), Destination: "users.db",
 		})
 	}
 	for name := range serverTables {
 		if clusterOnlyExportTables[name] || name == "config" || name == "config_meta" || name == "srv_secrets" {
+			continue
+		}
+		if _, excluded := nonExportableProjectTables[name]; excluded {
 			continue
 		}
 		tables = append(tables, ClusterExportTable{
@@ -466,6 +487,16 @@ func ClusterExportInventory() ([]ClusterExportTable, []ClusterExportExclusion) {
 	for name := range clusterOnlyExportTables {
 		exclusions = append(exclusions, ClusterExportExclusion{
 			RemoteName: exportRemoteName("srv_", name), Destination: "none (cluster-only table)",
+		})
+	}
+	for name, destination := range nonExportableProjectTables {
+		exclusions = append(exclusions, ClusterExportExclusion{
+			RemoteName: exportRemoteName("srv_", name), Destination: destination,
+		})
+	}
+	for name, destination := range nonExportableUserTables {
+		exclusions = append(exclusions, ClusterExportExclusion{
+			RemoteName: exportRemoteName("usr_", name), Destination: destination,
 		})
 	}
 	sort.Slice(exclusions, func(i, j int) bool { return exclusions[i].RemoteName < exclusions[j].RemoteName })

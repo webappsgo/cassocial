@@ -298,7 +298,8 @@ func TestClusterExportInventoryMatchesTableOwnershipAndDestinations(t *testing.T
 		byName[table.SQLiteName] = table
 	}
 	for name := range userTables {
-		if clusterOnlyExportTables[name] || name == "config" || name == "config_meta" || name == "server_admins" {
+		_, nonExportable := nonExportableUserTables[name]
+		if clusterOnlyExportTables[name] || nonExportable || name == "config" || name == "config_meta" || name == "server_admins" {
 			if _, exists := byName[name]; exists {
 				t.Errorf("non-table export %q was included", name)
 			}
@@ -310,7 +311,8 @@ func TestClusterExportInventoryMatchesTableOwnershipAndDestinations(t *testing.T
 		}
 	}
 	for name := range serverTables {
-		if clusterOnlyExportTables[name] || name == "config" || name == "config_meta" || name == "srv_secrets" {
+		_, nonExportable := nonExportableProjectTables[name]
+		if clusterOnlyExportTables[name] || nonExportable || name == "config" || name == "config_meta" || name == "srv_secrets" {
 			if _, exists := byName[name]; exists {
 				t.Errorf("non-table export %q was included", name)
 			}
@@ -325,8 +327,8 @@ func TestClusterExportInventoryMatchesTableOwnershipAndDestinations(t *testing.T
 			t.Errorf("server table %q has incorrect export mapping: %#v", name, table)
 		}
 	}
-	if len(byName) != len(userTables)+len(serverTables)-len(clusterOnlyExportTables)-4 {
-		t.Fatalf("export inventory has %d tables; ownership registry implies %d", len(byName), len(userTables)+len(serverTables)-len(clusterOnlyExportTables)-4)
+	if len(byName) != len(userTables)+len(serverTables)-len(clusterOnlyExportTables)-len(nonExportableProjectTables)-len(nonExportableUserTables)-4 {
+		t.Fatalf("export inventory has %d tables; ownership registry implies %d", len(byName), len(userTables)+len(serverTables)-len(clusterOnlyExportTables)-len(nonExportableProjectTables)-len(nonExportableUserTables)-4)
 	}
 
 	excluded := make(map[string]string, len(exclusions))
@@ -345,6 +347,15 @@ func TestClusterExportInventoryMatchesTableOwnershipAndDestinations(t *testing.T
 	for remoteName, destination := range map[string]string{
 		"srv_config": "server.yml", "srv_config_meta": "server.yml",
 		"srv_secrets": "secrets.yml", "assets.*": "{data_dir}/assets/",
+		"srv_agents":                  "none (optional feature not implemented)",
+		"srv_agent_metrics":           "none (optional feature not implemented)",
+		"srv_agent_instructions":      "none (optional feature not implemented)",
+		"srv_cluster_nodes":           "none (legacy table; current cluster state uses nodes)",
+		"srv_ip_allowlist":            "none (legacy table migrated to security_allowlist)",
+		"usr_privacy_subjects_legacy": "none (legacy subject mappings are copied to privacy_subjects)",
+		"usr_user_data_requests":      "none (legacy requests are migrated to privacy_requests)",
+		"usr_user_reauth_proofs":      "none (legacy proofs are migrated to reauth_proofs)",
+		"usr_two_factor_backup_codes": "none (legacy table; current recovery keys replace backup codes)",
 	} {
 		if got := excluded[remoteName]; got != destination {
 			t.Errorf("excluded %s destination = %q, want %q", remoteName, got, destination)

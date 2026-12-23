@@ -89,7 +89,7 @@ func (db *DB) ensurePublicSecuritySchemaPhase(phase schemaPhase) error {
 			severity VARCHAR(16) NOT NULL,
 			disclosed_on VARCHAR(10) NOT NULL
 		)`,
-			`CREATE TABLE IF NOT EXISTS ip_allowlist (
+			`CREATE TABLE IF NOT EXISTS security_allowlist (
 			id VARCHAR(36) PRIMARY KEY,
 			cidr VARCHAR(128) NOT NULL,
 			description VARCHAR(255) NOT NULL,
@@ -109,6 +109,21 @@ func (db *DB) ensurePublicSecuritySchemaPhase(phase schemaPhase) error {
 			}
 			if _, err := db.Exec(statement); err != nil {
 				return fmt.Errorf("create public security schema: %w", err)
+			}
+		}
+		return nil
+	}
+	if phase == schemaPhaseData {
+		legacyExists, err := db.tableColumnExists("ip_allowlist", "id")
+		if err != nil {
+			return fmt.Errorf("inspect legacy IP allowlist: %w", err)
+		}
+		if legacyExists {
+			if _, err := db.ExecR(`INSERT INTO security_allowlist (id, cidr, description, added_at, added_by)
+				SELECT legacy.id, legacy.cidr, legacy.description, legacy.added_at, legacy.added_by
+				FROM ip_allowlist AS legacy
+				WHERE NOT EXISTS (SELECT 1 FROM security_allowlist AS current WHERE current.id = legacy.id)`); err != nil {
+				return fmt.Errorf("migrate legacy IP allowlist entries: %w", err)
 			}
 		}
 		return nil

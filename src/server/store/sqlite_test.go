@@ -71,6 +71,19 @@ func TestEnsureSchema(t *testing.T) {
 	if err := db.EnsureSchema(); err != nil {
 		t.Errorf("EnsureSchema returned error: %v", err)
 	}
+	for _, table := range []string{"backups", "rate_limits", "compliance_breaches", "compliance_breach_events", "compliance_reports", "security_pgp_key_metadata", "privacy_cleanup_outbox", "trusted_devices", "webauthn_challenges", "webauthn_users"} {
+		var tableCount int
+		handle := db.writeDB
+		if db.usesSplitSQLite() && userTables[table] {
+			handle = db.userWrite
+		}
+		if err := handle.QueryRow(`SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = ?`, table).Scan(&tableCount); err != nil {
+			t.Fatalf("inspect %s schema: %v", table, err)
+		}
+		if tableCount != 1 {
+			t.Errorf("table %s count = %d, want 1", table, tableCount)
+		}
+	}
 }
 
 func TestSchemaStatementsAreOrderedInFourPhases(t *testing.T) {
@@ -545,6 +558,7 @@ func TestSQLServerSchemaAdaptationUsesGuardedDDLAndNativeTypes(t *testing.T) {
 		payload JSON NOT NULL,
 		public_id UUID NOT NULL,
 		active BOOLEAN NOT NULL DEFAULT 1,
+		granted BOOLEAN NOT NULL CHECK (granted IN (FALSE, TRUE)),
 		created_at INTEGER NOT NULL DEFAULT (strftime('%s', 'now'))
 	)`)
 	for _, required := range []string{
@@ -555,6 +569,7 @@ func TestSQLServerSchemaAdaptationUsesGuardedDDLAndNativeTypes(t *testing.T) {
 		"payload NVARCHAR(MAX) NOT NULL CHECK (ISJSON(payload) = 1)",
 		"public_id UNIQUEIDENTIFIER NOT NULL",
 		"active BIT NOT NULL DEFAULT 1",
+		"granted BIT NOT NULL CHECK (granted IN (0, 1))",
 		"DATEDIFF_BIG(SECOND, CONVERT(datetime2, '1970-01-01T00:00:00', 126), SYSUTCDATETIME())",
 	} {
 		if !strings.Contains(createTable, required) {
@@ -1174,6 +1189,9 @@ func TestAdaptSQL_PgxReplacements(t *testing.T) {
 		{"TEXT NOT NULL REFERENCES", "TEXT NOT NULL REFERENCES"},
 		{"BOOLEAN DEFAULT 0", "BOOLEAN DEFAULT false"},
 		{"BOOLEAN DEFAULT 1", "BOOLEAN DEFAULT true"},
+		{"BOOLEAN NOT NULL DEFAULT 0", "BOOLEAN NOT NULL DEFAULT false"},
+		{"BOOLEAN NOT NULL DEFAULT 1", "BOOLEAN NOT NULL DEFAULT true"},
+		{"BOOLEAN NOT NULL CHECK (granted IN (FALSE, TRUE))", "BOOLEAN NOT NULL CHECK (granted IN (FALSE, TRUE))"},
 		{"INSERT OR IGNORE INTO foo VALUES ('bar')", "INSERT INTO foo VALUES ('bar') ON CONFLICT DO NOTHING"},
 	}
 

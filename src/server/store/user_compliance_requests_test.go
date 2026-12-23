@@ -137,6 +137,27 @@ func TestPrivacySchemaMigratesLegacyRowsIdempotently(t *testing.T) {
 	}
 }
 
+func TestPrivacySchemaMigratesLegacySubjectsWithoutLegacyRequests(t *testing.T) {
+	db := newTestDB(t)
+	legacySubject := complianceUserTable(db, "privacy_subjects_legacy")
+	if _, err := db.ExecR(fmt.Sprintf(`CREATE TABLE %s (user_id TEXT PRIMARY KEY, subject_id TEXT NOT NULL UNIQUE, created_at TIMESTAMP NOT NULL)`, legacySubject)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.ExecR(fmt.Sprintf(`INSERT INTO %s (user_id, subject_id, created_at) VALUES (?, ?, ?)`, legacySubject), "legacy-user", "opaque-legacy-ref", db.BindTime(time.Date(2026, 12, 5, 12, 0, 0, 0, time.UTC))); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.EnsureUserComplianceRequestSchema(); err != nil {
+		t.Fatalf("ensure canonical privacy schema: %v", err)
+	}
+	var subjectCount int
+	if err := db.QueryRowR(`SELECT COUNT(*) FROM privacy_subjects WHERE user_id = ? AND subject_ref = ?`, "legacy-user", "opaque-legacy-ref").Scan(&subjectCount); err != nil {
+		t.Fatal(err)
+	}
+	if subjectCount != 1 {
+		t.Fatalf("migrated subject count = %d, want 1", subjectCount)
+	}
+}
+
 func TestUserDataRequestProofOwnershipAndCancellation(t *testing.T) {
 	db := newTestDB(t)
 	now := time.Date(2026, 12, 2, 12, 0, 0, 0, time.UTC)

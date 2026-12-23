@@ -175,6 +175,19 @@ func (db *DB) ensureUserAccountTables() error {
 	if _, err := db.Exec(passkeyDDL); err != nil {
 		return fmt.Errorf("create passkey schema: %w", err)
 	}
+	trustedDeviceDDL := fmt.Sprintf(`CREATE TABLE IF NOT EXISTS trusted_devices (
+		id TEXT PRIMARY KEY,
+		user_type TEXT NOT NULL,
+		user_id %s NOT NULL,
+		device_hash TEXT NOT NULL,
+		name TEXT,
+		created_at INTEGER NOT NULL DEFAULT (strftime('%%s', 'now')),
+		expires_at INTEGER NOT NULL,
+		last_used INTEGER
+	)`, ownerIDType)
+	if _, err := db.Exec(db.adaptSQL(trustedDeviceDDL)); err != nil {
+		return fmt.Errorf("create trusted device schema: %w", err)
+	}
 	passkeyChallengeDDL := fmt.Sprintf(`CREATE TABLE IF NOT EXISTS passkey_challenges (
 		id_hash CHAR(64) PRIMARY KEY,
 		user_type VARCHAR(16) NOT NULL,
@@ -187,6 +200,33 @@ func (db *DB) ensureUserAccountTables() error {
 	)`, ownerIDType)
 	if _, err := db.Exec(passkeyChallengeDDL); err != nil {
 		return fmt.Errorf("create passkey challenge schema: %w", err)
+	}
+	webAuthnChallengeDDL := fmt.Sprintf(`CREATE TABLE IF NOT EXISTS webauthn_challenges (
+		id TEXT PRIMARY KEY,
+		purpose TEXT NOT NULL CHECK (purpose IN ('register', 'login', 'reauth')),
+		user_type TEXT,
+		user_id %s,
+		binding TEXT,
+		challenge TEXT NOT NULL,
+		rp_id TEXT NOT NULL,
+		origin TEXT NOT NULL,
+		session_data TEXT NOT NULL,
+		expires_at INTEGER NOT NULL,
+		used_at INTEGER
+	)`, ownerIDType)
+	if _, err := db.Exec(db.adaptSQL(webAuthnChallengeDDL)); err != nil {
+		return fmt.Errorf("create WebAuthn challenge schema: %w", err)
+	}
+	webAuthnUserDDL := fmt.Sprintf(`CREATE TABLE IF NOT EXISTS webauthn_users (
+		user_type TEXT NOT NULL,
+		user_id %s NOT NULL,
+		rp_id TEXT NOT NULL,
+		user_handle TEXT NOT NULL UNIQUE,
+		created_at INTEGER NOT NULL DEFAULT (strftime('%%s', 'now')),
+		PRIMARY KEY (user_type, user_id, rp_id)
+	)`, ownerIDType)
+	if _, err := db.Exec(db.adaptSQL(webAuthnUserDDL)); err != nil {
+		return fmt.Errorf("create WebAuthn user schema: %w", err)
 	}
 	reauthProofDDL := fmt.Sprintf(`CREATE TABLE IF NOT EXISTS reauth_proofs (
 		id TEXT PRIMARY KEY,
@@ -202,7 +242,7 @@ func (db *DB) ensureUserAccountTables() error {
 		id TEXT PRIMARY KEY,
 		user_id %s NOT NULL REFERENCES users(id) ON DELETE NO ACTION,
 		category VARCHAR(16) NOT NULL CHECK (category IN ('essential', 'preferences', 'analytics')),
-		granted BOOLEAN NOT NULL CHECK (granted IN (0, 1)),
+		granted BOOLEAN NOT NULL CHECK (granted IN (FALSE, TRUE)),
 		policy_version VARCHAR(128) NOT NULL,
 		source VARCHAR(32) NOT NULL CHECK (source IN ('account_update', 'user_import', 'web_consent')),
 		occurred_at VARCHAR(64) NOT NULL
@@ -319,7 +359,10 @@ func (db *DB) ensureUserAccountIndexes() error {
 	for _, index := range []struct{ name, table, field string }{
 		{"idx_reauth_proofs_user", "reauth_proofs", "user_id"},
 		{"idx_passkey_challenges_expiry", "passkey_challenges", "expires_at"},
+		{"idx_webauthn_challenges_expires", "webauthn_challenges", "expires_at"},
 		{"idx_user_consents_user_time", "user_consents", "user_id, occurred_at"},
+		{"idx_trusted_devices_user", "trusted_devices", "user_type, user_id"},
+		{"idx_trusted_devices_expires", "trusted_devices", "expires_at"},
 	} {
 		if err := db.ensureUserAccountIndex(index.name, index.table, index.field); err != nil {
 			return err
@@ -360,7 +403,7 @@ func (db *DB) ensureNullableUserTimezone() error {
 	switch db.Driver {
 	case "pgx", "postgres":
 		var nullable string
-		if err := db.QueryRowR(`SELECT is_nullable FROM information_schema.columns WHERE table_schema = current_schema() AND table_name = 'users' AND column_name = 'timezone'`).Scan(&nullable); err != nil {
+		if err := db.QueryRowR(`SELECT is_nullable FROM information_schema.columns WHERE table_schema = current_schema() AND table_name = ? AND column_name = 'timezone'`, db.tableName("users")).Scan(&nullable); err != nil {
 			return err
 		}
 		if nullable == "NO" {
@@ -372,7 +415,7 @@ func (db *DB) ensureNullableUserTimezone() error {
 		return err
 	case "mysql":
 		var nullable string
-		if err := db.QueryRowR(`SELECT is_nullable FROM information_schema.columns WHERE table_schema = DATABASE() AND table_name = 'users' AND column_name = 'timezone'`).Scan(&nullable); err != nil {
+		if err := db.QueryRowR(`SELECT is_nullable FROM information_schema.columns WHERE table_schema = DATABASE() AND table_name = ? AND column_name = 'timezone'`, db.tableName("users")).Scan(&nullable); err != nil {
 			return err
 		}
 		if nullable != "YES" {
@@ -676,25 +719,26 @@ func (db *DB) tableColumnExists(table, name string) (bool, error) {
 }
 
 func (db *DB) userPreferenceColumnExists(name string) (bool, error) {
+	table := db.tableName("user_preferences")
 	switch db.Driver {
 	case "pgx", "postgres":
 		var count int
-		err := db.QueryRowR(`SELECT COUNT(*) FROM information_schema.columns WHERE table_schema = current_schema() AND table_name = 'user_preferences' AND column_name = ?`, name).Scan(&count)
+		err := db.QueryRowR(`SELECT COUNT(*) FROM information_schema.columns WHERE table_schema = current_schema() AND table_name = ? AND column_name = ?`, table, name).Scan(&count)
 		return count > 0, err
 	case "mysql":
 		var count int
-		err := db.QueryRowR(`SELECT COUNT(*) FROM information_schema.columns WHERE table_schema = DATABASE() AND table_name = 'user_preferences' AND column_name = ?`, name).Scan(&count)
+		err := db.QueryRowR(`SELECT COUNT(*) FROM information_schema.columns WHERE table_schema = DATABASE() AND table_name = ? AND column_name = ?`, table, name).Scan(&count)
 		return count > 0, err
 	case "sqlserver":
 		var count int
-		err := db.QueryRowR(`SELECT COUNT(*) FROM information_schema.columns WHERE table_schema = 'dbo' AND table_name = 'usr_user_preferences' AND column_name = ?`, name).Scan(&count)
+		err := db.QueryRowR(`SELECT COUNT(*) FROM information_schema.columns WHERE table_schema = 'dbo' AND table_name = ? AND column_name = ?`, sqlServerUnqualifiedTable(table), name).Scan(&count)
 		return count > 0, err
 	default:
 		handle := db.userWrite
 		if handle == nil {
 			handle = db.writeDB
 		}
-		rows, err := handle.Query("PRAGMA table_info(" + db.tableName("user_preferences") + ")")
+		rows, err := handle.Query("PRAGMA table_info(" + table + ")")
 		if err != nil {
 			return false, err
 		}

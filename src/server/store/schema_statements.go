@@ -236,6 +236,89 @@ CREATE TABLE IF NOT EXISTS scheduler_history (
     duration_ms INTEGER
 )
 `},
+	{name: "rate limit counters", sql: `
+CREATE TABLE IF NOT EXISTS rate_limits (
+    key TEXT PRIMARY KEY,
+    count INTEGER NOT NULL DEFAULT 1,
+    prev_count INTEGER NOT NULL DEFAULT 0,
+    window_start INTEGER NOT NULL DEFAULT (strftime('%s', 'now')),
+    updated_at INTEGER NOT NULL DEFAULT (strftime('%s', 'now'))
+)
+`},
+	{name: "backup history", sql: `
+CREATE TABLE IF NOT EXISTS backups (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    filename TEXT NOT NULL UNIQUE,
+    filepath TEXT NOT NULL,
+    size_bytes INTEGER NOT NULL,
+    type TEXT NOT NULL DEFAULT 'auto',
+    created_at INTEGER NOT NULL DEFAULT (strftime('%s', 'now')),
+    checksum TEXT,
+    notes TEXT
+)
+`},
+	{name: "compliance breach records", sql: `
+CREATE TABLE IF NOT EXISTS compliance_breaches (
+    id TEXT PRIMARY KEY,
+    status TEXT NOT NULL DEFAULT 'detected',
+    severity TEXT NOT NULL,
+    type TEXT NOT NULL,
+    summary TEXT NOT NULL,
+    description TEXT NOT NULL,
+    occurred_at INTEGER NOT NULL,
+    discovered_at INTEGER NOT NULL,
+    detected_by TEXT NOT NULL,
+    detection_method TEXT NOT NULL,
+    affected_data TEXT NOT NULL DEFAULT '[]',
+    affected_count INTEGER NOT NULL DEFAULT 0,
+    containment TEXT NOT NULL DEFAULT '',
+    root_cause TEXT NOT NULL DEFAULT '',
+    remediation TEXT NOT NULL DEFAULT '',
+    contained_at INTEGER,
+    notified_at INTEGER,
+    resolved_at INTEGER,
+    compliance TEXT NOT NULL DEFAULT '[]',
+    notify_deadline INTEGER NOT NULL,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL
+)
+`},
+	{name: "compliance breach events", sql: `
+CREATE TABLE IF NOT EXISTS compliance_breach_events (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    breach_id TEXT NOT NULL,
+    at INTEGER NOT NULL,
+    event TEXT NOT NULL,
+    actor TEXT NOT NULL,
+    details TEXT NOT NULL DEFAULT '{}'
+)
+`},
+	{name: "compliance report snapshots", sql: `
+CREATE TABLE IF NOT EXISTS compliance_reports (
+    id TEXT PRIMARY KEY,
+    standard TEXT,
+    state TEXT NOT NULL DEFAULT 'queued',
+    requested_by TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
+    started_at INTEGER,
+    ready_at INTEGER,
+    expires_at INTEGER,
+    snapshot TEXT,
+    sha256 TEXT,
+    error TEXT
+)
+`},
+	{name: "security PGP key metadata", sql: `
+CREATE TABLE IF NOT EXISTS security_pgp_key_metadata (
+    id INTEGER PRIMARY KEY CHECK (id = 1),
+    fingerprint VARCHAR(40) NOT NULL,
+    created_at TIMESTAMP NOT NULL,
+    expires_at TIMESTAMP,
+    last_rotated_at TIMESTAMP,
+    keyservers_published TEXT NOT NULL DEFAULT '[]',
+    revoked BOOLEAN NOT NULL DEFAULT FALSE
+)
+`},
 	{name: "scheduler node locks", sql: `
 CREATE TABLE IF NOT EXISTS scheduler_task_locks (
     lock_key TEXT PRIMARY KEY,
@@ -247,6 +330,10 @@ CREATE TABLE IF NOT EXISTS scheduler_task_locks (
 	{name: "scheduler node lock task index", sql: `CREATE INDEX IF NOT EXISTS idx_scheduler_task_locks_task ON scheduler_task_locks(task_id)`},
 	{name: "scheduler history task index", sql: `CREATE INDEX IF NOT EXISTS idx_scheduler_history_task ON scheduler_history(task_id)`},
 	{name: "scheduler history start index", sql: `CREATE INDEX IF NOT EXISTS idx_scheduler_history_started ON scheduler_history(started_at)`},
+	{name: "rate limit window index", sql: `CREATE INDEX IF NOT EXISTS idx_rate_limits_window ON rate_limits(window_start)`},
+	{name: "backup created index", sql: `CREATE INDEX IF NOT EXISTS idx_backups_created ON backups(created_at)`},
+	{name: "compliance breach status index", sql: `CREATE INDEX IF NOT EXISTS idx_compliance_breaches_status ON compliance_breaches(status, discovered_at)`},
+	{name: "compliance breach event index", sql: `CREATE INDEX IF NOT EXISTS idx_compliance_breach_events_breach ON compliance_breach_events(breach_id, at)`},
 	{name: "IP block state", sql: `
 CREATE TABLE IF NOT EXISTS ip_blocks (
     cidr TEXT PRIMARY KEY,
