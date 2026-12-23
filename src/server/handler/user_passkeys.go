@@ -119,7 +119,12 @@ func (rt *Router) revokeUserPasskey(w http.ResponseWriter, r *http.Request) {
 		rt.passkeyRevokeError(w, r, http.StatusUnauthorized, "current password is invalid")
 		return
 	}
-	deleted, err := rt.db.DeleteUserPasskey(userID, passkeyID)
+	required := rt.cfg != nil && rt.cfg.Server.Auth.Require2FA
+	deleted, err := rt.db.DeleteUserPasskeyWithPolicy(userID, passkeyID, required, rt.userMFAMethods())
+	if err == store.ErrMFARequired {
+		rt.passkeyRevokeError(w, r, http.StatusConflict, rt.userAccountMessage(r, "users.security.mfa_required"))
+		return
+	}
 	if err != nil {
 		rt.passkeyRevokeError(w, r, http.StatusInternalServerError, "unable to revoke passkey")
 		return

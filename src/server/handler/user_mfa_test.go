@@ -2,6 +2,7 @@ package handler
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -29,6 +30,7 @@ func TestUserTOTPEnrollmentRequiresRecoveryAcknowledgement(t *testing.T) {
 	auth.SetEncryptionKey(key)
 	rt := &Router{db: db, cfg: &config.Config{}, authHandlers: &AuthHandlers{auth: auth}}
 	rt.cfg.Server.Security.EncryptionKey = key
+	rt.cfg.Server.Auth.Allow2FA = true
 	request := func(path, body string) *http.Request {
 		r := httptest.NewRequest(http.MethodPost, path, strings.NewReader(body))
 		r.Header.Set("Content-Type", "application/json")
@@ -124,6 +126,27 @@ func TestUserTOTPEnrollmentRequiresRecoveryAcknowledgement(t *testing.T) {
 	enabled, err = db.HasActiveMFA("user", userID)
 	if err != nil || enabled {
 		t.Fatalf("disabled TOTP active=%v err=%v; want false", enabled, err)
+	}
+}
+
+func TestUserTOTPEnrollmentRespectsDisabledUserMFA(t *testing.T) {
+	_, db := newTestProfileHandlers(t)
+	userID := createTestUser(t, db, "mfa-disabled-user", "mfa-disabled@example.invalid")
+	key := []byte(strings.Repeat("d", 32))
+	auth := server.NewAuth(db, "test-jwt-secret")
+	auth.SetEncryptionKey(key)
+	rt := &Router{db: db, cfg: &config.Config{}, authHandlers: &AuthHandlers{auth: auth}}
+	rt.cfg.Server.Security.EncryptionKey = key
+	request := httptest.NewRequest(http.MethodPost, "/api/v1/users/security/2fa/start", strings.NewReader(`{"current_password":"unused"}`))
+	request.Header.Set("Content-Type", "application/json")
+	request = request.WithContext(context.WithValue(request.Context(), server.ContextKeyUserID, userID))
+	response := httptest.NewRecorder()
+	rt.startUserTOTP(response, request)
+	if response.Code != http.StatusForbidden {
+		t.Fatalf("TOTP enrollment status=%d body=%s; want 403", response.Code, response.Body.String())
+	}
+	if _, err := db.GetTOTPSecretForOwner("user", userID, []string{"pending_setup", "active"}, key); err != sql.ErrNoRows {
+		t.Fatalf("disabled enrollment left a credential behind: %v", err)
 	}
 }
 

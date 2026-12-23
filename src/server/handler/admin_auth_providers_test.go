@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -81,6 +82,49 @@ func TestAdminMFARequirementAcceptsActorsAllowedActiveFactor(t *testing.T) {
 	rt.patchAdminMFAPolicyAPI(response, request)
 	if response.Code != http.StatusOK || !rt.cfg.Server.Security.MFA.Enabled || len(rt.cfg.Server.Security.MFA.Methods) != 1 || rt.cfg.Server.Security.MFA.Methods[0] != "totp" {
 		t.Fatalf("MFA requirement with active factor status=%d policy=%+v body=%s", response.Code, rt.cfg.Server.Security.MFA, response.Body.String())
+	}
+}
+
+func TestUserMFAPolicyAPIAndAdminForm(t *testing.T) {
+	rt := newTestRouter(t)
+	rt.cfg.Server.Auth.Allow2FA = true
+	current := httptest.NewRecorder()
+	rt.getUserMFAPolicyAPI(current, httptest.NewRequest(http.MethodGet, "/", nil))
+	if current.Code != http.StatusOK || !strings.Contains(current.Body.String(), `"allow_2fa":true`) || strings.Contains(current.Body.String(), `"require_2fa":true`) {
+		t.Fatalf("default Regular User MFA policy status=%d body=%s", current.Code, current.Body.String())
+	}
+	invalid := httptest.NewRecorder()
+	rt.patchUserMFAPolicyAPI(invalid, httptest.NewRequest(http.MethodPatch, "/", strings.NewReader(`{"require_2fa":true,"allow_2fa":false}`)))
+	if invalid.Code != http.StatusUnprocessableEntity || rt.cfg.Server.Auth.Require2FA {
+		t.Fatalf("contradictory policy status=%d policy=%+v", invalid.Code, rt.cfg.Server.Auth)
+	}
+	api := httptest.NewRecorder()
+	rt.patchUserMFAPolicyAPI(api, httptest.NewRequest(http.MethodPatch, "/", strings.NewReader(`{"require_2fa":true,"allow_2fa":true}`)))
+	if api.Code != http.StatusOK || !rt.cfg.Server.Auth.Require2FA {
+		t.Fatalf("valid policy API status=%d policy=%+v body=%s", api.Code, rt.cfg.Server.Auth, api.Body.String())
+	}
+	trailing := httptest.NewRecorder()
+	rt.patchUserMFAPolicyAPI(trailing, httptest.NewRequest(http.MethodPatch, "/", strings.NewReader(`{"allow_2fa":true} {}`)))
+	if trailing.Code != http.StatusBadRequest || !rt.cfg.Server.Auth.Require2FA {
+		t.Fatalf("trailing JSON status=%d policy=%+v body=%s", trailing.Code, rt.cfg.Server.Auth, trailing.Body.String())
+	}
+	truthy := httptest.NewRecorder()
+	rt.patchUserMFAPolicyAPI(truthy, httptest.NewRequest(http.MethodPatch, "/", strings.NewReader(`{"require_2fa":"off","allow_2fa":1}`)))
+	if truthy.Code != http.StatusOK || rt.cfg.Server.Auth.Require2FA || !rt.cfg.Server.Auth.Allow2FA {
+		t.Fatalf("shared boolean forms status=%d policy=%+v body=%s", truthy.Code, rt.cfg.Server.Auth, truthy.Body.String())
+	}
+	invalidBoolean := httptest.NewRecorder()
+	rt.patchUserMFAPolicyAPI(invalidBoolean, httptest.NewRequest(http.MethodPatch, "/", strings.NewReader(`{"allow_2fa":"maybe"}`)))
+	if invalidBoolean.Code != http.StatusBadRequest || !rt.cfg.Server.Auth.Allow2FA {
+		t.Fatalf("invalid boolean status=%d policy=%+v body=%s", invalidBoolean.Code, rt.cfg.Server.Auth, invalidBoolean.Body.String())
+	}
+	form := url.Values{"user_required": {"false"}, "user_allowed": {"false"}}
+	request := httptest.NewRequest(http.MethodPost, "/server/administration/security/auth/user-mfa", strings.NewReader(form.Encode()))
+	request.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	response := httptest.NewRecorder()
+	rt.saveUserMFAPolicy(response, request)
+	if response.Code != http.StatusSeeOther || rt.cfg.Server.Auth.Require2FA || rt.cfg.Server.Auth.Allow2FA {
+		t.Fatalf("admin form status=%d policy=(required %v, allowed %v) body=%s", response.Code, rt.cfg.Server.Auth.Require2FA, rt.cfg.Server.Auth.Allow2FA, response.Body.String())
 	}
 }
 

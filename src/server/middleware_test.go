@@ -137,6 +137,46 @@ func TestRequireAuth_AcceptsOpaqueUserTokenAndTracksUse(t *testing.T) {
 	}
 }
 
+func TestRequireAuthEnforcesUserMFAExceptSecurityEnrollment(t *testing.T) {
+	a := newTestAuth(t)
+	m := NewMiddleware(a)
+	m.SetUserMFAPolicy(func() bool { return true }, func() []string { return []string{"totp", "passkey"} })
+	user := registerTestUser(t, a, "mfa-required-user", "mfa-required@cassocial.invalid", "ValidPass1")
+	if err := a.db.EnsureUserAccountSchema(); err != nil {
+		t.Fatalf("EnsureUserAccountSchema: %v", err)
+	}
+	raw := "usr_0123456789ABCDEFGHIJKLMNOPQRSTUV"
+	digest := sha256.Sum256([]byte(raw))
+	metadata := &store.UserAPIToken{Name: "mfa-required", TokenPrefix: raw[:8], Scope: "read"}
+	if err := a.db.CreateUserAPIToken(metadata, hex.EncodeToString(digest[:]), user.ID); err != nil {
+		t.Fatalf("CreateUserAPIToken: %v", err)
+	}
+	called := false
+	next := http.HandlerFunc(func(http.ResponseWriter, *http.Request) { called = true })
+	blocked := makeTokenRequest(raw)
+	blocked.URL.Path = "/api/v1/users/settings"
+	blockedResponse := httptest.NewRecorder()
+	m.RequireAuth(next).ServeHTTP(blockedResponse, blocked)
+	if called || blockedResponse.Code != http.StatusForbidden || !strings.Contains(blockedResponse.Body.String(), "MFA_ENROLLMENT_REQUIRED") {
+		t.Fatalf("required MFA request called=%v status=%d body=%s", called, blockedResponse.Code, blockedResponse.Body.String())
+	}
+	enrollment := makeTokenRequest(raw)
+	enrollment.URL.Path = "/api/v1/users/security/2fa"
+	enrollmentResponse := httptest.NewRecorder()
+	m.RequireAuth(next).ServeHTTP(enrollmentResponse, enrollment)
+	if !called || enrollmentResponse.Code != http.StatusOK {
+		t.Fatalf("security route called=%v status=%d body=%s", called, enrollmentResponse.Code, enrollmentResponse.Body.String())
+	}
+	called = false
+	optional := makeTokenRequest(raw)
+	optional.URL.Path = "/api/v1/profiles/mfa-required-user"
+	optionalResponse := httptest.NewRecorder()
+	m.OptionalAuth(next).ServeHTTP(optionalResponse, optional)
+	if called || optionalResponse.Code != http.StatusForbidden || !strings.Contains(optionalResponse.Body.String(), `"security_url":"/users/security"`) {
+		t.Fatalf("optional-auth MFA response called=%v status=%d body=%s", called, optionalResponse.Code, optionalResponse.Body.String())
+	}
+}
+
 func TestRequireAuth_ReportsRevokedOpaqueTokenCode(t *testing.T) {
 	m := newTestMiddleware(t)
 	logDir := t.TempDir()

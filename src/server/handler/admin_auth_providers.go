@@ -50,6 +50,8 @@ func (rt *Router) serveAdminAuthProviders(w http.ResponseWriter, r *http.Request
 		base.AuthLDAPEnabled = rt.cfg.Server.Auth.LDAP.Enabled
 		base.AuthSAMLEnabled = rt.cfg.Server.Auth.SAML.Enabled
 		base.AdminMFAEnabled = rt.cfg.Server.Security.MFA.Enabled
+		base.UserMFARequired = rt.cfg.Server.Auth.Require2FA
+		base.UserMFAAllowed = rt.cfg.Server.Auth.Allow2FA
 		for _, method := range rt.cfg.Server.Security.MFA.Methods {
 			base.AdminMFATOTPEnabled = base.AdminMFATOTPEnabled || method == "totp"
 			base.AdminMFAPasskeyEnabled = base.AdminMFAPasskeyEnabled || method == "passkey"
@@ -117,6 +119,110 @@ func (rt *Router) serveAdminAuthProviders(w http.ResponseWriter, r *http.Request
 		applyAuthProviderMappingPreset(&base, family)
 	}
 	renderTemplate(w, "admin_auth_providers", base)
+}
+
+func (rt *Router) saveUserMFAPolicy(w http.ResponseWriter, r *http.Request) {
+	if err := r.ParseForm(); err != nil {
+		http.Error(w, "Invalid Regular User MFA settings", http.StatusBadRequest)
+		return
+	}
+	requiredOwner, requiredErr := rt.cfg.ConfigPathOwner([]string{"user", "auth", "require_2fa"})
+	allowedOwner, allowedErr := rt.cfg.ConfigPathOwner([]string{"user", "auth", "allow_2fa"})
+	if requiredErr != nil || allowedErr != nil {
+		http.Error(w, "Could not read Regular User MFA settings ownership", http.StatusInternalServerError)
+		return
+	}
+	if requiredOwner != "server.yml" || allowedOwner != "server.yml" {
+		owner := requiredOwner
+		if owner == "server.yml" {
+			owner = allowedOwner
+		}
+		http.Error(w, "Regular User MFA settings are controlled by "+owner, http.StatusForbidden)
+		return
+	}
+	required, err := config.ParseBool(r.FormValue("user_required"), false)
+	if err != nil {
+		http.Error(w, "Regular User MFA requirement must be a boolean", http.StatusBadRequest)
+		return
+	}
+	allowed, err := config.ParseBool(r.FormValue("user_allowed"), false)
+	if err != nil {
+		http.Error(w, "Regular User MFA allowance must be a boolean", http.StatusBadRequest)
+		return
+	}
+	if required && !allowed {
+		http.Error(w, "Regular User MFA must be allowed while it is required", http.StatusUnprocessableEntity)
+		return
+	}
+	previousRequired, previousAllowed := rt.cfg.Server.Auth.Require2FA, rt.cfg.Server.Auth.Allow2FA
+	rt.cfg.Server.Auth.Require2FA, rt.cfg.Server.Auth.Allow2FA = required, allowed
+	if err := rt.cfg.Save(); err != nil {
+		rt.cfg.Server.Auth.Require2FA, rt.cfg.Server.Auth.Allow2FA = previousRequired, previousAllowed
+		http.Error(w, "Could not save Regular User MFA settings", http.StatusInternalServerError)
+		return
+	}
+	http.Redirect(w, r, rt.adminBase()+"/security/auth?saved=1", http.StatusSeeOther)
+}
+
+func (rt *Router) getUserMFAPolicyAPI(w http.ResponseWriter, _ *http.Request) {
+	respondJSON(w, http.StatusOK, map[string]any{"ok": true, "data": map[string]bool{"require_2fa": rt.cfg.Server.Auth.Require2FA, "allow_2fa": rt.cfg.Server.Auth.Allow2FA}})
+}
+
+func (rt *Router) patchUserMFAPolicyAPI(w http.ResponseWriter, r *http.Request) {
+	var policy struct {
+		Require2FA json.RawMessage `json:"require_2fa"`
+		Allow2FA   json.RawMessage `json:"allow_2fa"`
+	}
+	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&policy); err != nil || len(policy.Require2FA) == 0 && len(policy.Allow2FA) == 0 {
+		respondError(w, http.StatusBadRequest, "invalid Regular User MFA policy request")
+		return
+	}
+	var trailing any
+	if err := decoder.Decode(&trailing); err != io.EOF {
+		respondError(w, http.StatusBadRequest, "invalid Regular User MFA policy request")
+		return
+	}
+	required, allowed := rt.cfg.Server.Auth.Require2FA, rt.cfg.Server.Auth.Allow2FA
+	if len(policy.Require2FA) != 0 {
+		parsed, err := parseJSONBoolean(policy.Require2FA, required)
+		if err != nil {
+			respondError(w, http.StatusBadRequest, "require_2fa must be a boolean")
+			return
+		}
+		required = parsed
+	}
+	if len(policy.Allow2FA) != 0 {
+		parsed, err := parseJSONBoolean(policy.Allow2FA, allowed)
+		if err != nil {
+			respondError(w, http.StatusBadRequest, "allow_2fa must be a boolean")
+			return
+		}
+		allowed = parsed
+	}
+	if required && !allowed {
+		respondError(w, http.StatusUnprocessableEntity, "Regular User MFA must be allowed while it is required")
+		return
+	}
+	requiredOwner, requiredErr := rt.cfg.ConfigPathOwner([]string{"user", "auth", "require_2fa"})
+	allowedOwner, allowedErr := rt.cfg.ConfigPathOwner([]string{"user", "auth", "allow_2fa"})
+	if requiredErr != nil || allowedErr != nil {
+		respondError(w, http.StatusInternalServerError, "unable to read Regular User MFA settings ownership")
+		return
+	}
+	if requiredOwner != "server.yml" || allowedOwner != "server.yml" {
+		respondError(w, http.StatusForbidden, "Regular User MFA settings are controlled by another configuration file")
+		return
+	}
+	previousRequired, previousAllowed := rt.cfg.Server.Auth.Require2FA, rt.cfg.Server.Auth.Allow2FA
+	rt.cfg.Server.Auth.Require2FA, rt.cfg.Server.Auth.Allow2FA = required, allowed
+	if err := rt.cfg.Save(); err != nil {
+		rt.cfg.Server.Auth.Require2FA, rt.cfg.Server.Auth.Allow2FA = previousRequired, previousAllowed
+		respondError(w, http.StatusInternalServerError, "unable to save Regular User MFA policy")
+		return
+	}
+	respondJSON(w, http.StatusOK, map[string]any{"ok": true, "data": map[string]bool{"require_2fa": required, "allow_2fa": allowed}})
 }
 
 func (rt *Router) saveAdminMFAPolicy(w http.ResponseWriter, r *http.Request) {

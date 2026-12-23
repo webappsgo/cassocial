@@ -14,6 +14,7 @@ import (
 	"github.com/go-webauthn/webauthn/webauthn"
 	"github.com/skip2/go-qrcode"
 	"github.com/webappsgo/cassocial/src/server"
+	"github.com/webappsgo/cassocial/src/server/store"
 )
 
 type userMFARequest struct {
@@ -67,6 +68,10 @@ func (rt *Router) userMFAStatus(w http.ResponseWriter, r *http.Request) {
 
 func (rt *Router) startUserTOTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store, private")
+	if !rt.cfg.Server.Auth.Allow2FA {
+		rt.userMFAError(w, r, http.StatusForbidden, rt.userAccountMessage(r, "users.security.mfa_enrollment_disabled"))
+		return
+	}
 	userID, numericID, ok := rt.userMFAOwner(r)
 	if !ok {
 		rt.userMFAError(w, r, http.StatusUnauthorized, "authentication required")
@@ -125,6 +130,10 @@ func (rt *Router) startUserTOTP(w http.ResponseWriter, r *http.Request) {
 
 func (rt *Router) verifyUserTOTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store, private")
+	if !rt.cfg.Server.Auth.Allow2FA {
+		rt.userMFAError(w, r, http.StatusForbidden, rt.userAccountMessage(r, "users.security.mfa_enrollment_disabled"))
+		return
+	}
 	_, numericID, ok := rt.userMFAOwner(r)
 	if !ok {
 		rt.userMFAError(w, r, http.StatusUnauthorized, "authentication required")
@@ -212,18 +221,33 @@ func (rt *Router) disableUserTOTP(w http.ResponseWriter, r *http.Request) {
 			rt.userMFAError(w, r, http.StatusUnprocessableEntity, "TOTP code is invalid")
 			return
 		}
-	} else {
-		_, consumed, err := rt.db.ConsumeRecoveryKey("user", numericID, request.RecoveryKey, time.Now().UTC())
-		if err != nil || !consumed {
-			rt.userMFAError(w, r, http.StatusUnprocessableEntity, "recovery key is invalid")
-			return
-		}
 	}
-	if err := rt.db.DisableTOTP("user", numericID); err != nil {
+	required := rt.cfg != nil && rt.cfg.Server.Auth.Require2FA
+	err = rt.db.DisableUserTOTPWithPolicy(userID, request.RecoveryKey, request.RecoveryKey != "", required, rt.userMFAMethods(), time.Now().UTC())
+	if err == store.ErrMFARequired {
+		rt.userMFAError(w, r, http.StatusConflict, rt.userAccountMessage(r, "users.security.mfa_required"))
+		return
+	}
+	if err == store.ErrRecoveryKeyInvalid {
+		rt.userMFAError(w, r, http.StatusUnprocessableEntity, "recovery key is invalid")
+		return
+	}
+	if err == sql.ErrNoRows {
+		rt.userMFAError(w, r, http.StatusConflict, "two-factor authentication is not enabled")
+		return
+	}
+	if err != nil {
 		rt.userMFAError(w, r, http.StatusInternalServerError, "unable to disable two-factor authentication")
 		return
 	}
 	rt.userMFAAckResponse(w, r)
+}
+
+func (rt *Router) userMFAMethods() []string {
+	if rt.cfg == nil || len(rt.cfg.Server.Security.MFA.Methods) == 0 {
+		return []string{"totp", "passkey"}
+	}
+	return rt.cfg.Server.Security.MFA.Methods
 }
 
 func (rt *Router) userRecoveryStatus(w http.ResponseWriter, r *http.Request) {

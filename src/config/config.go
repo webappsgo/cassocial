@@ -569,6 +569,8 @@ type RegistrationConfig struct {
 type AuthConfig struct {
 	PasswordResetTTL  string           `yaml:"password_reset_ttl"`
 	PartialSessionTTL string           `yaml:"partial_session_ttl"`
+	Require2FA        bool             `yaml:"require_2fa"`
+	Allow2FA          bool             `yaml:"allow_2fa"`
 	OIDC              OIDCFamilyConfig `yaml:"oidc"`
 	LDAP              LDAPFamilyConfig `yaml:"ldap"`
 	SAML              SAMLFamilyConfig `yaml:"saml"`
@@ -1113,7 +1115,7 @@ type SecurityConfig struct {
 	Blocklists           BlocklistConfig       `yaml:"blocklists"`
 }
 
-// MFAConfig defines the administrator MFA enrollment policy.
+// MFAConfig defines the MFA methods allowed for account enrollment.
 type MFAConfig struct {
 	Enabled bool     `yaml:"enabled"`
 	Methods []string `yaml:"methods"`
@@ -2089,14 +2091,14 @@ func sqlServerSSLMode(encrypt, trustServerCertificate string) string {
 	if encrypt == "" {
 		return ""
 	}
-	enabled, err := strconv.ParseBool(encrypt)
+	enabled, err := ParseBool(encrypt, false)
 	if err != nil {
 		return ""
 	}
 	if !enabled {
 		return "disable"
 	}
-	trust, err := strconv.ParseBool(trustServerCertificate)
+	trust, err := ParseBool(trustServerCertificate, true)
 	if err == nil && !trust {
 		return "verify-full"
 	}
@@ -3782,6 +3784,9 @@ func (cfg *Config) Validate() error {
 	if err := cfg.Server.Security.MFA.Normalize(); err != nil {
 		return err
 	}
+	if cfg.Server.Auth.Require2FA && !cfg.Server.Auth.Allow2FA {
+		return fmt.Errorf("user.auth.allow_2fa must be true when user.auth.require_2fa is enabled")
+	}
 	if cfg.Server.Auth.PasswordResetTTL == "" {
 		cfg.Server.Auth.PasswordResetTTL = "1h"
 	}
@@ -4416,6 +4421,7 @@ func (cfg *Config) setDefaults() error {
 	if cfg.Server.Auth.PartialSessionTTL == "" {
 		cfg.Server.Auth.PartialSessionTTL = "5m"
 	}
+	cfg.Server.Auth.Allow2FA = true
 	if cfg.Data.CVE.Source == "" {
 		cfg.Data.CVE.Source = "https://services.nvd.nist.gov/rest/json/cves/2.0"
 	}

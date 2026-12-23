@@ -18,6 +18,8 @@ import (
 const mfaEnrollmentLifetime = 15 * time.Minute
 
 var ErrMFAEnrollmentNotAcknowledgable = errors.New("MFA enrollment cannot be acknowledged")
+var ErrMFARequired = errors.New("MFA_REQUIRED: the last allowed factor cannot be removed")
+var ErrRecoveryKeyInvalid = errors.New("recovery key is invalid")
 
 // TOTPSecret is a canonical encrypted TOTP credential.
 type TOTPSecret struct {
@@ -676,6 +678,128 @@ func (db *DB) DisableTOTP(userType, userID string) error {
 		}
 		return nil
 	})
+}
+
+// DisableUserTOTPWithPolicy consumes any recovery proof and removes TOTP while
+// holding the account row lock used by every user-factor removal.
+func (db *DB) DisableUserTOTPWithPolicy(userID, recoveryKey string, useRecoveryKey, required bool, methods []string, now time.Time) error {
+	if !validMFAOwner("user", userID) {
+		return errors.New("invalid MFA owner")
+	}
+	ownerIDArg, err := db.polymorphicAccountIDArg("user", userID)
+	if err != nil {
+		return err
+	}
+	usersTable := db.tableName("users")
+	totpTable := db.tableName("totp_secrets")
+	passkeysTable := db.tableName("passkeys")
+	recoveryTable := db.tableName("recovery_keys")
+	return db.writeFor(context.Background(), true, func(tx *sql.Tx) error {
+		if err := lockMFAUser(tx, db, usersTable, ownerIDArg); err != nil {
+			return err
+		}
+		var activeTOTP int
+		if err := tx.QueryRow(db.Rebind(fmt.Sprintf(`SELECT COUNT(*) FROM %s WHERE user_type = 'user' AND user_id = ? AND state = 'active'`, totpTable)), ownerIDArg).Scan(&activeTOTP); err != nil {
+			return err
+		}
+		if activeTOTP == 0 {
+			return sql.ErrNoRows
+		}
+		if required && containsMFAKind(methods, "totp") {
+			allowedFactor, err := activeAllowedMFAOtherThan(tx, db, ownerIDArg, methods, true, "")
+			if err != nil {
+				return err
+			}
+			if !allowedFactor {
+				return ErrMFARequired
+			}
+		}
+		if useRecoveryKey {
+			normalized := strings.ToLower(strings.TrimSpace(recoveryKey))
+			if !validRecoveryKey(normalized) {
+				return ErrRecoveryKeyInvalid
+			}
+			result, err := tx.Exec(db.Rebind(fmt.Sprintf(`UPDATE %s SET used_at = ? WHERE user_type = 'user' AND user_id = ? AND state = 'active' AND key_hash = ? AND used_at IS NULL`, recoveryTable)), now.UTC().Unix(), ownerIDArg, hashMFAValue(normalized))
+			if err != nil {
+				return err
+			}
+			if changed, err := result.RowsAffected(); err != nil {
+				return err
+			} else if changed != 1 {
+				return ErrRecoveryKeyInvalid
+			}
+		}
+		var activePasskeys int
+		if err := tx.QueryRow(db.Rebind(fmt.Sprintf(`SELECT COUNT(*) FROM %s WHERE user_type = 'user' AND user_id = ? AND state = 'active'`, passkeysTable)), ownerIDArg).Scan(&activePasskeys); err != nil {
+			return err
+		}
+		if activePasskeys == 0 {
+			if _, err := tx.Exec(db.Rebind(fmt.Sprintf(`DELETE FROM %s WHERE user_type = 'user' AND user_id = ?`, recoveryTable)), ownerIDArg); err != nil {
+				return err
+			}
+		}
+		_, err := tx.Exec(db.Rebind(fmt.Sprintf(`DELETE FROM %s WHERE user_type = 'user' AND user_id = ?`, totpTable)), ownerIDArg)
+		return err
+	})
+}
+
+func lockMFAUser(tx *sql.Tx, db *DB, usersTable string, ownerIDArg any) error {
+	if _, err := tx.Exec(db.Rebind(fmt.Sprintf(`UPDATE %s SET id = id WHERE id = ?`, usersTable)), ownerIDArg); err != nil {
+		return err
+	}
+	var count int
+	if err := tx.QueryRow(db.Rebind(fmt.Sprintf(`SELECT COUNT(*) FROM %s WHERE id = ?`, usersTable)), ownerIDArg).Scan(&count); err != nil {
+		return err
+	}
+	if count != 1 {
+		return sql.ErrNoRows
+	}
+	return nil
+}
+
+func containsMFAKind(methods []string, expected string) bool {
+	for _, method := range methods {
+		if method == expected {
+			return true
+		}
+	}
+	return false
+}
+
+func activeAllowedMFAOtherThan(tx *sql.Tx, db *DB, ownerIDArg any, methods []string, excludeTOTP bool, excludePasskeyID string) (bool, error) {
+	for _, method := range methods {
+		switch method {
+		case "totp":
+			if excludeTOTP {
+				continue
+			}
+			var count int
+			err := tx.QueryRow(db.Rebind(fmt.Sprintf(`SELECT COUNT(*) FROM %s WHERE user_type = 'user' AND user_id = ? AND state = 'active'`, db.tableName("totp_secrets"))), ownerIDArg).Scan(&count)
+			if err != nil {
+				return false, err
+			}
+			if count > 0 {
+				return true, nil
+			}
+		case "passkey":
+			query := fmt.Sprintf(`SELECT COUNT(*) FROM %s WHERE user_type = 'user' AND user_id = ? AND state = 'active'`, db.tableName("passkeys"))
+			args := []any{ownerIDArg}
+			if excludePasskeyID != "" {
+				query += ` AND id <> ?`
+				args = append(args, excludePasskeyID)
+			}
+			var count int
+			if err := tx.QueryRow(db.Rebind(query), args...).Scan(&count); err != nil {
+				return false, err
+			}
+			if count > 0 {
+				return true, nil
+			}
+		default:
+			return false, fmt.Errorf("unsupported MFA method %q", method)
+		}
+	}
+	return false, nil
 }
 
 // PrepareTOTPRecoveryAcknowledgement stages ten hashed keys and binds them to one pending TOTP credential.

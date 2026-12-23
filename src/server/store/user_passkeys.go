@@ -685,6 +685,47 @@ func (db *DB) DeleteUserPasskey(userID, passkeyID string) (bool, error) {
 	return db.DeletePasskey("user", userID, passkeyID)
 }
 
+// DeleteUserPasskeyWithPolicy serializes passkey removal with other factor
+// removals and retains one active factor accepted by the current policy.
+func (db *DB) DeleteUserPasskeyWithPolicy(userID, passkeyID string, required bool, methods []string) (bool, error) {
+	if !validMFAOwner("user", userID) || strings.TrimSpace(passkeyID) == "" {
+		return false, errors.New("invalid passkey owner or ID")
+	}
+	ownerIDArg, err := db.polymorphicAccountIDArg("user", userID)
+	if err != nil {
+		return false, err
+	}
+	usersTable := db.tableName("users")
+	passkeysTable := db.tableName("passkeys")
+	deleted := false
+	err = db.writeFor(context.Background(), true, func(tx *sql.Tx) error {
+		if err := lockMFAUser(tx, db, usersTable, ownerIDArg); err != nil {
+			return err
+		}
+		var active bool
+		if err := tx.QueryRow(db.Rebind(fmt.Sprintf(`SELECT EXISTS(SELECT 1 FROM %s WHERE id = ? AND user_type = 'user' AND user_id = ? AND state = 'active')`, passkeysTable)), passkeyID, ownerIDArg).Scan(&active); err != nil {
+			return err
+		}
+		if active && required && containsMFAKind(methods, "passkey") {
+			allowedFactor, err := activeAllowedMFAOtherThan(tx, db, ownerIDArg, methods, false, passkeyID)
+			if err != nil {
+				return err
+			}
+			if !allowedFactor {
+				return ErrMFARequired
+			}
+		}
+		result, err := tx.Exec(db.Rebind(fmt.Sprintf(`DELETE FROM %s WHERE id = ? AND user_type = 'user' AND user_id = ?`, passkeysTable)), passkeyID, ownerIDArg)
+		if err != nil {
+			return err
+		}
+		changed, err := result.RowsAffected()
+		deleted = changed == 1
+		return err
+	})
+	return deleted, err
+}
+
 // DeletePasskey removes a credential only when it belongs to the typed account.
 func (db *DB) DeletePasskey(userType, userID, passkeyID string) (bool, error) {
 	if userType != "user" && userType != "admin" {

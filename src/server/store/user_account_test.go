@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -313,6 +314,55 @@ func TestTypedAdminPasskeyLoginPersistence(t *testing.T) {
 	}
 	if _, err := db.ConsumePasskeyLoginChallenge(challengeID, now); !errors.Is(err, sql.ErrNoRows) {
 		t.Fatalf("replay admin passkey challenge error = %v; want no rows", err)
+	}
+}
+
+func TestUserFactorRemovalSerializesAndKeepsLastAllowedFactor(t *testing.T) {
+	db := newTestDB(t)
+	if err := db.EnsureUserAccountSchema(); err != nil {
+		t.Fatalf("ensure user account schema: %v", err)
+	}
+	userID := createAccountIDTestUser(t, db, "", "factor-race-user", "factor-race@example.invalid", "hash")
+	key := []byte(strings.Repeat("r", 32))
+	if _, err := db.StoreTOTPSecret("user", userID, "JBSWY3DPEHPK3PXP", "active", nil, key, time.Now().UTC()); err != nil {
+		t.Fatalf("store active TOTP: %v", err)
+	}
+	if _, err := db.ExecR(`INSERT INTO passkeys (id, credential_id, user_type, user_id, name, public_key, rp_id, credential_json, state, created_at) VALUES (?, ?, 'user', ?, ?, ?, ?, ?, 'active', ?)`, "factor-race-passkey", "factor-race-credential", userID, "Security key", "public-key", "example.invalid", `{}`, time.Now().UTC().Unix()); err != nil {
+		t.Fatalf("store active passkey: %v", err)
+	}
+	start := make(chan struct{})
+	results := make(chan error, 2)
+	var wait sync.WaitGroup
+	wait.Add(2)
+	go func() {
+		defer wait.Done()
+		<-start
+		results <- db.DisableUserTOTPWithPolicy(userID, "", false, true, []string{"totp", "passkey"}, time.Now().UTC())
+	}()
+	go func() {
+		defer wait.Done()
+		<-start
+		_, err := db.DeleteUserPasskeyWithPolicy(userID, "factor-race-passkey", true, []string{"totp", "passkey"})
+		results <- err
+	}()
+	close(start)
+	wait.Wait()
+	close(results)
+	succeeded, rejected := 0, 0
+	for err := range results {
+		if err == nil {
+			succeeded++
+		} else if errors.Is(err, ErrMFARequired) {
+			rejected++
+		} else {
+			t.Fatalf("factor removal failed unexpectedly: %v", err)
+		}
+	}
+	if succeeded != 1 || rejected != 1 {
+		t.Fatalf("concurrent factor removals succeeded=%d rejected=%d; want one each", succeeded, rejected)
+	}
+	if active, err := db.HasActiveMFAForMethods("user", userID, []string{"totp", "passkey"}); err != nil || !active {
+		t.Fatalf("account active MFA=%v err=%v after concurrent removals; want one allowed factor", active, err)
 	}
 }
 

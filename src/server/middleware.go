@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"net/http"
 	"strings"
 	"time"
@@ -48,6 +49,8 @@ type Middleware struct {
 	adminMFARequired    func() bool
 	adminMFAMethods     func() []string
 	adminMFASettingsURL func(string) string
+	userMFARequired     func() bool
+	userMFAMethods      func() []string
 }
 
 // SetAuthFailureRecorder records invalid, expired, and revoked bearer-token attempts.
@@ -76,6 +79,43 @@ func (m *Middleware) SetAdminMFAPolicy(required func() bool, methods func() []st
 	m.adminMFARequired, m.adminMFAMethods, m.adminMFASettingsURL = required, methods, settingsURL
 }
 
+// SetUserMFAPolicy supplies live Regular User MFA requirement and allowed methods.
+func (m *Middleware) SetUserMFAPolicy(required func() bool, methods func() []string) {
+	m.userMFARequired, m.userMFAMethods = required, methods
+}
+
+func (m *Middleware) requireUserMFA(w http.ResponseWriter, r *http.Request, userID string) bool {
+	if m.userMFARequired == nil || !m.userMFARequired() || allowedDuringMFAEnrollment(r) {
+		return true
+	}
+	methods := []string{"totp", "passkey"}
+	if m.userMFAMethods != nil {
+		methods = m.userMFAMethods()
+	}
+	enrolled, err := m.auth.db.HasActiveMFAForMethods("user", userID, methods)
+	if err != nil {
+		m.forbiddenResponse(w, "MFA_STATUS_UNAVAILABLE")
+		return false
+	}
+	if enrolled {
+		return true
+	}
+	if strings.HasPrefix(r.URL.Path, "/api/") {
+		m.mfaEnrollmentRequiredResponse(w, "/users/security")
+		return false
+	}
+	http.Redirect(w, r, "/users/security", http.StatusSeeOther)
+	return false
+}
+
+func allowedDuringMFAEnrollment(r *http.Request) bool {
+	path := strings.TrimSuffix(r.URL.Path, "/")
+	if strings.HasSuffix(path, "/users/security") || strings.HasSuffix(path, "/users/security/2fa") || strings.Contains(path, "/users/security/2fa/") || strings.HasSuffix(path, "/users/security/passkeys") || strings.Contains(path, "/users/security/passkeys/") || strings.HasSuffix(path, "/users/security/recovery") || strings.HasSuffix(path, "/users/security/recovery/regenerate") || strings.HasSuffix(path, "/users/security/recovery-keys/ack") || strings.HasSuffix(path, "/users/security/reauth/passkey/challenge") || strings.HasSuffix(path, "/users/reauthenticate") || strings.HasSuffix(path, "/users/reauthenticate/passkey/challenge") || strings.HasSuffix(path, "/users/logout") || strings.HasSuffix(path, "/server/auth/logout") {
+		return true
+	}
+	return false
+}
+
 func (m *Middleware) requireAdminMFA(w http.ResponseWriter, r *http.Request, adminID, username string) bool {
 	if m.adminMFARequired == nil || !m.adminMFARequired() || strings.Contains(r.URL.Path, "/profile/security") || strings.HasSuffix(r.URL.Path, "/logout") {
 		return true
@@ -93,7 +133,11 @@ func (m *Middleware) requireAdminMFA(w http.ResponseWriter, r *http.Request, adm
 		return true
 	}
 	if strings.HasPrefix(r.URL.Path, "/api/") {
-		m.forbiddenResponse(w, "MFA_ENROLLMENT_REQUIRED")
+		securityURL := "/server/security"
+		if m.adminMFASettingsURL != nil {
+			securityURL = m.adminMFASettingsURL(username)
+		}
+		m.mfaEnrollmentRequiredResponse(w, securityURL)
 		return false
 	}
 	if m.adminMFASettingsURL != nil {
@@ -102,6 +146,12 @@ func (m *Middleware) requireAdminMFA(w http.ResponseWriter, r *http.Request, adm
 	}
 	m.forbiddenResponse(w, "MFA_ENROLLMENT_REQUIRED")
 	return false
+}
+
+func (m *Middleware) mfaEnrollmentRequiredResponse(w http.ResponseWriter, securityURL string) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusForbidden)
+	_, _ = fmt.Fprintf(w, `{"error":"MFA_ENROLLMENT_REQUIRED","security_url":%q}`, securityURL)
 }
 
 func (m *Middleware) BrowserSessionOwner(sessionID, ownerType string) (string, bool) {
@@ -129,6 +179,9 @@ func (m *Middleware) RequireUserSession(next http.Handler) http.Handler {
 			return
 		}
 		if m.requirePasswordChange(w, r, "user", session.UserID) {
+			return
+		}
+		if !m.requireUserMFA(w, r, session.UserID) {
 			return
 		}
 		next.ServeHTTP(w, r.WithContext(sessionContext(r.Context(), session, user.Role)))
@@ -201,6 +254,9 @@ func (m *Middleware) OptionalUserSession(next http.Handler) http.Handler {
 		user, err := m.auth.GetUserByID(session.UserID)
 		if err != nil || !user.IsActive() {
 			next.ServeHTTP(w, r)
+			return
+		}
+		if !m.requireUserMFA(w, r, session.UserID) {
 			return
 		}
 		next.ServeHTTP(w, r.WithContext(sessionContext(r.Context(), session, user.Role)))
@@ -416,6 +472,9 @@ func (m *Middleware) RequireAuth(next http.Handler) http.Handler {
 			if m.requirePasswordChange(w, r, "user", claims.UserID) {
 				return
 			}
+			if !m.requireUserMFA(w, r, claims.UserID) {
+				return
+			}
 			m.recordUserAPIRequest(r, claims.UserID)
 			next.ServeHTTP(w, r.WithContext(ctx))
 			return
@@ -433,6 +492,9 @@ func (m *Middleware) RequireAuth(next http.Handler) http.Handler {
 			return
 		}
 		if m.requirePasswordChange(w, r, "user", claims.UserID) {
+			return
+		}
+		if !m.requireUserMFA(w, r, claims.UserID) {
 			return
 		}
 
@@ -595,6 +657,9 @@ func (m *Middleware) OptionalAuth(next http.Handler) http.Handler {
 				ctx = context.WithValue(ctx, ContextKeyClaims, claims)
 				ctx = context.WithValue(ctx, ContextKeyTokenScope, scope)
 				r = r.WithContext(ctx)
+				if !m.requireUserMFA(w, r, claims.UserID) {
+					return
+				}
 			}
 			next.ServeHTTP(w, r)
 			return
@@ -613,6 +678,9 @@ func (m *Middleware) OptionalAuth(next http.Handler) http.Handler {
 		ctx = context.WithValue(ctx, ContextKeyUsername, claims.Username)
 		ctx = context.WithValue(ctx, ContextKeyRole, claims.Role)
 		ctx = context.WithValue(ctx, ContextKeyClaims, claims)
+		if claims.AccountKind() == "user" && !m.requireUserMFA(w, r.WithContext(ctx), claims.UserID) {
+			return
+		}
 
 		// Call next handler with enriched context
 		next.ServeHTTP(w, r.WithContext(ctx))

@@ -224,6 +224,8 @@ func (cfg *Config) MarshalCommented() ([]byte, error) {
 		field("password_reset_ttl", "Single-use password reset link lifetime", cfg.Server.Auth.PasswordResetTTL),
 		field("auth", "Authentication settings shared by account login flows", mapping(
 			field("partial_session_ttl", "Mid-login second-factor handoff lifetime", cfg.Server.Auth.PartialSessionTTL),
+			field("require_2fa", "Require an allowed second factor for Regular Users", cfg.Server.Auth.Require2FA),
+			field("allow_2fa", "Allow Regular Users to enroll second factors", cfg.Server.Auth.Allow2FA),
 		)),
 	))...)
 	root.Content = append(root.Content, field("security", "Security report retention policy", mapping(
@@ -652,6 +654,11 @@ func (cfg *Config) MarshalAccountsCommented() ([]byte, error) {
 	)))
 	root.Content = append(root.Content, field("user", "Regular User account policy", mapping(
 		field("password_reset_ttl", "Single-use password reset link lifetime", cfg.Server.Auth.PasswordResetTTL),
+		field("auth", "Regular User two-factor policy", mapping(
+			field("partial_session_ttl", "Mid-login second-factor handoff lifetime", cfg.Server.Auth.PartialSessionTTL),
+			field("require_2fa", "Require an allowed second factor for Regular Users", cfg.Server.Auth.Require2FA),
+			field("allow_2fa", "Allow Regular Users to enroll second factors", cfg.Server.Auth.Allow2FA),
+		)),
 	))...)
 	var buf bytes.Buffer
 	enc := yaml.NewEncoder(&buf)

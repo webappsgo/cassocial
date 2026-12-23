@@ -860,6 +860,8 @@ type BaseTemplateData struct {
 	AdminMFAEnabled           bool
 	AdminMFATOTPEnabled       bool
 	AdminMFAPasskeyEnabled    bool
+	UserMFARequired           bool
+	UserMFAAllowed            bool
 	Body                      string
 	TrackingScript            template.HTML
 	TrackingNoscript          template.HTML

@@ -701,6 +701,28 @@ func TestApplySQLServerConnectionParsesURLAndNativeForms(t *testing.T) {
 	}
 }
 
+func TestSQLServerSSLModeUsesSharedBooleanParser(t *testing.T) {
+	tests := []struct {
+		name    string
+		encrypt string
+		trust   string
+		want    string
+	}{
+		{name: "affirmative encryption and no trust override", encrypt: "yes", trust: "no", want: "verify-full"},
+		{name: "encryption disabled", encrypt: "off", trust: "no", want: "disable"},
+		{name: "empty trust preserves required mode", encrypt: "true", want: "require"},
+		{name: "invalid trust preserves required mode", encrypt: "true", trust: "unknown", want: "require"},
+		{name: "invalid encryption is rejected", encrypt: "unknown", trust: "false", want: ""},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			if got := sqlServerSSLMode(test.encrypt, test.trust); got != test.want {
+				t.Errorf("sqlServerSSLMode(%q, %q) = %q, want %q", test.encrypt, test.trust, got, test.want)
+			}
+		})
+	}
+}
+
 func TestSeedSeparateDatabaseEnvironmentSupportsMSSQL(t *testing.T) {
 	for _, name := range []string{"DB_TYPE", "DATABASE_DRIVER", "DB_HOST", "DB_PORT", "DB_NAME", "DB_USER", "DB_PASSWORD", "DB_TOKEN"} {
 		t.Setenv(name, "")
@@ -2838,6 +2860,8 @@ user:
   password_reset_ttl: 45m
   auth:
     partial_session_ttl: 9m
+    require_2fa: false
+    allow_2fa: false
 security:
   reports:
     retention_days: 40
@@ -2862,6 +2886,9 @@ notify:
 	}
 	if cfg.Server.Auth.PartialSessionTTL != "9m" {
 		t.Errorf("partial-session TTL = %q, want canonical 9m", cfg.Server.Auth.PartialSessionTTL)
+	}
+	if cfg.Server.Auth.Require2FA || cfg.Server.Auth.Allow2FA {
+		t.Errorf("Regular User MFA policy = required %v, allowed %v; want false, false", cfg.Server.Auth.Require2FA, cfg.Server.Auth.Allow2FA)
 	}
 	if cfg.Server.Security.Reports.RetentionDays != 40 {
 		t.Errorf("report retention = %d, want canonical 40", cfg.Server.Security.Reports.RetentionDays)
@@ -3469,6 +3496,18 @@ func TestMFAConfigDefaultsAndRejectsInvalidMethods(t *testing.T) {
 	}
 }
 
+func TestValidateRejectsRequiredRegularUserMFAWhenEnrollmentIsDisabled(t *testing.T) {
+	cfg := &Config{}
+	if err := cfg.setDefaults(); err != nil {
+		t.Fatalf("setDefaults: %v", err)
+	}
+	cfg.Server.Auth.Require2FA = true
+	cfg.Server.Auth.Allow2FA = false
+	if err := cfg.Validate(); err == nil || !strings.Contains(err.Error(), "user.auth.allow_2fa") {
+		t.Fatalf("Validate() error = %v; want conflicting Regular User MFA policy error", err)
+	}
+}
+
 func TestMFAConfigAppearsInCommentedServerYAML(t *testing.T) {
 	cfg := &Config{}
 	if err := cfg.setDefaults(); err != nil {
@@ -3482,6 +3521,9 @@ func TestMFAConfigAppearsInCommentedServerYAML(t *testing.T) {
 		if !strings.Contains(string(data), want) {
 			t.Errorf("commented server YAML missing %q", want)
 		}
+	}
+	if !cfg.Server.Auth.Allow2FA || cfg.Server.Auth.Require2FA || !strings.Contains(string(data), "allow_2fa: true") || !strings.Contains(string(data), "require_2fa: false") {
+		t.Fatalf("default Regular User MFA policy = required %v, allowed %v; serialized config=%s", cfg.Server.Auth.Require2FA, cfg.Server.Auth.Allow2FA, data)
 	}
 }
 

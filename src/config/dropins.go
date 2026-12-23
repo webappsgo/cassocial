@@ -41,6 +41,8 @@ var canonicalPathMigrations = []configPathMigration{
 	{legacy: []string{"auth", "password_reset_ttl"}, canonical: []string{"user", "password_reset_ttl"}},
 	{legacy: []string{"server", "auth", "partial_session_ttl"}, canonical: []string{"user", "auth", "partial_session_ttl"}},
 	{legacy: []string{"auth", "partial_session_ttl"}, canonical: []string{"user", "auth", "partial_session_ttl"}},
+	{legacy: []string{"server", "auth", "require_2fa"}, canonical: []string{"user", "auth", "require_2fa"}},
+	{legacy: []string{"server", "auth", "allow_2fa"}, canonical: []string{"user", "auth", "allow_2fa"}},
 	{legacy: []string{"server", "security", "reports", "retention_days"}, canonical: []string{"security", "reports", "retention_days"}},
 	{legacy: []string{"server", "notifications", "email", "smtp", "host"}, canonical: []string{"notify", "email", "smtp_host"}},
 	{legacy: []string{"server", "notifications", "email", "smtp", "port"}, canonical: []string{"notify", "email", "smtp_port"}},

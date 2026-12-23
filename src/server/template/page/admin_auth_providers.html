@@ -14,6 +14,14 @@
     <button class="btn btn-secondary" type="submit">{{t "admin.auth_providers.save_mfa"}}</button>
   </form>
 </section>
+<section class="section-card"><h2>{{t "admin.auth_providers.user_mfa_heading"}}</h2>
+  <form method="post" action="{{.AdminBase}}/security/auth/user-mfa">
+    <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+    <label><input type="checkbox" name="user_allowed" value="true"{{if .UserMFAAllowed}} checked{{end}}> {{t "admin.auth_providers.user_mfa_allowed"}}</label>
+    <label><input type="checkbox" name="user_required" value="true"{{if .UserMFARequired}} checked{{end}}> {{t "admin.auth_providers.user_mfa_required"}}</label>
+    <button class="btn btn-secondary" type="submit">{{t "admin.auth_providers.save_mfa"}}</button>
+  </form>
+</section>
 <section class="section-card"><h2>{{t "admin.auth_providers.families"}}</h2>
   <ul class="stack">
     <li><a href="{{.AdminBase}}/security/auth/oidc">OIDC</a> — {{if .AuthOIDCEnabled}}{{t "admin.auth_providers.enabled"}}{{else}}{{t "admin.auth_providers.disabled"}}{{end}}</li>

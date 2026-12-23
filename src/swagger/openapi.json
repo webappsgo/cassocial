@@ -10102,6 +10102,128 @@
         ]
       }
     },
+    "/server/{admin_path}/security/auth/user-mfa": {
+      "get": {
+        "summary": "GET /server/{admin_path}/security/auth/user-mfa",
+        "description": "API operation registered by the server router.",
+        "operationId": "getServerByAdminPathSecurityAuthUserMfa",
+        "tags": [
+          "server"
+        ],
+        "parameters": [
+          {
+            "name": "admin_path",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Operation completed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Resource not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
+      },
+      "patch": {
+        "summary": "PATCH /server/{admin_path}/security/auth/user-mfa",
+        "description": "API operation registered by the server router.",
+        "operationId": "patchServerByAdminPathSecurityAuthUserMfa",
+        "tags": [
+          "server"
+        ],
+        "parameters": [
+          {
+            "name": "admin_path",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Operation completed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Resource not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
+      }
+    },
     "/server/{admin_path}/security/auth/{family}": {
       "get": {
         "summary": "GET /server/{admin_path}/security/auth/{family}",

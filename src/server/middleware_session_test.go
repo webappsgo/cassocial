@@ -200,6 +200,24 @@ func TestOptionalUserSessionKeepsAnonymousAndAddsOwner(t *testing.T) {
 	}
 }
 
+func TestOptionalUserSessionEnforcesRequiredMFAOnPublicPages(t *testing.T) {
+	middleware, auth := persistentMiddlewareForTest(t)
+	middleware.SetUserMFAPolicy(func() bool { return true }, func() []string { return []string{"totp", "passkey"} })
+	user := registerTestUser(t, auth, "optional-mfa-user", "optional-mfa@cassocial.invalid", "ValidPass1!")
+	session, err := middleware.sessions.CreateSession(user.ID, user.Username, user.Role, "127.0.0.1", "test")
+	if err != nil {
+		t.Fatalf("CreateSession: %v", err)
+	}
+	request := httptest.NewRequest(http.MethodGet, "/profile", nil)
+	request.AddCookie(&http.Cookie{Name: "user_session", Value: session.CookieToken})
+	called := false
+	response := httptest.NewRecorder()
+	middleware.OptionalUserSession(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { called = true })).ServeHTTP(response, request)
+	if called || response.Code != http.StatusSeeOther || response.Header().Get("Location") != "/users/security" {
+		t.Fatalf("public session request called=%v status=%d location=%q", called, response.Code, response.Header().Get("Location"))
+	}
+}
+
 func TestDestroyTypedSessionKeepsOtherAccountType(t *testing.T) {
 	middleware, _ := persistentMiddlewareForTest(t)
 	adminSession, err := middleware.sessions.CreateAdminSession("admin-id", "admin", "admin", "127.0.0.1", "test")

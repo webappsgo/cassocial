@@ -62,6 +62,25 @@ func TestRevokeUserPasskeyRequiresCurrentPasswordAndOwner(t *testing.T) {
 	}
 }
 
+func TestRequiredUserMFAProtectsLastAllowedPasskey(t *testing.T) {
+	_, db := newTestProfileHandlers(t)
+	userID := createTestUser(t, db, "last-factor-user", "last-factor@example.invalid")
+	if _, err := db.ExecR(`INSERT INTO passkeys (id, user_id, name, credential_id, public_key, credential_json) VALUES (?, ?, ?, ?, ?, ?)`, "last-factor-passkey", userID, "Security key", "last-factor-credential", "public-key", `{"id":"last-factor-credential"}`); err != nil {
+		t.Fatalf("insert passkey: %v", err)
+	}
+	deleted, err := db.DeleteUserPasskeyWithPolicy(userID, "last-factor-passkey", true, []string{"totp", "passkey"})
+	if err != store.ErrMFARequired || deleted {
+		t.Fatalf("last allowed passkey removal deleted=%v err=%v; want MFA_REQUIRED", deleted, err)
+	}
+	if _, err := db.ExecR(`INSERT INTO passkeys (id, user_id, name, credential_id, public_key, credential_json) VALUES (?, ?, ?, ?, ?, ?)`, "backup-factor-passkey", userID, "Backup key", "backup-factor-credential", "public-key", `{"id":"backup-factor-credential"}`); err != nil {
+		t.Fatalf("insert backup passkey: %v", err)
+	}
+	deleted, err = db.DeleteUserPasskeyWithPolicy(userID, "last-factor-passkey", true, []string{"totp", "passkey"})
+	if err != nil || !deleted {
+		t.Fatalf("passkey removal with an alternative factor deleted=%v err=%v", deleted, err)
+	}
+}
+
 func TestUserPasskeyChallengeIsSingleUseAndOwnerBound(t *testing.T) {
 	_, db := newTestProfileHandlers(t)
 	ownerID := createTestUser(t, db, "passkey-challenge-owner", "passkey-challenge-owner@example.invalid")

@@ -652,6 +652,15 @@ func NewRouterWithSetupToken(db *store.DB, authService *Auth, cfg *config.Config
 			return "/server/" + routeSegment(cfg.Server.AdminPath, "administration") + "/" + url.PathEscape(username) + "/profile/security"
 		},
 	)
+	middleware.SetUserMFAPolicy(
+		func() bool { return cfg.Server.Auth.Require2FA },
+		func() []string {
+			if len(cfg.Server.Security.MFA.Methods) == 0 {
+				return []string{"totp", "passkey"}
+			}
+			return cfg.Server.Security.MFA.Methods
+		},
+	)
 	logger, err := server.NewLogger(cfg.LogDir, cfg.Logging.Format)
 	if err != nil {
 		panic("initialize application logger: " + err.Error())
@@ -1523,6 +1532,8 @@ func (rt *Router) SetupRoutes() http.Handler {
 		rt.h("GET "+prefix+"/security/auth", rt.middleware.RequireAdmin(http.HandlerFunc(rt.authProvidersAPI)))
 		rt.h("GET "+prefix+"/security/auth/mfa", rt.middleware.RequireAdmin(http.HandlerFunc(rt.getAdminMFAPolicyAPI)))
 		rt.h("PATCH "+prefix+"/security/auth/mfa", rt.middleware.RequireAdmin(http.HandlerFunc(rt.patchAdminMFAPolicyAPI)))
+		rt.h("GET "+prefix+"/security/auth/user-mfa", rt.middleware.RequireAdmin(http.HandlerFunc(rt.getUserMFAPolicyAPI)))
+		rt.h("PATCH "+prefix+"/security/auth/user-mfa", rt.middleware.RequireAdmin(http.HandlerFunc(rt.patchUserMFAPolicyAPI)))
 		rt.h("GET "+prefix+"/security/auth/{family}", rt.middleware.RequireAdmin(http.HandlerFunc(rt.authProvidersAPI)))
 		rt.h("GET "+prefix+"/security/auth/{family}/{provider}", rt.middleware.RequireAdmin(http.HandlerFunc(rt.authProvidersAPI)))
 		rt.h("POST "+prefix+"/security/auth/{family}", rt.middleware.RequireAdmin(http.HandlerFunc(rt.authProvidersAPI)))
@@ -1704,6 +1715,7 @@ func (rt *Router) SetupRoutes() http.Handler {
 	rt.h("GET "+authAdminWeb+"/{family}/{provider}", rt.middleware.RequireAdminSession(http.HandlerFunc(rt.serveAdminAuthProviders)))
 	rt.h("POST "+authAdminWeb+"/family", rt.middleware.RequireAdminSession(http.HandlerFunc(rt.saveAdminAuthFamily)))
 	rt.h("POST "+authAdminWeb+"/mfa", rt.middleware.RequireAdminSession(http.HandlerFunc(rt.saveAdminMFAPolicy)))
+	rt.h("POST "+authAdminWeb+"/user-mfa", rt.middleware.RequireAdminSession(http.HandlerFunc(rt.saveUserMFAPolicy)))
 	rt.h("POST "+authAdminWeb+"/{family}/new", rt.middleware.RequireAdminSession(http.HandlerFunc(rt.saveAdminAuthProvider)))
 	rt.h("POST "+authAdminWeb+"/{family}/{provider}", rt.middleware.RequireAdminSession(http.HandlerFunc(rt.saveAdminAuthProvider)))
 	rt.h("POST "+authAdminWeb+"/{family}/{provider}/test", rt.middleware.RequireAdminSession(http.HandlerFunc(rt.testAdminAuthProvider)))
