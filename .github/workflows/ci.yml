@@ -62,7 +62,7 @@ jobs:
     runs-on: ubuntu-26.04
     container:
       image: casjaysdev/go:latest
-      options: "--user 0:0"
+      options: "--user 0:0 --dns 127.0.0.11"
     services:
       sqlserver:
         image: mcr.microsoft.com/mssql/server:2022-latest
@@ -72,6 +72,7 @@ jobs:
           MSSQL_SA_PASSWORD: CassocialA${{ github.run_id }}z9
     env:
       CGO_ENABLED: "0"
+      CASSOCIAL_TEST_SQLSERVER_URL: sqlserver://sa:CassocialA${{ github.run_id }}z9@sqlserver:1433?database=master&encrypt=disable
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
       - name: Prepare canonical Go cache directories
@@ -85,15 +86,6 @@ jobs:
           restore-keys: go-${{ runner.os }}-
       - name: Run tests with coverage
         run: |
-          # shellcheck disable=SC2016
-          sqlserver_container="$(docker ps --format '{{.ID}} {{.Names}}' | awk 'index($2, "mcrmicrosoftcommssqlserver2022latest") > 0 { print $1; exit }')"
-          if [ -z "$sqlserver_container" ]; then
-            docker ps -a --format '{{.Names}} {{.Image}}' | awk 'tolower($0) ~ /mssql|sqlserver/ { print "SQL Server candidate: " $0 }'
-            echo "::error::SQL Server service container was not found"
-            exit 1
-          fi
-          sqlserver_ip="$(docker inspect --format '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' "$sqlserver_container")"
-          export CASSOCIAL_TEST_SQLSERVER_URL="sqlserver://sa:CassocialA${{ github.run_id }}z9@${sqlserver_ip}:1433?database=master&encrypt=disable"
           RUNS_DIR="$PROJECT_TMP_DIR/runs"
           mkdir -p "$RUNS_DIR"
           RUN_DIR="$RUNS_DIR/${{ github.run_id }}-${{ github.run_attempt }}"
