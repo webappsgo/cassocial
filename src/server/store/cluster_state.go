@@ -64,15 +64,27 @@ func clusterStateUpsertSQL(driver string) string {
 // GetClusterState returns one node-owned value or the global value when nodeID is empty.
 func (db *DB) GetClusterState(key, nodeID string) (*ClusterState, error) {
 	state := &ClusterState{}
-	err := db.QueryRowR(`
+	err := scanClusterState(db, db.QueryRowR(`
 		SELECT key, node_id, value, updated_at
 		FROM srv_cluster_state
 		WHERE key = ? AND node_id = ?
-	`, key, nodeID).Scan(&state.Key, &state.NodeID, &state.Value, &state.UpdatedAt)
+	`, key, nodeID), state)
 	if err != nil {
 		return nil, err
 	}
 	return state, nil
+}
+
+func scanClusterState(db *DB, scanner interface{ Scan(...any) error }, state *ClusterState) error {
+	if db.Driver == "sqlserver" {
+		var value string
+		if err := scanner.Scan(&state.Key, &state.NodeID, &value, &state.UpdatedAt); err != nil {
+			return err
+		}
+		state.Value = json.RawMessage(value)
+		return nil
+	}
+	return scanner.Scan(&state.Key, &state.NodeID, &state.Value, &state.UpdatedAt)
 }
 
 // ListClusterState returns all values owned by a node in key order.
@@ -90,7 +102,7 @@ func (db *DB) ListClusterState(nodeID string) ([]ClusterState, error) {
 	states := make([]ClusterState, 0)
 	for rows.Next() {
 		var state ClusterState
-		if err := rows.Scan(&state.Key, &state.NodeID, &state.Value, &state.UpdatedAt); err != nil {
+		if err := scanClusterState(db, rows, &state); err != nil {
 			return nil, err
 		}
 		states = append(states, state)

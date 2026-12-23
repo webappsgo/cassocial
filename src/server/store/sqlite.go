@@ -829,6 +829,9 @@ func sqlTableOperands(query string) ([]string, []sqlEdit) {
 		if k == "UPDATE" && i > 0 && (strings.EqualFold(ts[i-1].text, "BEFORE") || strings.EqualFold(ts[i-1].text, "AFTER") || strings.EqualFold(ts[i-1].text, "OF")) {
 			continue
 		}
+		if k == "UPDATE" && i > 0 && strings.EqualFold(ts[i-1].text, "THEN") {
+			continue
+		}
 		if k == "ON" {
 			createTableTarget := false
 			indexOrTriggerKeyword := false

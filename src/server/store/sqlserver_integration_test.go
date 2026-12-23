@@ -3,10 +3,12 @@ package store
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"fmt"
 	"net/url"
 	"os"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -177,6 +179,66 @@ func TestSQLServerIntegrationSchemaAccountsAndProfiles(t *testing.T) {
 		if entry.Value != shared[entry.Key] {
 			t.Fatalf("SQL Server shared setting %q = %q, want %q", entry.Key, entry.Value, shared[entry.Key])
 		}
+	}
+	globalState := ClusterState{Key: "cluster.integration", Value: json.RawMessage(`{"revision":1}`)}
+	if err := db.SetClusterState(ctx, globalState); err != nil {
+		t.Fatalf("insert SQL Server global cluster state: %v", err)
+	}
+	globalState.Value = json.RawMessage(`{"revision":2}`)
+	if err := db.SetClusterState(ctx, globalState); err != nil {
+		t.Fatalf("update SQL Server global cluster state: %v", err)
+	}
+	nodeState := ClusterState{Key: globalState.Key, NodeID: "node-sqlserver-test", Value: json.RawMessage(`{"revision":3}`)}
+	if err := db.SetClusterState(ctx, nodeState); err != nil {
+		t.Fatalf("insert SQL Server node-owned cluster state: %v", err)
+	}
+	for _, expected := range []ClusterState{globalState, nodeState} {
+		actual, err := db.GetClusterState(expected.Key, expected.NodeID)
+		if err != nil || actual.NodeID != expected.NodeID || string(actual.Value) != string(expected.Value) {
+			t.Fatalf("read SQL Server cluster state for node %q: state=%#v error=%v", expected.NodeID, actual, err)
+		}
+		if actual.UpdatedAt.IsZero() {
+			t.Fatalf("SQL Server cluster state for node %q has no update timestamp", expected.NodeID)
+		}
+	}
+	nodeStates, err := db.ListClusterState(nodeState.NodeID)
+	if err != nil || len(nodeStates) != 1 || nodeStates[0].Key != nodeState.Key || string(nodeStates[0].Value) != string(nodeState.Value) {
+		t.Fatalf("list SQL Server node-owned state: states=%#v error=%v", nodeStates, err)
+	}
+	const concurrentWriters = 12
+	startWrites := make(chan struct{})
+	writeErrors := make(chan error, concurrentWriters)
+	var writeGroup sync.WaitGroup
+	for writer := range concurrentWriters {
+		writeGroup.Add(1)
+		go func(writer int) {
+			defer writeGroup.Done()
+			<-startWrites
+			state := ClusterState{
+				Key:    "cluster.concurrent",
+				NodeID: "node-sqlserver-race",
+				Value:  json.RawMessage(fmt.Sprintf(`{"writer":%d}`, writer)),
+			}
+			if err := db.SetClusterState(ctx, state); err != nil {
+				writeErrors <- fmt.Errorf("writer %d: %w", writer, err)
+			}
+		}(writer)
+	}
+	close(startWrites)
+	writeGroup.Wait()
+	close(writeErrors)
+	for err := range writeErrors {
+		t.Errorf("concurrent SQL Server cluster-state upsert failed: %v", err)
+	}
+	concurrentState, err := db.GetClusterState("cluster.concurrent", "node-sqlserver-race")
+	if err != nil {
+		t.Fatalf("read concurrent SQL Server cluster state: %v", err)
+	}
+	var concurrentValue struct {
+		Writer int `json:"writer"`
+	}
+	if err := json.Unmarshal(concurrentState.Value, &concurrentValue); err != nil || concurrentValue.Writer < 0 || concurrentValue.Writer >= concurrentWriters {
+		t.Fatalf("concurrent SQL Server cluster state value %q is invalid (error: %v)", concurrentState.Value, err)
 	}
 	roles, err := db.ListServerRoles()
 	if err != nil {

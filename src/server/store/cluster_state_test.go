@@ -16,3 +16,11 @@ func TestSQLServerClusterStateUpsertUsesLockedMerge(t *testing.T) {
 		t.Fatalf("SQL Server cluster-state upsert contains another dialect: %q", statement)
 	}
 }
+
+func TestSQLServerClusterStateRebindPreservesMergeUpdateAction(t *testing.T) {
+	db := &DB{Driver: "sqlserver"}
+	statement := db.Rebind(clusterStateUpsertSQL("sqlserver"))
+	if !strings.Contains(statement, "WHEN MATCHED THEN UPDATE SET value = source.value") {
+		t.Fatalf("SQL Server cluster-state rebind changed the MERGE update action: %q", statement)
+	}
+}
