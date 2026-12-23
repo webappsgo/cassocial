@@ -1,31 +1,134 @@
-<!DOCTYPE html>
-<html lang="en" data-theme="dark">
+{{define "base"}}<!DOCTYPE html>
+<html lang="{{.Lang}}" dir="{{.Direction}}" class="theme-{{.Theme}}" data-theme="{{.Theme}}">
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="build-stamp" content="{{buildStamp}}">
+  <link rel="manifest" href="/manifest.json">
+  <link rel="apple-touch-icon" href="{{asset "icons/icon-180.png"}}">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="{{.SiteName}}">
   <meta name="theme-color" content="#282a36" media="(prefers-color-scheme: dark)">
   <meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
   {{if .MetaTitle}}<title>{{.MetaTitle}} | {{.SiteName}}</title>{{else}}<title>{{.SiteName}}</title>{{end}}
   {{if .MetaDescription}}<meta name="description" content="{{.MetaDescription}}">{{end}}
+  {{if .MetaRobots}}<meta name="robots" content="{{.MetaRobots}}">{{end}}
   {{if .OgImageURL}}<meta property="og:image" content="{{.OgImageURL}}">{{end}}
   <meta property="og:type" content="website">
   <meta property="og:site_name" content="{{.SiteName}}">
-  <link rel="stylesheet" href="/static/css/main.css">
-  <link rel="stylesheet" href="/static/css/themes.css">
-  <link rel="icon" href="/static/images/logo.svg" type="image/svg+xml">
-  <script src="/static/js/theme-init.js"></script>
+  <link rel="stylesheet" href="{{asset "css/common.css"}}">
+  <link rel="stylesheet" href="{{.RuntimeCSSURL}}">
+  <link rel="stylesheet" href="{{asset "css/components.css"}}">
+  <link rel="stylesheet" href="{{asset "css/public.css"}}">
+  {{range .ExtraStyles}}<link rel="stylesheet" href="{{.}}">{{end}}
+  <link rel="icon" href="{{asset "images/logo.svg"}}" type="image/svg+xml">
+  {{.TrackingScript}}
+  {{range .ExtraScripts}}<script defer src="{{.}}"></script>{{end}}
 </head>
 <body>
-  <a href="#main-content" class="skip-link">Skip to main content</a>
+  <a href="#main-content" class="skip-link">{{t "a11y.skip_to_content"}}</a>
+  <a href="#navigation" class="skip-link">{{t "a11y.skip_to_navigation"}}</a>
+  {{range .ActiveAnnouncements}}
+  <div class="site-banner site-banner-{{.Type}}" role="{{if or (eq .Type "warning") (eq .Type "error")}}alert{{else}}status{{end}}" data-announcement-id="{{.ID}}">
+    <strong>{{.Title}}</strong><span class="site-banner-text">{{.Message}}</span>
+    {{if .Dismissible}}<form method="post" action="/server/announcements/dismiss" class="site-banner-dismiss"><input type="hidden" name="csrf_token" value="{{$.CSRFToken}}"><input type="hidden" name="id" value="{{.ID}}"><button type="submit" class="site-banner-close" aria-label="{{t "action.dismiss"}}">&times;</button></form>{{end}}
+  </div>
+  {{end}}
+  {{if and .IsAdmin .UpdateNotice}}
+  <div class="site-banner site-banner-info" role="status" data-update-version="{{.UpdateNotice.ID}}">
+    <strong>{{.UpdateNotice.Title}}</strong><span class="site-banner-text">{{.UpdateNotice.Message}}</span>
+    <form method="post" action="{{.UpdateNoticeDismissURL}}" class="site-banner-dismiss">
+      <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+      <button type="submit" class="site-banner-close" aria-label="{{t "action.dismiss"}}">&times;</button>
+    </form>
+  </div>
+  {{end}}
+  <!-- Update labels are translated server-side; client code reads these data attributes. -->
+  <div class="banner-dock" id="banner-dock" aria-live="polite" data-update-available="{{t "update.available"}}" data-update-now="{{t "update.now"}}" data-update-later="{{t "update.later"}}">
+  {{if and .ShowConsentBanner (not .PreferencesPage)}}
+  <aside id="cookie-consent" class="cookie-banner" aria-labelledby="cookie-banner-heading">
+    <div class="cookie-banner-content">
+      <div class="cookie-message">
+        <h2 id="cookie-banner-heading">{{t "preferences.title"}}</h2>
+        <p>{{.ConsentMessage}}</p>
+        {{if .ShowConsentPreferences}}<a class="policy-link" href="/server/privacy#cookie-preferences" data-js-cookie-preferences>{{.ConsentPreferencesText}}</a>{{end}}
+        {{if and .ConsentPolicyText .ConsentPolicyURL}}<a class="policy-link" href="{{.ConsentPolicyURL}}">{{.ConsentPolicyText}}</a>{{end}}
+      </div>
+      <div class="cookie-buttons">
+        <form method="post" action="/server/consent">
+          <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+          <input type="hidden" name="redirect" value="{{.ConsentReturnURL}}">
+          <button type="submit" class="btn btn-secondary btn-sm" name="choice" value="decline">{{.ConsentDeclineLabel}}</button>
+          <button type="submit" class="btn btn-primary btn-sm" name="choice" value="accept">{{.ConsentAcceptLabel}}</button>
+        </form>
+      </div>
+    </div>
+  </aside>
+  {{end}}
+  </div>
+
+  {{if or .IsAuthenticated .MultiUserEnabled}}
+  <input type="checkbox" id="nav-toggle" class="nav-checkbox visually-hidden" aria-label="{{t "navigation.toggle"}}">
+  {{end}}
 
   {{template "header" .}}
 
-  <main id="main-content">
+  <main id="main-content" class="site-main{{if .HomePage}} page-home{{end}}">
+    {{if and .ConsentRequiredNotice (not .PreferencesPage)}}
+    <div class="container mt-3">
+      <div class="alert alert-warning" role="status">
+        {{t "preferences.consent_required.body"}}
+        <a href="/server/preferences#cookie-consent">{{t "preferences.consent_required.link"}}</a>
+      </div>
+    </div>
+    {{end}}
     {{template "content" .}}
   </main>
 
   {{template "footer" .}}
 
-  <script src="/static/js/main.js"></script>
+  {{if or .IsAuthenticated .MultiUserEnabled}}
+  <nav class="nav-panel stack" id="nav-panel" aria-label="{{t "navigation.mobile"}}">
+    <label for="nav-toggle" class="nav-close btn btn-icon" aria-label="{{t "navigation.close"}}">×</label>
+    <a class="nav-link" href="/"{{if eq .ActiveNav "home"}} aria-current="page"{{end}}>{{t "nav.home"}}</a>
+    {{if .IsAuthenticated}}
+    <a class="nav-link" href="{{if .IsAdmin}}{{.AdminBase}}{{else}}{{.UserBase}}{{end}}"{{if eq .ActiveNav "dashboard"}} aria-current="page"{{end}}>{{t "nav.dashboard"}}</a>
+    {{else if .MultiUserEnabled}}
+    <a class="nav-link" href="{{.AuthBase}}/login"{{if eq .ActiveNav "login"}} aria-current="page"{{end}}>{{t "nav.login"}}</a>
+    {{if .RegistrationEnabled}}<a class="nav-link" href="{{.AuthBase}}/register"{{if eq .ActiveNav "register"}} aria-current="page"{{end}}>{{t "nav.register"}}</a>{{end}}
+    {{end}}
+  </nav>
+  <label for="nav-toggle" class="nav-overlay" aria-hidden="true"></label>
+  {{end}}
+
+  <div id="toast-container" class="toast-container" role="status" aria-label="{{t "settings.notifications"}}" data-toast-duration="{{.ToastDuration}}" data-toast-warning-duration="{{.ToastWarningDuration}}" data-toast-dismiss-label="{{.ToastDismissLabel}}"></div>
+
+  {{if .ShowConsentPreferences}}
+  <dialog id="cookie-preferences-modal" class="modal" aria-labelledby="cookie-preferences-modal-title">
+    <div class="modal-body">
+      <h2 id="cookie-preferences-modal-title">{{t "preferences.privacy"}}</h2>
+      <form method="post" action="/server/consent">
+        <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+        <input type="hidden" name="choice" value="save">
+        <input type="hidden" name="redirect" value="/server/privacy#cookie-preferences">
+        <div class="form-group">
+          <label class="check"><input class="check-box" type="checkbox" checked disabled> {{t "preferences.cookies.essential"}}</label>
+          {{if .ConsentPreferencesOffered}}<label class="check"><input class="check-box" type="checkbox" name="consent_preferences" value="on" {{if .ConsentPreferencesAllowed}}checked{{end}}> {{t "preferences.cookies.preferences"}}</label>{{end}}
+          {{if .ConsentAnalyticsOffered}}<label class="check"><input class="check-box" type="checkbox" name="consent_analytics" value="on" {{if .ConsentAnalyticsAllowed}}checked{{end}}> {{t "preferences.cookies.analytics"}}</label>{{end}}
+        </div>
+        <div class="modal-actions">
+          <button type="submit" class="btn btn-primary">{{t "button.save"}}</button>
+        </div>
+      </form>
+      <form method="dialog" class="modal-actions">
+        <button type="submit" class="btn btn-secondary">{{t "button.cancel"}}</button>
+      </form>
+    </div>
+  </dialog>
+  {{end}}
+
+  {{.TrackingNoscript}}
+  <script src="{{asset "js/app.js"}}"></script>
 </body>
-</html>
+</html>{{end}}

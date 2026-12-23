@@ -1,0 +1,30 @@
+{{define "notification-list"}}
+<section class="notification-center" aria-label="{{t "notifications.center.history_label"}}">
+  {{if .Notifications}}
+  <form method="post" action="{{.ReadAllURL}}">
+    <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+    <input type="hidden" name="redirect" value="{{.CenterURL}}">
+    <button class="btn" type="submit">{{t "notifications.center.mark_all_read"}}</button>
+  </form>
+  <ol class="notification-history">
+    {{range .Notifications}}
+    <li class="notification-history-item {{if not .Read}}notification-unread{{end}}">
+      <p><strong>{{.Title}}</strong></p>
+      <p>{{.Message}}</p>
+      <p><time datetime="{{.CreatedAt.UTC.Format "2006-01-02T15:04:05Z07:00"}}">{{formatTime .CreatedAt}}</time></p>
+      {{if .Link}}<p><a href="{{.Link}}">{{t "notifications.center.related_page"}}</a></p>{{end}}
+      {{if not .Read}}
+      <form method="post" action="{{$.CenterURL}}/{{.ID}}/read">
+        <input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
+        <input type="hidden" name="redirect" value="{{$.CenterURL}}">
+        <button class="btn" type="submit">{{t "notifications.center.mark_read"}}</button>
+      </form>
+      {{end}}
+    </li>
+    {{end}}
+  </ol>
+  {{else}}
+  <p>{{t "notifications.center.empty"}}</p>
+  {{end}}
+</section>
+{{end}}

@@ -18,9 +18,16 @@ func TestNewHandler(t *testing.T) {
 	}
 }
 
+func TestNewHandlerWithServerURL(t *testing.T) {
+	h := NewHandlerWithServerURL("/api/v3")
+	if got := h.spec.Servers[0].URL; got != "/api/v3" {
+		t.Fatalf("OpenAPI server URL = %q, want configured API base path", got)
+	}
+}
+
 func TestServeSpec(t *testing.T) {
 	h := NewHandler()
-	req := httptest.NewRequest(http.MethodGet, "/openapi.json", nil)
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/server/swagger", nil)
 	w := httptest.NewRecorder()
 
 	h.ServeSpec(w, req)
@@ -48,39 +55,6 @@ func TestServeSpec(t *testing.T) {
 	}
 	if len(spec.Paths) == 0 {
 		t.Error("spec.Paths is empty")
-	}
-}
-
-func TestServeUI(t *testing.T) {
-	h := NewHandler()
-	req := httptest.NewRequest(http.MethodGet, "/swagger-ui", nil)
-	w := httptest.NewRecorder()
-
-	h.ServeUI(w, req)
-
-	resp := w.Result()
-	ct := resp.Header.Get("Content-Type")
-	if !strings.Contains(ct, "text/html") {
-		t.Errorf("ServeUI() Content-Type = %q, want text/html", ct)
-	}
-
-	body := w.Body.String()
-	if !strings.Contains(body, "<!DOCTYPE html>") {
-		t.Error("ServeUI() response does not contain DOCTYPE declaration")
-	}
-}
-
-func TestServeUI_ThemeQuery(t *testing.T) {
-	h := NewHandler()
-
-	for _, theme := range []string{"dark", "light"} {
-		req := httptest.NewRequest(http.MethodGet, "/swagger-ui?theme="+theme, nil)
-		w := httptest.NewRecorder()
-		h.ServeUI(w, req)
-		body := w.Body.String()
-		if !strings.Contains(body, theme) {
-			t.Errorf("ServeUI() with theme=%q: response does not mention theme", theme)
-		}
 	}
 }
 
@@ -188,11 +162,88 @@ func TestGenerateOpenAPISpec(t *testing.T) {
 
 func TestGeneratePaths(t *testing.T) {
 	paths := generatePaths()
-	requiredPaths := []string{"/healthz", "/profiles", "/profiles/{slug}", "/links"}
+	requiredPaths := []string{"/api/autodiscover", "/cli/binaries/{filename}", "/server/healthz", "/server/help/mcp", "/users/profiles", "/profiles/{slug}", "/profiles/{slug}/links"}
 	for _, path := range requiredPaths {
 		if _, ok := paths[path]; !ok {
 			t.Errorf("generatePaths() missing path %q", path)
 		}
+	}
+	if paths["/api/autodiscover"].Get.Servers[0].URL != "/" {
+		t.Fatal("autodiscover OpenAPI route must use the unversioned root server")
+	}
+	for _, obsoletePath := range []string{"/profiles", "/links"} {
+		if _, exists := paths[obsoletePath]; exists {
+			t.Errorf("OpenAPI retained obsolete path %q", obsoletePath)
+		}
+	}
+}
+
+func TestModerationAccountIDPathAcceptsStoredKeyShapes(t *testing.T) {
+	path := generatePaths()["/server/{admin_path}/moderation/users/{id}"]
+	if path.Get == nil {
+		t.Fatal("moderation user path is missing")
+	}
+	for _, parameter := range path.Get.Parameters {
+		if parameter.Name != "id" {
+			continue
+		}
+		if len(parameter.Schema.OneOf) != 2 || parameter.Schema.OneOf[0].Type != "integer" || parameter.Schema.OneOf[1].Type != "string" {
+			t.Fatalf("moderation account ID schema = %#v, want integer or text", parameter.Schema)
+		}
+		return
+	}
+	t.Fatal("moderation user ID path parameter is missing")
+}
+
+func TestProjectOpenAPIRequestSchemas(t *testing.T) {
+	paths := generatePaths()
+	profileBody := paths["/users/profiles"].Post.RequestBody.Content["application/json"].Schema
+	for _, field := range []string{"slug", "display_name", "visibility"} {
+		if _, exists := profileBody.Properties[field]; !exists {
+			t.Errorf("profile creation schema is missing %q", field)
+		}
+	}
+	if values := profileBody.Properties["visibility"].Enum; len(values) != 2 || values[0] != "public" || values[1] != "private" {
+		t.Errorf("profile visibility enum = %v, want [public private]", values)
+	}
+	if len(profileBody.Required) != 2 || profileBody.Required[0] != "slug" || profileBody.Required[1] != "display_name" {
+		t.Errorf("profile required fields = %v, want [slug display_name]", profileBody.Required)
+	}
+	formData := paths["/users/profiles/new"].Get.Responses["200"].Content["application/json"].Schema.Properties["data"]
+	if formData.Properties["action"].Type != "string" || formData.Properties["fields"].Type != "array" {
+		t.Errorf("profile creation form descriptor schema = %#v", formData)
+	}
+	orderBody := paths["/users/profiles/{profile_id}/links/order"].Post.RequestBody.Content["application/json"].Schema
+	linkIDs, exists := orderBody.Properties["link_ids"]
+	if !exists || linkIDs.Type != "array" || linkIDs.Items == nil || linkIDs.Items.Type != "string" {
+		t.Errorf("link order schema = %#v, want an array of strings", linkIDs)
+	}
+	if _, exists := paths["/users/profiles/{profile_id}"].Delete.Responses["204"]; !exists {
+		t.Error("profile deletion OpenAPI response is missing 204")
+	}
+	if _, exists := paths["/users/shortlinks/{code}"].Delete.Responses["204"]; !exists {
+		t.Error("shortlink deletion OpenAPI response is missing 204")
+	}
+	if _, exists := paths["/users/profiles"].Post.Responses["201"]; !exists {
+		t.Error("profile creation OpenAPI response is missing 201")
+	}
+	qrResponse := paths["/profiles/{slug}/qr"].Get.Responses["200"]
+	if _, exists := qrResponse.Content["image/png"]; !exists {
+		t.Error("profile QR OpenAPI response is missing image/png")
+	}
+	if _, exists := qrResponse.Content["image/svg+xml"]; !exists {
+		t.Error("profile QR OpenAPI response is missing image/svg+xml")
+	}
+	clickResponse := paths["/links/{link_id}/click"].Get.Responses["307"]
+	if _, exists := clickResponse.Headers["Location"]; !exists {
+		t.Error("link click OpenAPI response is missing its redirect Location header")
+	}
+	analyticsResponse := paths["/users/profiles/{profile_id}/analytics/export"].Get.Responses["200"]
+	if _, exists := analyticsResponse.Content["application/json"]; !exists {
+		t.Error("analytics export OpenAPI response is missing application/json")
+	}
+	if _, exists := analyticsResponse.Content["text/csv"]; !exists {
+		t.Error("analytics export OpenAPI response is missing text/csv")
 	}
 }
 

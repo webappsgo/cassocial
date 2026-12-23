@@ -1,11 +1,14 @@
 package handler
 
 import (
+	"errors"
+	"log"
 	"net/http"
 	"time"
 
-	"github.com/casapps/cassocial/src/server"
-	"github.com/casapps/cassocial/src/server/store"
+	"github.com/webappsgo/cassocial/src/server"
+	"github.com/webappsgo/cassocial/src/server/service"
+	"github.com/webappsgo/cassocial/src/server/store"
 )
 
 // AnalyticsHandlers handles analytics-related HTTP requests
@@ -148,7 +151,7 @@ func (h *AnalyticsHandlers) GetLinkAnalytics(w http.ResponseWriter, r *http.Requ
 		respondError(w, http.StatusInternalServerError, "failed to fetch link analytics")
 		return
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 
 	links := []map[string]interface{}{}
 	for rows.Next() {
@@ -200,10 +203,34 @@ func (h *AnalyticsHandlers) ExportAnalytics(w http.ResponseWriter, r *http.Reque
 		format = "json"
 	}
 
-	respondJSON(w, http.StatusOK, map[string]interface{}{
-		"message": "export not yet implemented",
-		"format":  format,
-	})
+	exportService := service.NewExportService(
+		h.db,
+		service.NewProfileService(h.db),
+		service.NewLinkService(h.db),
+	)
+	data, filename, err := exportService.ExportAnalytics(profileID, userID, time.Time{}, time.Now(), format)
+	if err != nil {
+		log.Printf("analytics export failed: %v", err)
+		switch {
+		case errors.Is(err, service.ErrProfileAccessDenied):
+			respondError(w, http.StatusForbidden, "access denied")
+		case errors.Is(err, service.ErrUnsupportedExportFormat):
+			respondError(w, http.StatusBadRequest, "unsupported export format")
+		default:
+			respondError(w, http.StatusInternalServerError, "failed to export analytics")
+		}
+		return
+	}
+
+	contentType := "application/json"
+	if format == "csv" {
+		contentType = "text/csv; charset=utf-8"
+	}
+	w.Header().Set("Content-Type", contentType)
+	w.Header().Set("Content-Disposition", `attachment; filename="`+filename+`"`)
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write(data)
 }
 
 // Helper functions
@@ -220,7 +247,9 @@ func (h *AnalyticsHandlers) getTotalViews(profileID string, startDate, endDate t
 				 AND created_at BETWEEN $2 AND $3`
 	}
 
-	h.db.QueryRowR(query, profileID, h.db.BindTime(startDate), h.db.BindTime(endDate)).Scan(&count)
+	if err := h.db.QueryRowR(query, profileID, h.db.BindTime(startDate), h.db.BindTime(endDate)).Scan(&count); err != nil {
+		log.Printf("analytics count query failed: %v", err)
+	}
 	return count
 }
 
@@ -236,7 +265,9 @@ func (h *AnalyticsHandlers) getUniqueVisitors(profileID string, startDate, endDa
 				 AND created_at BETWEEN $2 AND $3`
 	}
 
-	h.db.QueryRowR(query, profileID, h.db.BindTime(startDate), h.db.BindTime(endDate)).Scan(&count)
+	if err := h.db.QueryRowR(query, profileID, h.db.BindTime(startDate), h.db.BindTime(endDate)).Scan(&count); err != nil {
+		log.Printf("analytics unique visitor query failed: %v", err)
+	}
 	return count
 }
 
@@ -252,7 +283,9 @@ func (h *AnalyticsHandlers) getTotalClicks(profileID string, startDate, endDate 
 				 AND created_at BETWEEN $2 AND $3`
 	}
 
-	h.db.QueryRowR(query, profileID, h.db.BindTime(startDate), h.db.BindTime(endDate)).Scan(&count)
+	if err := h.db.QueryRowR(query, profileID, h.db.BindTime(startDate), h.db.BindTime(endDate)).Scan(&count); err != nil {
+		log.Printf("analytics click query failed: %v", err)
+	}
 	return count
 }
 
@@ -277,17 +310,24 @@ func (h *AnalyticsHandlers) getViewsByDay(profileID string, startDate, endDate t
 	if err != nil {
 		return []map[string]interface{}{}
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 
 	result := []map[string]interface{}{}
 	for rows.Next() {
 		var date time.Time
 		var views int
-		rows.Scan(&date, &views)
+		if err := rows.Scan(&date, &views); err != nil {
+			log.Printf("scan view analytics: %v", err)
+			return []map[string]interface{}{}
+		}
 		result = append(result, map[string]interface{}{
 			"date":  date.Format("2006-01-02"),
 			"views": views,
 		})
+	}
+	if err := rows.Err(); err != nil {
+		log.Printf("iterate view analytics: %v", err)
+		return []map[string]interface{}{}
 	}
 
 	return result
@@ -316,17 +356,24 @@ func (h *AnalyticsHandlers) getTopReferrers(profileID string, startDate, endDate
 	if err != nil {
 		return []map[string]interface{}{}
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 
 	result := []map[string]interface{}{}
 	for rows.Next() {
 		var referrer string
 		var count int
-		rows.Scan(&referrer, &count)
+		if err := rows.Scan(&referrer, &count); err != nil {
+			log.Printf("scan referrer analytics: %v", err)
+			return []map[string]interface{}{}
+		}
 		result = append(result, map[string]interface{}{
 			"referrer": referrer,
 			"count":    count,
 		})
+	}
+	if err := rows.Err(); err != nil {
+		log.Printf("iterate referrer analytics: %v", err)
+		return []map[string]interface{}{}
 	}
 
 	return result
@@ -351,7 +398,7 @@ func (h *AnalyticsHandlers) getDeviceBreakdown(profileID string, startDate, endD
 	if err != nil {
 		return map[string]int{}
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 
 	result := map[string]int{
 		"mobile":  0,
@@ -362,8 +409,15 @@ func (h *AnalyticsHandlers) getDeviceBreakdown(profileID string, startDate, endD
 	for rows.Next() {
 		var deviceType string
 		var count int
-		rows.Scan(&deviceType, &count)
+		if err := rows.Scan(&deviceType, &count); err != nil {
+			log.Printf("scan device analytics: %v", err)
+			return map[string]int{}
+		}
 		result[deviceType] = count
+	}
+	if err := rows.Err(); err != nil {
+		log.Printf("iterate device analytics: %v", err)
+		return map[string]int{}
 	}
 
 	return result
@@ -392,13 +446,16 @@ func (h *AnalyticsHandlers) getCountryBreakdown(profileID string, startDate, end
 	if err != nil {
 		return []map[string]interface{}{}
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 
 	result := []map[string]interface{}{}
 	for rows.Next() {
 		var country string
 		var count int
-		rows.Scan(&country, &count)
+		if err := rows.Scan(&country, &count); err != nil {
+			log.Printf("analytics country scan failed: %v", err)
+			continue
+		}
 		result = append(result, map[string]interface{}{
 			"country": country,
 			"count":   count,
@@ -409,11 +466,17 @@ func (h *AnalyticsHandlers) getCountryBreakdown(profileID string, startDate, end
 }
 
 func (h *AnalyticsHandlers) userOwnsProfile(userID, profileID string) bool {
+	accountID, err := h.db.AccountIDArg("user", userID)
+	if err != nil {
+		return false
+	}
 	var count int
 	query := "SELECT COUNT(*) FROM profiles WHERE id = ? AND user_id = ?"
 	if h.db.Driver == "postgres" {
 		query = "SELECT COUNT(*) FROM profiles WHERE id = $1 AND user_id = $2"
 	}
-	h.db.QueryRowR(query, profileID, userID).Scan(&count)
+	if err := h.db.QueryRowR(query, profileID, accountID).Scan(&count); err != nil {
+		log.Printf("analytics profile ownership query failed: %v", err)
+	}
 	return count > 0
 }

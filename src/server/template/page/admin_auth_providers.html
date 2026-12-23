@@ -1,0 +1,74 @@
+{{template "admin" .}}
+
+{{define "content"}}
+<div class="page-header"><h1 class="page-title">{{t "admin.auth_providers.title"}}</h1><p class="text-muted">{{t "admin.auth_providers.description"}}</p></div>
+{{if eq .AuthProviderFamily ""}}
+<section class="section-card"><h2>{{t "admin.auth_providers.mfa_heading"}}</h2>
+  <form method="post" action="{{.AdminBase}}/security/auth/mfa">
+    <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+    <label><input type="checkbox" name="enabled" value="true"{{if .AdminMFAEnabled}} checked{{end}}> {{t "admin.auth_providers.mfa_required"}}</label>
+    <fieldset><legend>{{t "admin.auth_providers.mfa_methods"}}</legend>
+      <label><input type="checkbox" name="methods" value="totp"{{if .AdminMFATOTPEnabled}} checked{{end}}> TOTP</label>
+      <label><input type="checkbox" name="methods" value="passkey"{{if .AdminMFAPasskeyEnabled}} checked{{end}}> Passkey</label>
+    </fieldset>
+    <button class="btn btn-secondary" type="submit">{{t "admin.auth_providers.save_mfa"}}</button>
+  </form>
+</section>
+<section class="section-card"><h2>{{t "admin.auth_providers.families"}}</h2>
+  <ul class="stack">
+    <li><a href="{{.AdminBase}}/security/auth/oidc">OIDC</a> — {{if .AuthOIDCEnabled}}{{t "admin.auth_providers.enabled"}}{{else}}{{t "admin.auth_providers.disabled"}}{{end}}</li>
+    <li><a href="{{.AdminBase}}/security/auth/ldap">LDAP</a> — {{if .AuthLDAPEnabled}}{{t "admin.auth_providers.enabled"}}{{else}}{{t "admin.auth_providers.disabled"}}{{end}}</li>
+    <li><a href="{{.AdminBase}}/security/auth/saml">SAML 2.0</a> — {{if .AuthSAMLEnabled}}{{t "admin.auth_providers.enabled"}}{{else}}{{t "admin.auth_providers.disabled"}}{{end}}</li>
+  </ul>
+  <p>{{t "admin.auth_providers.scope_help"}}</p>
+</section>
+{{else}}
+<p><a href="{{.AdminBase}}/security/auth">{{t "admin.auth_providers.overview"}}</a></p>
+<section class="section-card"><h2>{{.AuthProviderFamily}} providers</h2>
+  <form method="post" action="{{.AdminBase}}/security/auth/family">
+    <input type="hidden" name="csrf_token" value="{{.CSRFToken}}"><input type="hidden" name="family" value="{{.AuthProviderFamily}}">
+    <label><input type="checkbox" name="enabled" value="true"{{if .AuthFamilyEnabled}} checked{{end}}> {{t "admin.auth_providers.enable_family"}}</label>
+    <button class="btn btn-secondary" type="submit">{{t "admin.auth_providers.save_family"}}</button>
+  </form>
+  <ul class="stack">
+    {{range .AuthProviderRows}}
+    <li><a href="{{$.AdminBase}}/security/auth/{{$.AuthProviderFamily}}/{{.Name}}">{{if .DisplayName}}{{.DisplayName}}{{else}}{{.Name}}{{end}}</a> — {{if .Enabled}}{{t "admin.auth_providers.enabled"}}{{else}}{{t "admin.auth_providers.disabled"}}{{end}}</li>
+    {{else}}<li>{{t "admin.auth_providers.empty"}}</li>{{end}}
+  </ul>
+  <p><a class="btn btn-secondary" href="{{.AdminBase}}/security/auth/{{.AuthProviderFamily}}/new">{{t "admin.auth_providers.add_provider"}}</a></p>
+</section>
+{{if or .AuthProviderNew .AuthProviderExists}}
+<section class="section-card"><h2>{{if .AuthProviderNew}}{{t "admin.auth_providers.add"}}{{else}}{{t "admin.auth_providers.edit_provider"}}{{end}} {{.AuthProviderFamily}}</h2>
+  <p>{{t "admin.auth_providers.yaml_help"}}</p>
+  <form method="get" action="{{.AdminBase}}/security/auth/{{.AuthProviderFamily}}/{{if .AuthProviderExists}}{{.AuthProviderName}}{{else}}new{{end}}"><div class="form-group"><label for="mapping_preset">{{t "admin.auth_providers.mapping_preset"}}</label><select class="input" id="mapping_preset" name="mapping_preset"><option value="">{{t "admin.auth_providers.mapping_keep"}}</option><option value="enterprise">{{t "admin.auth_providers.mapping_enterprise"}}</option></select><p class="text-muted">{{t "admin.auth_providers.mapping_help"}}</p></div><button class="btn btn-secondary" type="submit">{{t "admin.auth_providers.load_preset"}}</button></form>
+  <form method="post" action="{{.AdminBase}}/security/auth/{{.AuthProviderFamily}}{{if .AuthProviderExists}}/{{.AuthProviderName}}{{else}}/new{{end}}">
+    <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+    <div class="form-group"><label for="provider_yaml">{{t "admin.auth_providers.configuration"}}</label><textarea class="input" id="provider_yaml" name="provider_yaml" rows="24" required>{{.AuthProviderYAML}}</textarea></div>
+    <section class="section-card"><h3>{{t "admin.auth_providers.mapping_heading"}}</h3>
+      <div class="form-group"><label for="admin_groups">{{t "admin.auth_providers.admin_groups"}}</label><input class="input" id="admin_groups" name="admin_groups" value="{{.AuthProviderAdminGroups}}" autocomplete="off"><p class="text-muted">{{t "admin.auth_providers.admin_groups_help"}}</p></div>
+      <table><thead><tr><th>{{t "admin.auth_providers.application_role"}}</th><th>{{t "admin.auth_providers.external_groups"}}</th></tr></thead><tbody>
+        <tr><th scope="row">{{t "admin.auth_providers.role_admin"}}</th><td><textarea class="input" name="role_admin" rows="3">{{.AuthProviderRoleAdmin}}</textarea></td></tr>
+        <tr><th scope="row">{{t "admin.auth_providers.role_moderator"}}</th><td><textarea class="input" name="role_moderator" rows="3">{{.AuthProviderRoleModerator}}</textarea></td></tr>
+        <tr><th scope="row">{{t "admin.auth_providers.role_user"}}</th><td><textarea class="input" name="role_user" rows="3">{{.AuthProviderRoleUser}}</textarea></td></tr>
+      </tbody></table>
+    </section>
+    <button class="btn btn-primary" type="submit">{{t "admin.auth_providers.save_provider"}}</button>
+  </form>
+  {{if .AuthProviderExists}}
+  <form method="post" action="{{.AdminBase}}/security/auth/{{.AuthProviderFamily}}/{{.AuthProviderName}}/test"><input type="hidden" name="csrf_token" value="{{.CSRFToken}}"><button class="btn btn-secondary" type="submit">{{t "admin.auth_providers.test_connection"}}</button></form>
+  <form method="post" action="{{.AdminBase}}/security/auth/{{.AuthProviderFamily}}/{{.AuthProviderName}}/groups/test"><input type="hidden" name="csrf_token" value="{{.CSRFToken}}"><div class="form-group"><label for="test-groups">{{t "admin.auth_providers.test_groups"}}</label><textarea class="input" id="test-groups" name="groups" rows="5"></textarea><p class="text-muted">{{t "admin.auth_providers.test_groups_help"}}</p></div><button class="btn btn-secondary" type="submit">{{t "admin.auth_providers.test_groups"}}</button></form>
+  <form method="post" action="{{.AdminBase}}/security/auth/{{.AuthProviderFamily}}/{{.AuthProviderName}}/delete"><input type="hidden" name="csrf_token" value="{{.CSRFToken}}"><button class="btn btn-danger" type="submit">{{t "admin.auth_providers.remove_provider"}}</button></form>
+  {{end}}
+  {{if and .AuthProviderExists (eq .AuthProviderFamily "saml")}}
+  <section class="section-card"><h3>{{t "admin.auth_providers.sp_certificate"}}</h3>
+    {{if .AuthSAMLSPFingerprint}}<p>{{t "admin.auth_providers.fingerprint"}}: <code>{{.AuthSAMLSPFingerprint}}</code></p><p>{{t "admin.auth_providers.expires"}}: {{formatTime .AuthSAMLSPExpiry}}</p>{{else}}<p>{{t "admin.auth_providers.no_inline_certificate"}}</p>{{end}}
+    <p><a href="{{.AdminBase}}/security/auth/saml/{{.AuthProviderName}}/certificate">{{t "admin.auth_providers.download_certificate"}}</a></p>
+    <form method="post" action="{{.AdminBase}}/security/auth/saml/{{.AuthProviderName}}/certificate/regenerate"><input type="hidden" name="csrf_token" value="{{.CSRFToken}}"><button class="btn btn-secondary" type="submit">{{t "admin.auth_providers.regenerate_certificate"}}</button></form>
+    <form method="post" action="{{.AdminBase}}/security/auth/saml/{{.AuthProviderName}}/certificate/upload"><input type="hidden" name="csrf_token" value="{{.CSRFToken}}"><div class="form-group"><label for="sp_certificate_pem">{{t "admin.auth_providers.sp_certificate_pem"}}</label><textarea class="input" id="sp_certificate_pem" name="sp_certificate_pem" rows="6" required></textarea></div><div class="form-group"><label for="sp_private_key_pem">{{t "admin.auth_providers.sp_private_key_pem"}}</label><textarea class="input" id="sp_private_key_pem" name="sp_private_key_pem" rows="6" required></textarea></div><button class="btn btn-secondary" type="submit">{{t "admin.auth_providers.upload_certificate"}}</button></form>
+    <p><a href="{{.AdminBase}}/security/auth/saml/{{.AuthProviderName}}/metadata">{{t "admin.auth_providers.download_metadata"}}</a></p>
+  </section>
+  {{end}}
+</section>
+{{end}}
+{{end}}
+{{end}}

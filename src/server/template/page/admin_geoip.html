@@ -1,0 +1,30 @@
+{{template "admin" .}}
+
+{{define "content"}}
+<header class="page-header"><h1 class="page-title">{{t "admin.geoip.title"}}</h1><p class="page-lead">{{t "admin.geoip.description"}}</p></header>
+<section class="section-card" aria-labelledby="geoip-settings-heading"><h2 id="geoip-settings-heading">{{t "admin.geoip.configuration"}}</h2>
+<form method="post" action="{{.AdminBase}}/network/geoip">
+  <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+  <div class="form-group"><label for="deny_countries">{{t "admin.geoip.deny"}}</label><textarea class="input" id="deny_countries" name="deny_countries" rows="3" aria-describedby="geoip-country-help">{{.DenyCountries}}</textarea></div>
+  <div class="form-group"><label for="allow_countries">{{t "admin.geoip.allow"}}</label><textarea class="input" id="allow_countries" name="allow_countries" rows="3" aria-describedby="geoip-precedence-help geoip-country-help">{{.AllowCountries}}</textarea><span id="geoip-precedence-help" class="form-group-help">{{t "admin.geoip.precedence"}}</span><span id="geoip-country-help" class="form-group-help">{{t "admin.geoip.empty_help"}}</span></div>
+  <button class="btn btn-primary" type="submit" name="action" value="save">{{t "admin.geoip.save"}}</button>
+  <h3>{{t "admin.geoip.presets"}}</h3>
+  <div class="form-group"><label for="preset_name">{{t "admin.geoip.preset_name"}}</label><input class="input" id="preset_name" name="preset_name" maxlength="80"></div>
+  <div class="form-group"><label for="preset_scope">{{t "admin.geoip.country_list"}}</label><select class="input" id="preset_scope" name="preset_scope"><option value="deny">{{t "admin.geoip.deny_option"}}</option><option value="allow">{{t "admin.geoip.allow_option"}}</option></select></div>
+  <button class="btn btn-secondary" type="submit" name="action" value="save_preset">{{t "admin.geoip.save_preset"}}</button>
+  {{if .Presets}}
+  <div class="form-group"><label for="apply_preset">{{t "admin.geoip.apply_preset"}}</label><select class="input" id="apply_preset" name="apply_preset">{{range .Presets}}<option value="{{.}}">{{.}}</option>{{end}}</select></div>
+  <button class="btn btn-secondary" type="submit" name="action" value="apply_preset">{{t "admin.geoip.copy_preset"}}</button>
+  {{end}}
+</form>
+ </section>
+<section class="section-card" aria-labelledby="geoip-database-status"><h2 id="geoip-database-status">{{t "admin.geoip.database_status"}}</h2>
+  <p>{{t "admin.geoip.schedule"}}</p>
+  <div class="table-wrapper"><table class="data-table"><caption>{{t "admin.geoip.database_status"}}</caption>
+    <thead><tr><th scope="col">{{t "admin.blocklists.source"}}</th><th scope="col">{{t "admin.blocklists.status"}}</th><th scope="col">{{t "admin.blocklists.updated"}}</th><th scope="col">{{t "admin.backup.size"}}</th></tr></thead>
+    <tbody>{{range .DatabaseRows}}
+      <tr><th scope="row"><code>{{.Name}}</code></th><td>{{t .StatusKey}}</td><td>{{if .HasUpdate}}{{formatTime .LastUpdated}}{{else}}{{t "admin.geoip.no_update"}}{{end}}</td><td>{{if .HasFile}}<span data-size-bytes="{{.Size}}">{{.SizeDisplay}}</span>{{else}}—{{end}}</td></tr>
+    {{end}}</tbody>
+  </table></div>
+</section>
+{{end}}

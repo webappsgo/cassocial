@@ -1,0 +1,532 @@
+type Query {
+  "Read-only REST operation apiRoot"
+  apiRoot: apiRootResult
+  "Read-only REST operation autodiscover"
+  autodiscover: autodiscoverResult
+  "Read-only REST operation healthCheck"
+  health: healthCheckResult
+  "Read-only REST operation getMCPHelp"
+  mCPHelp: getMCPHelpResult
+  "Read-only REST operation listPopularServices"
+  popularServices: [listPopularServicesResultItem]
+  "Read-only REST operation getPublicProfile"
+  publicProfile(slug: String!): getPublicProfileResult
+  "Read-only REST operation listPublicProfileLinks"
+  publicProfileLinks(slug: String!): [listPublicProfileLinksResultItem]
+  "Read-only REST operation getPublicUserProfile"
+  publicUserProfile(username: String!): getPublicUserProfileResult
+  "Read-only REST operation getPublicUserProfileText"
+  publicUserProfileText(username: String!): String
+  "Read-only REST operation searchServices"
+  searchServices(category: String, limit: Int, offset: Int, query: String): [searchServicesResultItem]
+  "Read-only REST operation getServerAbout"
+  serverAbout: getServerAboutResult
+  "Read-only REST operation getServerAuthLdap"
+  serverAuthLdap: getServerAuthLdapResult
+  "Read-only REST operation getServerAuthSaml"
+  serverAuthSaml: getServerAuthSamlResult
+  "Read-only REST operation getServerAuthSamlByProviderMetadata"
+  serverAuthSamlByProviderMetadata(provider: String!): String
+  "Read-only REST operation getServerHealthzTxt"
+  serverHealthzTxt: String
+  "Read-only REST operation getServerHelp"
+  serverHelp: getServerHelpResult
+  "Read-only REST operation getServerPrivacy"
+  serverPrivacy: getServerPrivacyResult
+  "Read-only REST operation getServerSecurity"
+  serverSecurity: getServerSecurityResult
+  "Read-only REST operation getServerSecurityPolicy"
+  serverSecurityPolicy: getServerSecurityPolicyResult
+  "Read-only REST operation getServerSecurityThanks"
+  serverSecurityThanks: getServerSecurityThanksResult
+  "Read-only REST operation getServerTerms"
+  serverTerms: getServerTermsResult
+  "Read-only REST operation getService"
+  service(serviceId: String!): getServiceResult
+  "Read-only REST operation listServiceCategories"
+  serviceCategories: [listServiceCategoriesResultItem]
+  "Read-only REST operation listServices"
+  services(category: String, limit: Int, offset: Int): [listServicesResultItem]
+  "Read-only REST operation getShortlink"
+  shortlink(code: String!): getShortlinkResult
+}
+
+"A Directive provides a way to describe alternate runtime execution and type validation behavior in a GraphQL document.\n\nIn some cases, you need to provide options to alter GraphQL's execution behavior in ways field arguments will not suffice, such as conditionally including or skipping a field. Directives provide this by describing additional information to the executor."
+type __Directive {
+  args: [__InputValue!]!
+  description: String
+  locations: [__DirectiveLocation!]!
+  name: String!
+  onField: Boolean!
+  onFragment: Boolean!
+  onOperation: Boolean!
+}
+
+"A Directive can be adjacent to many parts of the GraphQL language, a __DirectiveLocation describes one such possible adjacencies."
+enum __DirectiveLocation {
+  "Location adjacent to an argument definition."
+  ARGUMENT_DEFINITION
+  "Location adjacent to an enum definition."
+  ENUM
+  "Location adjacent to an enum value definition."
+  ENUM_VALUE
+  "Location adjacent to a field."
+  FIELD
+  "Location adjacent to a field definition."
+  FIELD_DEFINITION
+  "Location adjacent to a fragment definition."
+  FRAGMENT_DEFINITION
+  "Location adjacent to a fragment spread."
+  FRAGMENT_SPREAD
+  "Location adjacent to an inline fragment."
+  INLINE_FRAGMENT
+  "Location adjacent to an input object field definition."
+  INPUT_FIELD_DEFINITION
+  "Location adjacent to an input object type definition."
+  INPUT_OBJECT
+  "Location adjacent to an interface definition."
+  INTERFACE
+  "Location adjacent to a mutation operation."
+  MUTATION
+  "Location adjacent to an object type definition."
+  OBJECT
+  "Location adjacent to a query operation."
+  QUERY
+  "Location adjacent to a scalar definition."
+  SCALAR
+  "Location adjacent to a schema definition."
+  SCHEMA
+  "Location adjacent to a subscription operation."
+  SUBSCRIPTION
+  "Location adjacent to a union definition."
+  UNION
+}
+
+"One possible value for a given Enum. Enum values are unique values, not a placeholder for a string or numeric value. However an Enum value is returned in a JSON response as a string."
+type __EnumValue {
+  deprecationReason: String
+  description: String
+  isDeprecated: Boolean!
+  name: String!
+}
+
+"Object and Interface types are described by a list of Fields, each of which has a name, potentially a list of arguments, and a return type."
+type __Field {
+  args: [__InputValue!]!
+  deprecationReason: String
+  description: String
+  isDeprecated: Boolean!
+  name: String!
+  type: __Type!
+}
+
+"Arguments provided to Fields or Directives and the input fields of an InputObject are represented as Input Values which describe their type and optionally a default value."
+type __InputValue {
+  "A GraphQL-formatted string representing the default value for this input value."
+  defaultValue: String
+  description: String
+  name: String!
+  type: __Type!
+}
+
+"A GraphQL Schema defines the capabilities of a GraphQL server. It exposes all available types and directives on the server, as well as the entry points for query, mutation, and subscription operations."
+type __Schema {
+  "A list of all directives supported by this server."
+  directives: [__Directive!]!
+  "If this server supports mutation, the type that mutation operations will be rooted at."
+  mutationType: __Type
+  "The type that query operations will be rooted at."
+  queryType: __Type!
+  "If this server support subscription, the type that subscription operations will be rooted at."
+  subscriptionType: __Type
+  "A list of all types supported by this server."
+  types: [__Type!]!
+}
+
+"The fundamental unit of any GraphQL Schema is the type. There are many kinds of types in GraphQL as represented by the `__TypeKind` enum.\n\nDepending on the kind of a type, certain fields describe information about that type. Scalar types provide no information beyond a name and description, while Enum types provide their values. Object and Interface types provide the fields they describe. Abstract types, Union and Interface, provide the Object types possible at runtime. List and NonNull types compose other types."
+type __Type {
+  description: String
+  enumValues(includeDeprecated: Boolean): [__EnumValue!]
+  fields(includeDeprecated: Boolean): [__Field!]
+  inputFields: [__InputValue!]
+  interfaces: [__Type!]
+  kind: __TypeKind!
+  name: String
+  ofType: __Type
+  possibleTypes: [__Type!]
+}
+
+"An enum describing what kind of type a given `__Type` is."
+enum __TypeKind {
+  "Indicates this type is an enum. `enumValues` is a valid field."
+  ENUM
+  "Indicates this type is an input object. `inputFields` is a valid field."
+  INPUT_OBJECT
+  "Indicates this type is an interface. `fields` and `possibleTypes` are valid fields."
+  INTERFACE
+  "Indicates this type is a list. `ofType` is a valid field."
+  LIST
+  "Indicates this type is a non-null. `ofType` is a valid field."
+  NON_NULL
+  "Indicates this type is an object. `fields` and `interfaces` are valid fields."
+  OBJECT
+  "Indicates this type is a scalar."
+  SCALAR
+  "Indicates this type is a union. `possibleTypes` is a valid field."
+  UNION
+}
+
+type apiRootResult {
+  agentMinVersion: String
+  agentVersions: [apiRootResultAgentVersionsEntry]
+  api: [apiRootResultApiEntry]
+  cliMinVersion: String
+  cliVersions: [apiRootResultCliVersionsEntry]
+  i2p: String
+  name: String
+  onion: String
+  urls: [String]
+  version: String
+}
+
+type apiRootResultAgentVersionsEntry {
+  key: String!
+  value: String
+}
+
+type apiRootResultApiEntry {
+  key: String!
+  value: String
+}
+
+type apiRootResultCliVersionsEntry {
+  key: String!
+  value: String
+}
+
+type autodiscoverResult {
+  agentMinVersion: String
+  agentVersions: [autodiscoverResultAgentVersionsEntry]
+  api: [autodiscoverResultApiEntry]
+  cliMinVersion: String
+  cliVersions: [autodiscoverResultCliVersionsEntry]
+  i2p: String
+  name: String
+  onion: String
+  urls: [String]
+  version: String
+}
+
+type autodiscoverResultAgentVersionsEntry {
+  key: String!
+  value: String
+}
+
+type autodiscoverResultApiEntry {
+  key: String!
+  value: String
+}
+
+type autodiscoverResultCliVersionsEntry {
+  key: String!
+  value: String
+}
+
+type getMCPHelpResult {
+  aliases: [String]
+  auth: [getMCPHelpResultAuthEntry]
+  enabled: Boolean
+  project: String
+  tools: [getMCPHelpResultToolsItem]
+  url: String
+}
+
+type getMCPHelpResultAuthEntry {
+  key: String!
+  value: String
+}
+
+type getMCPHelpResultToolsItem {
+  description: String
+  name: String
+}
+
+type getPublicProfileResult {
+  avatarUrl: String
+  bio: String
+  displayName: String
+  headerImageUrl: String
+  showUsernames: Boolean
+  slug: String
+}
+
+type getPublicUserProfileResult {
+  avatarUrl: String
+  bio: String
+  createdAt: String
+  displayName: String
+  email: String
+  location: String
+  username: String
+  verified: Boolean
+  website: String
+}
+
+type getServerAboutResult {
+  content: String
+  format: String
+  title: String
+}
+
+type getServerAuthLdapResult {
+  providers: [getServerAuthLdapResultProvidersItem]
+}
+
+type getServerAuthLdapResultProvidersItem {
+  displayName: String
+  name: String
+}
+
+type getServerAuthSamlResult {
+  providers: [getServerAuthSamlResultProvidersItem]
+}
+
+type getServerAuthSamlResultProvidersItem {
+  displayName: String
+  name: String
+}
+
+type getServerHelpResult {
+  content: String
+  format: String
+  pages: [getServerHelpResultPagesItem]
+  title: String
+}
+
+type getServerHelpResultPagesItem {
+  path: String
+  title: String
+}
+
+type getServerPrivacyResult {
+  ccpa: String
+  content: getServerPrivacyResultContent
+  cookies: [getServerPrivacyResultCookiesEntry]
+  data: [getServerPrivacyResultDataEntry]
+  retention: getServerPrivacyResultRetention
+  summary: getServerPrivacyResultSummary
+  thirdParty: String
+  tracking: getServerPrivacyResultTracking
+}
+
+type getServerPrivacyResultContent {
+  consentMessage: String
+  dataUsage: String
+}
+
+type getServerPrivacyResultCookiesEntry {
+  key: String!
+  value: String
+}
+
+type getServerPrivacyResultDataEntry {
+  key: String!
+  value: String
+}
+
+type getServerPrivacyResultRetention {
+  deletionAvailable: Boolean
+  exportAvailable: Boolean
+  period: String
+}
+
+type getServerPrivacyResultSummary {
+  dataSold: Boolean
+  dataStoredOnServer: Boolean
+  userControl: Boolean
+}
+
+type getServerPrivacyResultTracking {
+  enabled: Boolean
+  type: String
+  typeName: String
+}
+
+type getServerSecurityPolicyResult {
+  policy: String
+}
+
+type getServerSecurityResult {
+  contacts: [getServerSecurityResultContactsItem]
+  expires: String
+  pgp: getServerSecurityResultPgp
+  policyUrl: String
+  reportUrl: String
+  thanksUrl: String
+}
+
+type getServerSecurityResultContactsItem {
+  type: String
+  value: String
+}
+
+type getServerSecurityResultPgp {
+  available: Boolean
+  fingerprint: String
+  url: String
+}
+
+type getServerSecurityThanksResult {
+  entries: [getServerSecurityThanksResultEntriesItem]
+}
+
+type getServerSecurityThanksResultEntriesItem {
+  credit: String
+  date: String
+  severity: String
+}
+
+type getServerTermsResult {
+  content: String
+  format: String
+  title: String
+}
+
+type getServiceResult {
+  backgroundColor: String
+  category: String
+  iconSvg: String
+  iconUrl: String
+  isActive: Boolean
+  name: String
+  placeholderText: String
+  popularity: Int
+  requiresUsername: Boolean
+  textColor: String
+  urlPattern: String
+  validationPattern: String
+}
+
+type getShortlinkResult {
+  clicks: Int
+  code: String
+  createdAt: String
+  url: String
+}
+
+type healthCheckResult {
+  build: healthCheckResultBuild
+  checks: [healthCheckResultChecksItem]
+  cluster: [healthCheckResultClusterEntry]
+  features: healthCheckResultFeatures
+  goVersion: String
+  mode: String
+  project: healthCheckResultProject
+  stats: [healthCheckResultStatsItem]
+  status: String
+  timestamp: String
+  uptime: String
+  version: String
+}
+
+type healthCheckResultBuild {
+  commit: String
+  date: String
+}
+
+type healthCheckResultChecksItem {
+  key: String
+  value: String
+}
+
+type healthCheckResultClusterEntry {
+  key: String!
+  value: String
+}
+
+type healthCheckResultFeatures {
+  geoip: String
+  i2p: healthCheckResultFeaturesTor
+  multiUser: Boolean
+  tor: healthCheckResultFeaturesTor
+}
+
+type healthCheckResultFeaturesTor {
+  enabled: Boolean
+  hostname: String
+  provider: String
+  running: Boolean
+  state: String
+  status: String
+}
+
+type healthCheckResultProject {
+  description: String
+  name: String
+  tagline: String
+}
+
+type healthCheckResultStatsItem {
+  key: String
+  value: Float
+}
+
+type listPopularServicesResultItem {
+  backgroundColor: String
+  category: String
+  iconSvg: String
+  iconUrl: String
+  isActive: Boolean
+  name: String
+  placeholderText: String
+  popularity: Int
+  requiresUsername: Boolean
+  textColor: String
+  urlPattern: String
+  validationPattern: String
+}
+
+type listPublicProfileLinksResultItem {
+  backgroundColor: String
+  iconUrl: String
+  position: Int
+  textColor: String
+  title: String
+  url: String
+  username: String
+}
+
+type listServiceCategoriesResultItem {
+  category: String
+  count: Int
+}
+
+type listServicesResultItem {
+  backgroundColor: String
+  category: String
+  iconSvg: String
+  iconUrl: String
+  isActive: Boolean
+  name: String
+  placeholderText: String
+  popularity: Int
+  requiresUsername: Boolean
+  textColor: String
+  urlPattern: String
+  validationPattern: String
+}
+
+type searchServicesResultItem {
+  backgroundColor: String
+  category: String
+  iconSvg: String
+  iconUrl: String
+  isActive: Boolean
+  name: String
+  placeholderText: String
+  popularity: Int
+  requiresUsername: Boolean
+  textColor: String
+  urlPattern: String
+  validationPattern: String
+}

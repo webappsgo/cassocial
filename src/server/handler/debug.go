@@ -1,10 +1,16 @@
 package handler
 
 import (
+	"crypto/sha256"
+	"crypto/subtle"
 	"expvar"
+	"fmt"
 	"net/http"
 	"net/http/pprof"
+	"os"
+	"path/filepath"
 	"runtime"
+	"strings"
 )
 
 // registerDebugRoutes registers /debug/* endpoints (pprof, expvar, and
@@ -18,8 +24,8 @@ func (rt *Router) registerDebugRoutes() {
 	}
 
 	// pprof endpoints
-	rt.hf("GET /debug/pprof/", pprof.Index)
-	rt.hf("GET /debug/pprof/cmdline", pprof.Cmdline)
+	rt.hf("GET /debug/pprof", rt.handleDebugPprofIndex)
+	rt.hf("GET /debug/pprof/cmdline", rt.handleDebugCmdline)
 	rt.hf("GET /debug/pprof/profile", pprof.Profile)
 	rt.hf("GET /debug/pprof/symbol", pprof.Symbol)
 	rt.hf("GET /debug/pprof/trace", pprof.Trace)
@@ -31,7 +37,7 @@ func (rt *Router) registerDebugRoutes() {
 	rt.h("GET /debug/pprof/threadcreate", pprof.Handler("threadcreate"))
 
 	// expvar
-	rt.h("GET /debug/vars", expvar.Handler())
+	rt.hf("GET /debug/vars", rt.handleDebugVars)
 
 	// Custom debug endpoints
 	rt.hf("GET /debug/config", rt.handleDebugConfig)
@@ -41,6 +47,70 @@ func (rt *Router) registerDebugRoutes() {
 	rt.hf("GET /debug/scheduler", rt.handleDebugScheduler)
 	rt.hf("GET /debug/memory", rt.handleDebugMemory)
 	rt.hf("GET /debug/goroutines", rt.handleDebugGoroutines)
+	rt.hf("GET /debug/error500", rt.handleDebugError500)
+	rt.hf("GET /debug/components", rt.serveComponentGallery)
+}
+
+func (rt *Router) requireOperatorToken(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		scheme, token, ok := strings.Cut(strings.TrimSpace(r.Header.Get("Authorization")), " ")
+		token = strings.TrimSpace(token)
+		if !ok || !strings.EqualFold(scheme, "Bearer") || token == "" {
+			w.Header().Set("WWW-Authenticate", "Bearer")
+			http.Error(w, "Operator token required", http.StatusUnauthorized)
+			return
+		}
+		if strings.HasPrefix(token, "own_") || strings.HasPrefix(token, "usr_") {
+			http.Error(w, "This token cannot access operator diagnostics", http.StatusForbidden)
+			return
+		}
+		got := sha256.Sum256([]byte(token))
+		if rt.cfg.Server.OperatorTokenInvalid || rt.cfg.Server.OperatorToken == "" || subtle.ConstantTimeCompare(got[:], rt.operatorTokenHash[:]) != 1 {
+			w.Header().Set("WWW-Authenticate", "Bearer")
+			http.Error(w, "Operator token required", http.StatusUnauthorized)
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+func (rt *Router) debugAuthMiddleware(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/debug" || strings.HasPrefix(r.URL.Path, "/debug/") {
+			rt.requireOperatorToken(next).ServeHTTP(w, r)
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+func (rt *Router) handleDebugPprofIndex(w http.ResponseWriter, r *http.Request) {
+	request := r.Clone(r.Context())
+	urlCopy := *r.URL
+	urlCopy.Path = "/debug/pprof/"
+	request.URL = &urlCopy
+	pprof.Index(w, request)
+}
+
+func (rt *Router) handleDebugCmdline(w http.ResponseWriter, _ *http.Request) {
+	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+	_, _ = fmt.Fprintln(w, filepath.Base(os.Args[0]))
+}
+
+func (rt *Router) handleDebugVars(w http.ResponseWriter, _ *http.Request) {
+	variables := make(map[string]string)
+	expvar.Do(func(value expvar.KeyValue) {
+		if value.Key == "cmdline" {
+			variables[value.Key] = filepath.Base(os.Args[0])
+			return
+		}
+		variables[value.Key] = value.Value.String()
+	})
+	respondJSON(w, http.StatusOK, variables)
+}
+
+func (rt *Router) handleDebugError500(w http.ResponseWriter, r *http.Request) {
+	rt.renderHTTPError(w, r, http.StatusInternalServerError)
 }
 
 // handleDebugConfig returns the current configuration with sensitive values
@@ -86,17 +156,12 @@ func (rt *Router) handleDebugConfig(w http.ResponseWriter, r *http.Request) {
 // handleDebugRoutes returns every route pattern registered on this router
 // (AI.md PART 6, Debug API Endpoints).
 func (rt *Router) handleDebugRoutes(w http.ResponseWriter, r *http.Request) {
-	routes := make([]map[string]string, 0, len(rt.routes))
-	for _, pattern := range rt.routes {
-		method, path := pattern, pattern
-		if i := indexOfSpace(pattern); i >= 0 {
-			method, path = pattern[:i], pattern[i+1:]
-		} else {
-			method = ""
-		}
+	registered := rt.routeRegistry.List()
+	routes := make([]map[string]string, 0, len(registered))
+	for _, route := range registered {
 		routes = append(routes, map[string]string{
-			"method": method,
-			"route":  path,
+			"method": route.Method,
+			"route":  route.Path,
 		})
 	}
 
@@ -104,16 +169,6 @@ func (rt *Router) handleDebugRoutes(w http.ResponseWriter, r *http.Request) {
 		"count":  len(routes),
 		"routes": routes,
 	})
-}
-
-// indexOfSpace returns the index of the first space in s, or -1 if none.
-func indexOfSpace(s string) int {
-	for i := 0; i < len(s); i++ {
-		if s[i] == ' ' {
-			return i
-		}
-	}
-	return -1
 }
 
 // handleDebugCache returns cache statistics. This project has no in-process
@@ -181,5 +236,5 @@ func (rt *Router) handleDebugGoroutines(w http.ResponseWriter, r *http.Request) 
 
 	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 	w.WriteHeader(http.StatusOK)
-	w.Write(buf[:n])
+	_, _ = w.Write(buf[:n])
 }

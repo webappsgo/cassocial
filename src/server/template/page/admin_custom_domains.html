@@ -1,0 +1,47 @@
+{{template "admin" .}}
+
+{{define "content"}}
+<header class="page-header">
+  <h1 class="page-title">{{t "admin.custom_domains.title"}}</h1>
+  <p class="page-lead">{{t "admin.custom_domains.description"}}</p>
+</header>
+{{if .Deleted}}<div class="alert alert-success" role="status">{{t "admin.custom_domains.deleted"}}</div>{{end}}
+<section class="section-card" aria-labelledby="custom-domains-heading">
+  <h2 id="custom-domains-heading">{{t "admin.custom_domains.list_title"}}</h2>
+  {{if .Domains}}
+  <div class="table-wrapper">
+    <table class="data-table">
+      <caption>{{t "admin.custom_domains.list_caption"}}</caption>
+      <thead><tr>
+        <th scope="col">{{t "admin.custom_domains.domain"}}</th>
+        <th scope="col">{{t "admin.custom_domains.owner"}}</th>
+        <th scope="col">{{t "admin.custom_domains.verification"}}</th>
+        <th scope="col">{{t "admin.custom_domains.status"}}</th>
+        <th scope="col">{{t "admin.custom_domains.ssl"}}</th>
+        <th scope="col">{{t "admin.custom_domains.actions"}}</th>
+      </tr></thead>
+      <tbody>
+      {{range .Domains}}
+        <tr>
+          <th scope="row"><a class="long-string" href="{{$.AdminBase}}/domains/{{if .IsWildcard}}%2A.{{end}}{{urlquery .Domain}}">{{if .IsWildcard}}*.{{end}}{{.Domain}}</a></th>
+          <td>{{t (printf "admin.custom_domains.owner_type.%s" .OwnerType)}} <span class="long-string">{{.OwnerID}}</span></td>
+          <td>{{t (printf "admin.custom_domains.verification.%s" .VerificationStatus)}}</td>
+          <td>{{t (printf "admin.custom_domains.status.%s" .Status)}}</td>
+          <td>{{t (printf "admin.custom_domains.ssl_status.%s" .SSLStatus)}}</td>
+          <td><a class="btn btn-secondary" href="{{$.AdminBase}}/domains/{{if .IsWildcard}}%2A.{{end}}{{urlquery .Domain}}">{{t "admin.custom_domains.view"}}</a></td>
+        </tr>
+      {{end}}
+      </tbody>
+    </table>
+  </div>
+  {{else}}
+  <p class="empty-state">{{t "admin.custom_domains.empty"}}</p>
+  {{end}}
+  {{if gt (len .Domains) 0}}
+  <nav class="form-actions" aria-label="{{t "admin.custom_domains.pagination"}}">
+    {{if .PreviousURL}}<a class="btn btn-secondary" href="{{.PreviousURL}}">{{t "admin.custom_domains.previous"}}</a>{{end}}
+    {{if .NextURL}}<a class="btn btn-secondary" href="{{.NextURL}}">{{t "admin.custom_domains.next"}}</a>{{end}}
+  </nav>
+  {{end}}
+</section>
+{{end}}

@@ -1,0 +1,18 @@
+{{template "base" .}}
+
+{{define "content"}}
+<div class="container container-sm">
+  <header class="page-header"><h1 class="page-title">{{t "auth.username"}}</h1></header>
+  <section class="section-card" aria-labelledby="oidc-username-heading">
+    <h2 id="oidc-username-heading">{{t "auth.account_details"}}</h2>
+    <form method="POST" action="{{.AuthBase}}/external/username">
+      <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+      <div class="form-group">
+        <label for="username">{{t "auth.username"}}</label>
+        <input class="input" id="username" name="username" value="{{.OIDCCandidate}}" autocomplete="username" required>
+      </div>
+      <button class="btn btn-primary" type="submit">{{t "auth.create_account"}}</button>
+    </form>
+  </section>
+</div>
+{{end}}

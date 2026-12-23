@@ -7,17 +7,26 @@ on:
   push:
     branches:
       - main
-      - master
+    paths-ignore:
+      - '**.md'
+      - 'docs/**'
+      - '.claude/**'
   workflow_dispatch:
 
 concurrency:
   group: devel-${{ forgejo.ref }}-${{ forgejo.event_name }}
-  cancel-in-progress: ${{ forgejo.ref == 'refs/heads/main' || forgejo.ref == 'refs/heads/master' || forgejo.ref == 'refs/heads/beta' }}
+  cancel-in-progress: ${{ forgejo.ref == 'refs/heads/main' }}
 
 permissions:
   contents: read
 
 env:
+  TMPDIR: /root/.local/tmp
+  PROJECT_ORG: webappsgo
+  INTERNAL_NAME: cassocial
+  PROJECT_TMP_DIR: /root/.local/tmp/webappsgo/cassocial
+  GOMODCACHE: /root/.local/tmp/webappsgo/cassocial/go/mod
+  GOCACHE: /root/.local/tmp/webappsgo/cassocial/go/build
   PROJECT_NAME: cassocial
 
 jobs:
@@ -66,14 +75,16 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
 
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
-        with:
-          path: |
-            /usr/local/share/go/pkg/mod
-            /usr/local/share/go/cache
-          key: go-${{ runner.os }}-${{ hashFiles('**/go.sum') }}
-          restore-keys: go-${{ runner.os }}-
-
+      - name: Verify generated API snapshots
+        run: |
+          mkdir -p "$PROJECT_TMP_DIR/runs"
+          RUN_DIR="$(mktemp -d "$PROJECT_TMP_DIR/runs/${INTERNAL_NAME}-XXXXXX")"
+          trap 'rm -r -- "$RUN_DIR"' EXIT
+          mkdir -p "$RUN_DIR/generated-api"
+          go run ./src/cmd/graphql-schema "$RUN_DIR/generated-api/schema.graphql"
+          cmp src/graphql/schema.graphql "$RUN_DIR/generated-api/schema.graphql"
+          go run ./src/cmd/openapi-schema "$RUN_DIR/generated-api/openapi.json"
+          cmp src/swagger/openapi.json "$RUN_DIR/generated-api/openapi.json"
       - name: Set build info
         run: |
           echo "VERSION=${{ needs.version.outputs.version }}" >> $FORGEJO_ENV
@@ -81,13 +92,7 @@ jobs:
           BUILD_EPOCH=$(date -u +%s)
           echo "BUILD_EPOCH=$BUILD_EPOCH" >> $FORGEJO_ENV
           echo "BUILD_DATE=$(date -u -d @$BUILD_EPOCH +"%Y-%m-%dT%H:%M:%SZ")" >> $FORGEJO_ENV
-          # OFFICIAL_SITE (optional): site.txt wins; otherwise use repository secrets or leave empty
-          # Never guess or assume - must be explicitly defined by user
-          if [ -f site.txt ]; then
-            echo "OFFICIAL_SITE=$(cat site.txt)" >> $FORGEJO_ENV
-          else
-            echo "OFFICIAL_SITE=${{ secrets.OFFICIAL_SITE }}" >> $FORGEJO_ENV
-          fi
+          echo "LDFLAGS=-s -w -X main.Version=$VERSION -X main.CommitID=$COMMIT_ID -X main.BuildEpoch=$BUILD_EPOCH -X main.OfficialSite=" >> $FORGEJO_ENV
 
       - name: Build server
         env:
@@ -95,8 +100,10 @@ jobs:
           GOARCH: ${{ matrix.goarch }}
           CGO_ENABLED: 0
         run: |
-          LDFLAGS="-s -w -X 'main.Version=${{ env.VERSION }}' -X 'main.CommitID=${{ env.COMMIT_ID }}' -X 'main.BuildEpoch=${{ env.BUILD_EPOCH }}' -X 'main.OfficialSite=${{ env.OFFICIAL_SITE }}'"
-          go build -buildvcs=false -trimpath -ldflags "${LDFLAGS}" -o ${{ env.PROJECT_NAME }}-${{ matrix.goos }}-${{ matrix.goarch }}${{ matrix.ext }} ./src
+          LDFLAGS="-s -w -X 'main.Version=${{ env.VERSION }}' -X 'main.CommitID=${{ env.COMMIT_ID }}' -X 'main.BuildEpoch=${{ env.BUILD_EPOCH }}' -X 'main.OfficialSite='"
+          mkdir -p "$GOMODCACHE" "$GOCACHE" "$PROJECT_TMP_DIR/go/bin"
+          go build -buildvcs=false -trimpath -ldflags "${LDFLAGS}" -o "$PROJECT_TMP_DIR/go/bin/${{ env.PROJECT_NAME }}-${{ matrix.goos }}-${{ matrix.goarch }}${{ matrix.ext }}" ./src
+          cp "$PROJECT_TMP_DIR/go/bin/${{ env.PROJECT_NAME }}-${{ matrix.goos }}-${{ matrix.goarch }}${{ matrix.ext }}" .
 
       # CLI build - only if src/client/ directory exists
       - name: Build CLI
@@ -106,8 +113,10 @@ jobs:
           GOARCH: ${{ matrix.goarch }}
           CGO_ENABLED: 0
         run: |
-          LDFLAGS="-s -w -X 'main.Version=${{ env.VERSION }}' -X 'main.CommitID=${{ env.COMMIT_ID }}' -X 'main.BuildEpoch=${{ env.BUILD_EPOCH }}' -X 'main.OfficialSite=${{ env.OFFICIAL_SITE }}'"
-          go build -buildvcs=false -trimpath -ldflags "${LDFLAGS}" -o ${{ env.PROJECT_NAME }}-cli-${{ matrix.goos }}-${{ matrix.goarch }}${{ matrix.ext }} ./src/client
+          LDFLAGS="-s -w -X 'main.Version=${{ env.VERSION }}' -X 'main.CommitID=${{ env.COMMIT_ID }}' -X 'main.BuildEpoch=${{ env.BUILD_EPOCH }}' -X 'main.OfficialSite='"
+          mkdir -p "$GOMODCACHE" "$GOCACHE" "$PROJECT_TMP_DIR/go/bin"
+          go build -buildvcs=false -trimpath -ldflags "${LDFLAGS}" -o "$PROJECT_TMP_DIR/go/bin/${{ env.PROJECT_NAME }}-cli-${{ matrix.goos }}-${{ matrix.goarch }}${{ matrix.ext }}" ./src/client
+          cp "$PROJECT_TMP_DIR/go/bin/${{ env.PROJECT_NAME }}-cli-${{ matrix.goos }}-${{ matrix.goarch }}${{ matrix.ext }}" .
 
       - name: Upload server artifact
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a  # v7.0.1

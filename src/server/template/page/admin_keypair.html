@@ -1,0 +1,114 @@
+{{template "admin" .}}
+
+{{define "content"}}
+<header class="page-header">
+  <h1 class="page-title">{{t "admin.pgp.title"}}</h1>
+  <p class="text-muted">{{t "admin.pgp.description"}}</p>
+</header>
+{{if .Generated}}<div class="alert alert-success" role="status">{{t "admin.pgp.generated"}}</div>{{end}}
+{{if .Rotated}}<div class="alert alert-success" role="status">{{t "admin.pgp.rotated"}}</div>{{end}}
+{{if .Republished}}<div class="alert alert-success" role="status">{{t "admin.pgp.republish_complete"}}</div>{{end}}
+{{if .RepublishFailed}}<div class="alert alert-warning" role="status">{{t "admin.pgp.republish_partial"}}</div>{{end}}
+{{if .Imported}}<div class="alert alert-success" role="status">{{t "admin.pgp.imported"}}</div>{{end}}
+{{if .Deleted}}<div class="alert alert-success" role="status">{{t "admin.pgp.deleted"}}</div>{{end}}
+{{if .Mismatch}}<div class="alert alert-warning" role="alert">{{t "admin.pgp.identity_mismatch"}}</div>{{end}}
+
+<section class="section-card" aria-labelledby="installation-secret-heading">
+  <h2 id="installation-secret-heading">{{t "admin.pgp.installation_secret"}}</h2>
+  <p>{{t "admin.pgp.installation_secret_description"}}</p>
+  {{if .InstallationSecretRotated}}<p class="alert alert-success" role="status">{{t "admin.pgp.installation_secret_rotated"}}</p>{{end}}
+  {{if .InstallationSecretPreviousUntil}}<p>{{t "admin.pgp.previous_secret_until"}} {{.InstallationSecretPreviousUntilDisplay}}.</p>{{end}}
+  <form method="post" action="{{.AdminBase}}/security/keypair/installation-secret/rotate" autocomplete="off">
+    <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+    <div class="form-group"><label for="installation-secret-password">{{t "admin.encryption.current_password"}}</label><input class="input" id="installation-secret-password" name="current_password" type="password" autocomplete="current-password" required></div>
+    <div class="form-group"><label for="installation-secret-confirm">{{t "admin.pgp.type_installation_rotate"}}</label><input class="input" id="installation-secret-confirm" name="confirm" required pattern="ROTATE"></div>
+    <div class="form-group"><label for="installation-secret-reason">{{t "admin.pgp.reason"}}</label><textarea class="input" id="installation-secret-reason" name="reason" minlength="10" maxlength="500" required></textarea></div>
+    <button class="btn btn-warning" type="submit">{{t "admin.pgp.rotate_installation_secret"}}</button>
+  </form>
+</section>
+
+<section class="section-card" aria-labelledby="pgp-status-heading">
+  <h2 id="pgp-status-heading">{{t "admin.pgp.status"}}</h2>
+  <dl>
+    <dt>{{t "admin.pgp.availability"}}</dt><dd>{{if .Available}}{{t "admin.pgp.available"}}{{else}}{{t "admin.pgp.unavailable"}}{{end}}</dd>
+    <dt>{{t "admin.pgp.fingerprint"}}</dt><dd class="break-anywhere">{{if .Metadata.Fingerprint}}{{.Metadata.Fingerprint}}{{else}}{{t "admin.pgp.none"}}{{end}}</dd>
+    <dt>{{t "admin.pgp.created"}}</dt><dd>{{if .Metadata.CreatedAt}}<time datetime="{{.Metadata.CreatedAt}}">{{.CreatedAtDisplay}}</time>{{else}}{{t "admin.pgp.none"}}{{end}}</dd>
+    <dt>{{t "admin.pgp.expires"}}</dt><dd>{{if .Metadata.ExpiresAt}}<time datetime="{{.Metadata.ExpiresAt}}">{{.ExpiresAtDisplay}}</time>{{else}}{{t "admin.pgp.none"}}{{end}}</dd>
+    <dt>{{t "admin.pgp.last_rotated"}}</dt><dd>{{if .Metadata.LastRotatedAt}}<time datetime="{{.Metadata.LastRotatedAt}}">{{.LastRotatedAtDisplay}}</time>{{else}}{{t "admin.pgp.never"}}{{end}}</dd>
+  </dl>
+  {{if .PublicAvailable}}<p><a class="btn btn-secondary" href="{{.AdminBase}}/security/keypair/public">{{t "admin.pgp.export_public"}}</a></p>{{end}}
+  {{if .Available}}
+  <p><a href="{{.PublicURL}}">{{t "admin.pgp.public_url"}}</a></p>
+  <form method="post" action="{{.AdminBase}}/security/keypair/republish" autocomplete="off">
+    <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+    <div class="form-group"><label for="pgp-republish-password">{{t "admin.pgp.current_password"}}</label><input class="input" id="pgp-republish-password" name="password" type="password" autocomplete="current-password" required></div>
+    <div class="form-group"><label for="pgp-republish-confirm">{{t "admin.pgp.type_republish"}}</label><input class="input" id="pgp-republish-confirm" name="confirm" required pattern="REPUBLISH PGP KEY"></div>
+    <div class="form-group"><label for="pgp-republish-reason">{{t "admin.pgp.reason"}}</label><textarea class="input" id="pgp-republish-reason" name="reason" minlength="10" maxlength="500" required></textarea></div>
+    <button class="btn btn-secondary" type="submit">{{t "admin.pgp.republish_button"}}</button>
+  </form>
+  {{end}}
+</section>
+
+{{if not .Available}}
+<section class="section-card" aria-labelledby="pgp-generate-heading">
+  <h2 id="pgp-generate-heading">{{t "admin.pgp.generate"}}</h2>
+  <p>{{t "admin.pgp.generate_help"}}</p>
+  <form method="post" action="{{.AdminBase}}/security/keypair/generate">
+    <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+    <button class="btn btn-primary" type="submit">{{t "admin.pgp.generate"}}</button>
+  </form>
+</section>
+{{else}}
+<section class="section-card" aria-labelledby="pgp-rotate-heading">
+  <h2 id="pgp-rotate-heading">{{t "admin.pgp.rotate"}}</h2>
+  <p>{{t "admin.pgp.rotate_help"}}</p>
+  <form method="post" action="{{.AdminBase}}/security/keypair/rotate" autocomplete="off">
+    <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+    <div class="form-group"><label for="pgp-rotate-password">{{t "admin.pgp.current_password"}}</label><input class="input" id="pgp-rotate-password" name="password" type="password" autocomplete="current-password" required></div>
+    <div class="form-group"><label for="pgp-rotate-confirm">{{t "admin.pgp.type_rotate"}}</label><input class="input" id="pgp-rotate-confirm" name="confirm" required pattern="ROTATE PGP KEY"></div>
+    <div class="form-group"><label for="pgp-rotate-reason">{{t "admin.pgp.reason"}}</label><textarea class="input" id="pgp-rotate-reason" name="reason" minlength="10" maxlength="500" required></textarea></div>
+    <button class="btn btn-warning" type="submit">{{t "admin.pgp.rotate"}}</button>
+  </form>
+</section>
+
+<section class="section-card" aria-labelledby="pgp-export-private-heading">
+  <h2 id="pgp-export-private-heading">{{t "admin.pgp.export_private"}}</h2>
+  <p>{{t "admin.pgp.export_private_help"}}</p>
+  <form method="post" action="{{.AdminBase}}/security/keypair/export" autocomplete="off">
+    <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+    <div class="form-group"><label for="pgp-export-password">{{t "admin.pgp.current_password"}}</label><input class="input" id="pgp-export-password" name="password" type="password" autocomplete="current-password" required></div>
+    <div class="form-group"><label for="pgp-export-confirm">{{t "admin.pgp.type_export"}}</label><input class="input" id="pgp-export-confirm" name="confirm" required pattern="EXPORT PGP KEY"></div>
+    <div class="form-group"><label for="pgp-export-reason">{{t "admin.pgp.reason"}}</label><textarea class="input" id="pgp-export-reason" name="reason" minlength="10" maxlength="500" required></textarea></div>
+    <button class="btn btn-secondary" type="submit">{{t "admin.pgp.export_private"}}</button>
+  </form>
+</section>
+
+<section class="section-card" aria-labelledby="pgp-delete-heading">
+  <h2 id="pgp-delete-heading">{{t "admin.pgp.delete"}}</h2>
+  <p class="alert alert-warning" role="alert">{{t "admin.pgp.delete_warning"}}</p>
+  <form method="post" action="{{.AdminBase}}/security/keypair/delete" autocomplete="off">
+    <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+    <div class="form-group"><label for="pgp-delete-password">{{t "admin.pgp.current_password"}}</label><input class="input" id="pgp-delete-password" name="password" type="password" autocomplete="current-password" required></div>
+    <div class="form-group"><label for="pgp-delete-confirm">{{t "admin.pgp.type_delete"}}</label><input class="input" id="pgp-delete-confirm" name="confirm" required pattern="DELETE PGP KEY"></div>
+    <div class="form-group"><label for="pgp-delete-reason">{{t "admin.pgp.reason"}}</label><textarea class="input" id="pgp-delete-reason" name="reason" minlength="10" maxlength="500" required></textarea></div>
+    <button class="btn btn-danger" type="submit">{{t "admin.pgp.delete"}}</button>
+  </form>
+</section>
+{{end}}
+
+{{if not .Available}}
+<section class="section-card" aria-labelledby="pgp-import-heading">
+  <h2 id="pgp-import-heading">{{t "admin.pgp.import"}}</h2>
+  <p>{{t "admin.pgp.import_help"}}</p>
+  <form method="post" action="{{.AdminBase}}/security/keypair/import" enctype="multipart/form-data" autocomplete="off">
+    <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+    {{if .Mismatch}}<div class="form-group"><label><input class="check-box" type="checkbox" name="allow_identity_mismatch" value="true"> {{t "admin.pgp.allow_identity_mismatch"}}</label></div>{{end}}
+    <div class="form-group"><label for="pgp-private-file">{{t "admin.pgp.private_file"}}</label><input class="input" id="pgp-private-file" name="private_key" type="file" accept=".asc,application/pgp-keys,text/plain" required></div>
+    <div class="form-group"><label for="pgp-import-password">{{t "admin.pgp.current_password"}}</label><input class="input" id="pgp-import-password" name="password" type="password" autocomplete="current-password" required></div>
+    <div class="form-group"><label for="pgp-import-confirm">{{t "admin.pgp.type_import"}}</label><input class="input" id="pgp-import-confirm" name="confirm" required pattern="IMPORT PGP KEY"></div>
+    <div class="form-group"><label for="pgp-import-reason">{{t "admin.pgp.reason"}}</label><textarea class="input" id="pgp-import-reason" name="reason" minlength="10" maxlength="500" required></textarea></div>
+    <button class="btn btn-secondary" type="submit">{{t "admin.pgp.import"}}</button>
+  </form>
+</section>
+{{end}}
+{{end}}

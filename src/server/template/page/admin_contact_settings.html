@@ -1,0 +1,53 @@
+{{template "admin" .}}
+
+{{define "content"}}
+<header class="page-header" aria-labelledby="contact-settings-heading">
+  <nav class="breadcrumb" aria-label="{{t "navigation.breadcrumb"}}"><a href="{{.AdminBase}}/pages"><span aria-hidden="true">← </span>{{t "admin.pages.title"}}</a></nav>
+  <h1 id="contact-settings-heading" class="page-title">{{t "admin.pages.contact"}}</h1>
+  <p class="page-lead">{{t "admin.pages.contact.description"}}</p>
+</header>
+{{if .FlashError}}<p class="alert alert-error" role="alert">{{.FlashError}}</p>{{end}}
+{{if .FlashSuccess}}<p class="alert alert-success" role="status">{{.FlashSuccess}}</p>{{end}}
+<section class="section-card" aria-labelledby="contact-settings-form-heading">
+  <h2 id="contact-settings-form-heading">{{t "admin.pages.contact.settings"}}</h2>
+  <form method="post" action="{{.AdminBase}}/pages/contact">
+    <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+    <div class="form-group">
+      <label for="contact-enabled">{{t "admin.pages.contact.enabled"}}</label>
+      <select class="input" id="contact-enabled" name="enabled">
+        <option value="true"{{if .ContactEnabled}} selected{{end}}>{{t "admin.pages.contact.enabled_option"}}</option>
+        <option value="false"{{if not .ContactEnabled}} selected{{end}}>{{t "admin.pages.contact.disabled_option"}}</option>
+      </select>
+      <p class="form-group-help">{{t "admin.pages.contact.enabled_help"}}</p>
+    </div>
+    <div class="form-group">
+      <label for="contact-recipient-email">{{t "admin.pages.contact.recipient_email"}}</label>
+      <input class="input" id="contact-recipient-email" name="recipient_email" type="email" autocomplete="email" maxlength="254" value="{{.RecipientEmail}}" aria-describedby="contact-recipient-help">
+      <p class="form-group-help" id="contact-recipient-help">{{t "admin.pages.contact.recipient_help"}}</p>
+    </div>
+    <div class="form-group">
+      <label for="contact-captcha">{{t "admin.pages.contact.captcha"}}</label>
+      <select class="input" id="contact-captcha" name="captcha">
+        <option value="simple"{{if eq .Captcha "simple"}} selected{{end}}>{{t "admin.pages.contact.captcha_simple"}}</option>
+        <option value="recaptcha"{{if eq .Captcha "recaptcha"}} selected{{end}}>{{t "admin.pages.contact.captcha_recaptcha"}}</option>
+        <option value="hcaptcha"{{if eq .Captcha "hcaptcha"}} selected{{end}}>{{t "admin.pages.contact.captcha_hcaptcha"}}</option>
+      </select>
+    </div>
+    <div class="form-group">
+      <label for="contact-success-message">{{t "admin.pages.contact.success_message"}}</label>
+      <textarea class="input" id="contact-success-message" name="success_message" rows="4" maxlength="1000">{{.SuccessMessage}}</textarea>
+      <p class="form-group-help">{{t "admin.pages.contact.success_help"}}</p>
+    </div>
+    <div class="form-actions"><button class="btn btn-primary" type="submit" name="action" value="save">{{t "button.save"}}</button></div>
+  </form>
+</section>
+<section class="section-card" aria-labelledby="contact-test-heading">
+  <h2 id="contact-test-heading">{{t "admin.pages.contact.test_title"}}</h2>
+  <p>{{t "admin.pages.contact.test_description"}}</p>
+  <form method="post" action="{{.AdminBase}}/pages/contact">
+    <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+    <input type="hidden" name="action" value="test">
+    <button class="btn" type="submit">{{t "admin.pages.contact.test_button"}}</button>
+  </form>
+</section>
+{{end}}

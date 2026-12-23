@@ -1,0 +1,4 @@
+{app_name} entered maintenance mode.
+Reason: {reason}
+Started at: {since}
+Check the server health endpoint for recovery guidance.

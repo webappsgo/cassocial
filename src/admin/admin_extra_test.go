@@ -9,8 +9,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/casapps/cassocial/src/config"
-	"github.com/casapps/cassocial/src/server/store"
+	"github.com/webappsgo/cassocial/src/config"
+	"github.com/webappsgo/cassocial/src/server/store"
 )
 
 func TestHandleUserCreate_Post(t *testing.T) {
@@ -19,7 +19,7 @@ func TestHandleUserCreate_Post(t *testing.T) {
 	mux := http.NewServeMux()
 	a.RegisterRoutes(mux)
 
-	body := `{"username":"newuser","email":"newuser@example.com","password":"ValidPass1"}`
+	body := `{"username":"newuser","email":"newuser@cassocial.invalid","password":"ValidPass1"}`
 	req := httptest.NewRequest(http.MethodPost, "/admin/users/create", strings.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
 	rr := httptest.NewRecorder()
@@ -399,7 +399,7 @@ func newFailWriter() *failWriter {
 }
 
 func (f *failWriter) Header() http.Header         { return f.header }
-func (f *failWriter) WriteHeader(code int)         { f.statusCode = code }
+func (f *failWriter) WriteHeader(code int)        { f.statusCode = code }
 func (f *failWriter) Write(_ []byte) (int, error) { return 0, errors.New("write error") }
 
 func TestRenderJSON_EncodeError(t *testing.T) {
@@ -447,14 +447,14 @@ func TestRequireAuth_PassThrough(t *testing.T) {
 // ---------------------------------------------------------------------------
 
 func TestGenerateSetupToken_DBError(t *testing.T) {
-	// Use a DB without migrations so the settings table does not exist.
+	// Use a DB without schema initialization so the settings table does not exist.
 	tmp := t.TempDir()
 	db, err := store.Connect("sqlite", tmp+"/noschema.db")
 	if err != nil {
 		t.Fatalf("store.Connect: %v", err)
 	}
-	defer db.Close()
-	// Deliberately skip RunMigrations — settings table absent.
+	defer func() { _ = db.Close() }()
+	// Deliberately skip EnsureSchema — settings table absent.
 
 	cfg := &config.Config{}
 	cfg.Server.Mode = "development"

@@ -1,0 +1,32 @@
+{{template "admin" .}}
+
+{{define "content"}}
+<header class="page-header">
+  <h1 class="page-title">{{t "admin.nodes.add.title"}}</h1>
+  <p class="page-lead">{{t "admin.nodes.add.description"}}</p>
+</header>
+<p><a class="btn btn-secondary" href="{{.AdminBase}}/nodes">{{t "admin.nodes.add.back"}}</a></p>
+{{if .FormError}}<div class="alert alert-error" role="alert">{{.FormError}}</div>{{end}}
+{{if .JoinToken}}
+<section class="card" aria-labelledby="join-token-heading">
+  <h2 id="join-token-heading">{{t "admin.nodes.add.token_title"}}</h2>
+  <p>{{t "admin.nodes.add.token_once"}}</p>
+  <dl class="detail-list">
+    <dt>{{t "admin.nodes.hostname"}}</dt><dd class="long-string">{{.JoinToken.Hostname}}</dd>
+    {{if .JoinToken.Label}}<dt>{{t "admin.nodes.display_name"}}</dt><dd>{{.JoinToken.Label}}</dd>{{end}}
+    <dt>{{t "admin.nodes.add.expires"}}</dt><dd>{{formatDateTime .TokenExpiresAt .AdminDateFormat .AdminTimeFormat}}</dd>
+  </dl>
+  <pre class="long-string" tabindex="0">{{.JoinToken.Token}}</pre>
+</section>
+{{else if .RegistryUnavailable}}
+<section class="card"><h2>{{t "admin.nodes.add.database_settings"}}</h2><p>{{t "admin.nodes.add.unavailable"}}</p><a class="btn btn-secondary" href="{{.AdminBase}}/settings">{{t "admin.nodes.add.database_settings"}}</a></section>
+{{else}}
+<form method="post" action="{{.AdminBase}}/nodes/add" class="form-stack">
+  <label for="hostname">{{t "admin.nodes.add.hostname"}}</label>
+  <input id="hostname" name="hostname" type="text" value="{{.Hostname}}" maxlength="253" required autocomplete="off">
+  <label for="label">{{t "admin.nodes.add.label"}}</label>
+  <input id="label" name="label" type="text" value="{{.Label}}" maxlength="80" autocomplete="off">
+  <button class="btn btn-primary" type="submit">{{t "admin.nodes.add.submit"}}</button>
+</form>
+{{end}}
+{{end}}

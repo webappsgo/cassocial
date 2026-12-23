@@ -1,0 +1,16 @@
+{{define "content"}}
+<div class="container container-sm">
+    <header class="page-header"><h1 class="page-title">{{t "domains.delete_title"}}</h1></header>
+    {{if eq .Error "confirmation"}}<p role="alert">{{t "domains.error.confirmation"}}</p>{{end}}
+    <section class="section-card" aria-labelledby="domain-delete-heading">
+      <h2 id="domain-delete-heading" class="long-string">{{if .Domain.IsWildcard}}*.{{end}}{{.Domain.Domain}}</h2>
+      <p>{{t "domains.delete_warning"}}</p>
+      <form method="post" action="/users/domains/{{if .Domain.IsWildcard}}*.{{end}}{{.Domain.Domain}}/delete">
+        <label for="confirm">{{t "domains.confirm_label"}} <code>{{if .Domain.IsWildcard}}*.{{end}}{{.Domain.Domain}}</code></label>
+        <input class="input long-string" id="confirm" name="confirm" type="text" required autocomplete="off">
+        <button class="btn btn-danger" type="submit">{{t "domains.delete"}}</button>
+        <a class="btn btn-secondary" href="/users/domains/{{if .Domain.IsWildcard}}*.{{end}}{{.Domain.Domain}}">{{t "domains.cancel"}}</a>
+      </form>
+    </section>
+</div>
+{{end}}

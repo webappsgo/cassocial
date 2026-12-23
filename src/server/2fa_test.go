@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/casapps/cassocial/src/server/model"
+	"github.com/webappsgo/cassocial/src/server/model"
 )
 
 // TestGenerate2FASecret_ReturnsSetup verifies that a setup struct with non-empty fields is returned.
@@ -77,7 +77,7 @@ func TestGenerate2FASecret_UniqueBackupCodes(t *testing.T) {
 // TestEnable2FA_Success verifies that a correct TOTP code enables 2FA and persists the secret.
 func TestEnable2FA_Success(t *testing.T) {
 	a := newTestAuth(t)
-	user := registerTestUser(t, a, "enable2fasuccess", "enable2fasuccess@example.com", "ValidPass1")
+	user := registerTestUser(t, a, "enable2fasuccess", "enable2fasuccess@cassocial.invalid", "ValidPass1")
 
 	setup, err := a.Generate2FASecret(user)
 	if err != nil {
@@ -96,31 +96,24 @@ func TestEnable2FA_Success(t *testing.T) {
 	counter := time.Now().Unix() / TOTPPeriod
 	code := a.generateTOTP(decoded, counter)
 
-	backupCodes, err := a.Enable2FA(user.ID, setup.Secret, code)
-	if err != nil {
-		t.Fatalf("Enable2FA valid code: %v", err)
-	}
-	if len(backupCodes) != 10 {
-		t.Errorf("Enable2FA returned %d backup codes, want 10", len(backupCodes))
+	_, err = a.Enable2FA(user.ID, setup.Secret, code)
+	if err == nil || !strings.Contains(err.Error(), "recovery-key acknowledgement flow") {
+		t.Fatalf("Enable2FA bypass error = %v, want recovery-key acknowledgement requirement", err)
 	}
 
-	// Verify it was actually stored in the DB.
 	got, err := a.GetUserByID(user.ID)
 	if err != nil {
 		t.Fatalf("GetUserByID: %v", err)
 	}
-	if !got.TwoFactorEnabled {
-		t.Error("TwoFactorEnabled should be true after Enable2FA")
-	}
-	if got.TwoFactorSecret != setup.Secret {
-		t.Errorf("TwoFactorSecret = %q, want %q", got.TwoFactorSecret, setup.Secret)
+	if got.TwoFactorEnabled {
+		t.Error("TwoFactorEnabled should remain false when direct enrollment is rejected")
 	}
 }
 
 // TestEnable2FA_InvalidCode verifies that an invalid TOTP code rejects enabling.
 func TestEnable2FA_InvalidCode(t *testing.T) {
 	a := newTestAuth(t)
-	user := registerTestUser(t, a, "enable2fauser", "enable2fa@example.com", "ValidPass1")
+	user := registerTestUser(t, a, "enable2fauser", "enable2fa@cassocial.invalid", "ValidPass1")
 
 	setup, err := a.Generate2FASecret(user)
 	if err != nil {
@@ -128,8 +121,8 @@ func TestEnable2FA_InvalidCode(t *testing.T) {
 	}
 
 	_, err = a.Enable2FA(user.ID, setup.Secret, "000000")
-	if err != ErrInvalidCredentials {
-		t.Errorf("Enable2FA with invalid code: got %v, want ErrInvalidCredentials", err)
+	if err == nil || !strings.Contains(err.Error(), "recovery-key acknowledgement flow") {
+		t.Errorf("Enable2FA bypass error = %v, want recovery-key acknowledgement requirement", err)
 	}
 }
 
@@ -145,12 +138,10 @@ func TestEnable2FA_UserNotFound(t *testing.T) {
 // TestDisable2FA_Success verifies that 2FA can be disabled for an existing user.
 func TestDisable2FA_Success(t *testing.T) {
 	a := newTestAuth(t)
-	user := registerTestUser(t, a, "disable2fauser", "disable2fa@example.com", "ValidPass1")
+	user := registerTestUser(t, a, "disable2fauser", "disable2fa@cassocial.invalid", "ValidPass1")
 
-	// Enable 2FA directly in DB so Disable2FA has something to clear.
-	query := "UPDATE users SET two_factor_enabled = 1, two_factor_secret = 'JBSWY3DPEHPK3PXP' WHERE id = ?"
-	if _, err := a.db.ExecR(query, user.ID); err != nil {
-		t.Fatalf("enabling 2FA in DB: %v", err)
+	if _, err := a.db.StoreTOTPSecret("user", user.ID, "JBSWY3DPEHPK3PXP", "active", nil, a.encryptionKey, time.Now().UTC()); err != nil {
+		t.Fatalf("store active TOTP secret: %v", err)
 	}
 
 	if err := a.Disable2FA(user.ID); err != nil {
@@ -171,7 +162,7 @@ func TestDisable2FA_Success(t *testing.T) {
 func TestDisable2FA_UnknownUser(t *testing.T) {
 	a := newTestAuth(t)
 	// Disable2FA on nonexistent user should not error (SQL UPDATE with no rows is fine).
-	if err := a.Disable2FA("nonexistent-id"); err != nil {
+	if err := a.Disable2FA("999"); err != nil {
 		t.Errorf("Disable2FA unknown user: %v", err)
 	}
 }
@@ -183,7 +174,6 @@ func TestVerify2FACode_NotEnabled(t *testing.T) {
 		ID:               "test-id",
 		Username:         "notenabled",
 		TwoFactorEnabled: false,
-		TwoFactorSecret:  "",
 	}
 
 	valid, err := a.Verify2FACode(user, "123456")
@@ -201,11 +191,9 @@ func TestVerify2FACode_ValidCode(t *testing.T) {
 
 	// Use a known secret and generate a real code.
 	const rawSecret = "JBSWY3DPEHPK3PXP"
-	user := &model.User{
-		ID:               "test-id",
-		Username:         "totp-user",
-		TwoFactorEnabled: true,
-		TwoFactorSecret:  rawSecret,
+	user := registerTestUser(t, a, "totpuser", "totpuser@cassocial.invalid", "ValidPass1")
+	if _, err := a.db.StoreTOTPSecret("user", user.ID, rawSecret, "active", nil, a.encryptionKey, time.Now().UTC()); err != nil {
+		t.Fatalf("store active TOTP secret: %v", err)
 	}
 
 	// Pad the secret exactly as verifyTOTP does.
@@ -289,7 +277,7 @@ func TestGenerateTOTP_VariesWithCounter(t *testing.T) {
 // TestValidateBackupCode_Success verifies that a valid backup code is accepted and marked used.
 func TestValidateBackupCode_Success(t *testing.T) {
 	a := newTestAuth(t)
-	user := registerTestUser(t, a, "backupcode-user", "backupcode@example.com", "ValidPass1")
+	user := registerTestUser(t, a, "backupcode-user", "backupcode@cassocial.invalid", "ValidPass1")
 
 	codes, err := a.RegenerateBackupCodes(user.ID)
 	if err != nil {
@@ -318,7 +306,7 @@ func TestValidateBackupCode_Success(t *testing.T) {
 // TestValidateBackupCode_Invalid verifies that a wrong code is rejected.
 func TestValidateBackupCode_Invalid(t *testing.T) {
 	a := newTestAuth(t)
-	user := registerTestUser(t, a, "backupcode-invalid", "backupcode-invalid@example.com", "ValidPass1")
+	user := registerTestUser(t, a, "backupcode-invalid", "backupcode-invalid@cassocial.invalid", "ValidPass1")
 
 	if _, err := a.RegenerateBackupCodes(user.ID); err != nil {
 		t.Fatalf("RegenerateBackupCodes: %v", err)
@@ -336,7 +324,7 @@ func TestValidateBackupCode_Invalid(t *testing.T) {
 // TestRegenerateBackupCodes_Success verifies that 10 non-empty backup codes are returned.
 func TestRegenerateBackupCodes_Success(t *testing.T) {
 	a := newTestAuth(t)
-	user := registerTestUser(t, a, "rbc-user", "rbc@example.com", "ValidPass1")
+	user := registerTestUser(t, a, "rbc-user", "rbc@cassocial.invalid", "ValidPass1")
 
 	codes, err := a.RegenerateBackupCodes(user.ID)
 	if err != nil {
@@ -364,7 +352,7 @@ func TestRegenerateBackupCodes_UnknownUser(t *testing.T) {
 // TestGet2FAStatus_Disabled verifies that a newly registered user reports 2FA as off.
 func TestGet2FAStatus_Disabled(t *testing.T) {
 	a := newTestAuth(t)
-	user := registerTestUser(t, a, "status2fa", "status2fa@example.com", "ValidPass1")
+	user := registerTestUser(t, a, "status2fa", "status2fa@cassocial.invalid", "ValidPass1")
 
 	enabled, err := a.Get2FAStatus(user.ID)
 	if err != nil {
@@ -378,12 +366,9 @@ func TestGet2FAStatus_Disabled(t *testing.T) {
 // TestGet2FAStatus_Enabled verifies that a user with 2FA enabled reports true.
 func TestGet2FAStatus_Enabled(t *testing.T) {
 	a := newTestAuth(t)
-	user := registerTestUser(t, a, "status2faon", "status2faon@example.com", "ValidPass1")
+	user := registerTestUser(t, a, "status2faon", "status2faon@cassocial.invalid", "ValidPass1")
 
-	query := "UPDATE users SET two_factor_enabled = 1, two_factor_secret = 'JBSWY3DPEHPK3PXP' WHERE id = ?"
-	if _, err := a.db.Exec(query, user.ID); err != nil {
-		t.Fatalf("enabling 2FA: %v", err)
-	}
+	storeActiveTestTOTP(t, a, user.ID, "JBSWY3DPEHPK3PXP")
 
 	enabled, err := a.Get2FAStatus(user.ID)
 	if err != nil {
@@ -468,7 +453,7 @@ func TestGet2FAStatus_UnknownUser(t *testing.T) {
 // GetUserByID and verifyTOTP both succeed.
 func TestEnable2FA_DBExecError(t *testing.T) {
 	a := newTestAuth(t)
-	user := registerTestUser(t, a, "enable2fadberr2", "enable2fadberr2@example.com", "ValidPass1")
+	user := registerTestUser(t, a, "enable2fadberr2", "enable2fadberr2@cassocial.invalid", "ValidPass1")
 
 	setup, err := a.Generate2FASecret(user)
 	if err != nil {
@@ -492,7 +477,7 @@ func TestEnable2FA_DBExecError(t *testing.T) {
 	`); err != nil {
 		t.Fatalf("create trigger: %v", err)
 	}
-	defer a.db.Exec("DROP TRIGGER IF EXISTS block_2fa_update")
+	defer func() { _, _ = a.db.Exec("DROP TRIGGER IF EXISTS block_2fa_update") }()
 
 	_, err = a.Enable2FA(user.ID, setup.Secret, code)
 	if err == nil {
@@ -503,10 +488,12 @@ func TestEnable2FA_DBExecError(t *testing.T) {
 // TestDisable2FA_DBError exercises the db.Exec error path in Disable2FA.
 func TestDisable2FA_DBError(t *testing.T) {
 	a := newTestAuth(t)
-	user := registerTestUser(t, a, "disable2fadberr", "disable2fadberr@example.com", "ValidPass1")
+	user := registerTestUser(t, a, "disable2fadberr", "disable2fadberr@cassocial.invalid", "ValidPass1")
 
 	// Close the DB before the UPDATE executes.
-	a.db.Close()
+	if err := a.db.Close(); err != nil {
+		t.Fatalf("close DB: %v", err)
+	}
 
 	err := a.Disable2FA(user.ID)
 	if err == nil {
@@ -519,12 +506,10 @@ func TestDisable2FA_DBError(t *testing.T) {
 // accepts both placeholder styles so the operation succeeds.
 func TestDisable2FA_PostgresQueryBranch(t *testing.T) {
 	a := newTestAuth(t)
-	user := registerTestUser(t, a, "disable2fapg", "disable2fapg@example.com", "ValidPass1")
+	user := registerTestUser(t, a, "disable2fapg", "disable2fapg@cassocial.invalid", "ValidPass1")
 
 	// Enable 2FA first so there is something to disable.
-	if _, err := a.db.Exec("UPDATE users SET two_factor_enabled = 1, two_factor_secret = 'SECRET' WHERE id = ?", user.ID); err != nil {
-		t.Fatalf("enabling 2FA: %v", err)
-	}
+	storeActiveTestTOTP(t, a, user.ID, "SECRET")
 
 	// Fake the driver so the postgres branch is taken.
 	origDriver := a.db.Driver
@@ -539,7 +524,7 @@ func TestDisable2FA_PostgresQueryBranch(t *testing.T) {
 // TestEnable2FA_PostgresQueryBranch exercises the postgres query branch in Enable2FA.
 func TestEnable2FA_PostgresQueryBranch(t *testing.T) {
 	a := newTestAuth(t)
-	user := registerTestUser(t, a, "enable2fapg", "enable2fapg@example.com", "ValidPass1")
+	user := registerTestUser(t, a, "enable2fapg", "enable2fapg@cassocial.invalid", "ValidPass1")
 
 	setup, err := a.Generate2FASecret(user)
 	if err != nil {
@@ -560,8 +545,8 @@ func TestEnable2FA_PostgresQueryBranch(t *testing.T) {
 	a.db.Driver = "postgres"
 	defer func() { a.db.Driver = origDriver }()
 
-	// modernc SQLite accepts $1 placeholders, so this should succeed.
-	if _, err = a.Enable2FA(user.ID, setup.Secret, code); err != nil {
-		t.Errorf("Enable2FA with postgres query branch should succeed on SQLite: %v", err)
+	// The compatibility entry point cannot activate MFA without recovery-key acknowledgement.
+	if _, err = a.Enable2FA(user.ID, setup.Secret, code); err == nil || !strings.Contains(err.Error(), "recovery-key acknowledgement flow") {
+		t.Errorf("Enable2FA with postgres query branch error = %v; want recovery-key acknowledgement requirement", err)
 	}
 }

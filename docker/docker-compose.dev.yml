@@ -1,29 +1,39 @@
-name: cassocial-dev
+name: cassocial
+
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "5m"
+    max-file: "1"
 
 services:
   cassocial:
-    image: ghcr.io/casapps/cassocial:latest
-    container_name: cassocial-dev
-    restart: unless-stopped
+    image: ghcr.io/webappsgo/cassocial:devel
+    container_name: cassocial-app
+    hostname: cassocial
+    restart: always
+    pull_policy: always
+    logging: *default-logging
     environment:
-      # Development: relaxed security, verbose logging, no caching
-      # Does NOT enable debug endpoints - uncomment DEBUG=true for that
-      - MODE=development
-      - TZ=America/New_York
-      # DEBUG: Uncomment to enable pprof, expvar, detailed request logging
-      # - DEBUG=true
-    ports:
-      # Development: accessible from all interfaces
-      - "64580:80"
+      DEBUG: true
+      MODE: development
+      PORT: 80
+      TZ: ${TZ:-America/New_York}
     volumes:
-      # TEMP DIR WORKFLOW: ./rootfs/ resolves to $TEMP_DIR/rootfs/
-      # NEVER run from project directory - always use temp dir workflow
-      - ./rootfs/config:/config
-      - ./rootfs/data:/data
+      - ./volumes/config:/config
+      - ./volumes/data:/data
+    ports:
+      - "64580:80"
+    healthcheck:
+      test: ["CMD", "/usr/local/bin/cassocial", "--status"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+      start_period: 90s
     networks:
-      - cassocial-dev
+      - cassocial
 
 networks:
-  cassocial-dev:
-    name: cassocial-dev
+  cassocial:
+    name: cassocial
     external: false

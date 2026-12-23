@@ -59,6 +59,24 @@ func TestRateLimiter_Allow_WindowReset(t *testing.T) {
 	}
 }
 
+func TestRateLimiter_UsesSlidingWindow(t *testing.T) {
+	limiter := NewRateLimiter(2, 200*time.Millisecond)
+	if !limiter.Allow("sliding-client") {
+		t.Fatal("first request should be allowed")
+	}
+	time.Sleep(110 * time.Millisecond)
+	if !limiter.Allow("sliding-client") {
+		t.Fatal("second request should be allowed")
+	}
+	time.Sleep(110 * time.Millisecond)
+	if !limiter.Allow("sliding-client") {
+		t.Fatal("third request should be allowed after the oldest request expires")
+	}
+	if limiter.Allow("sliding-client") {
+		t.Fatal("fourth request should be blocked while the second and third remain in the window")
+	}
+}
+
 func TestRateLimiter_Reset(t *testing.T) {
 	rl := NewRateLimiter(2, time.Minute)
 	rl.Allow("reset-test")
@@ -160,9 +178,8 @@ func TestRateLimiter_CleanupLoop_Fires(t *testing.T) {
 	// Add a stale entry (last accessed over 2x cleanupInterval ago)
 	staleAccess := time.Now().Add(-1 * time.Hour)
 	rl.requests["stale-loop"] = &rateLimitEntry{
-		count:      1,
-		resetTime:  staleAccess,
-		lastAccess: staleAccess,
+		count:     1,
+		resetTime: staleAccess,
 	}
 
 	// Start cleanup goroutine
@@ -190,11 +207,11 @@ func TestRateLimiter_GetRemaining_NegativeCount(t *testing.T) {
 		cleanupInterval: time.Minute,
 	}
 
-	// Directly inject an entry where count exceeds limit to exercise the remaining < 0 branch.
+	// Directly inject more active requests than the configured limit.
 	rl.requests["overflow-client"] = &rateLimitEntry{
-		count:      10, // exceeds limit of 2
-		resetTime:  time.Now().Add(time.Minute),
-		lastAccess: time.Now(),
+		count:     10,
+		requests:  []time.Time{time.Now(), time.Now(), time.Now()},
+		resetTime: time.Now().Add(time.Minute),
 	}
 
 	remaining := rl.GetRemaining("overflow-client")
@@ -214,9 +231,8 @@ func TestRateLimiter_Cleanup(t *testing.T) {
 	// Add a stale entry
 	staleTime := time.Now().Add(-1 * time.Hour)
 	rl.requests["stale"] = &rateLimitEntry{
-		count:      1,
-		resetTime:  staleTime,
-		lastAccess: staleTime,
+		count:     1,
+		resetTime: staleTime,
 	}
 
 	// Add a fresh entry

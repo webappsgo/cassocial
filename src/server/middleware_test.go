@@ -2,10 +2,18 @@ package server
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
 	"testing"
 	"time"
+
+	"github.com/webappsgo/cassocial/src/server/model"
+	"github.com/webappsgo/cassocial/src/server/store"
 )
 
 // newTestMiddleware creates a Middleware backed by an in-memory SQLite database.
@@ -68,7 +76,7 @@ func TestRequireAuth_InvalidToken(t *testing.T) {
 func TestRequireAuth_ValidToken(t *testing.T) {
 	a := newTestAuth(t)
 	m := NewMiddleware(a)
-	user := registerTestUser(t, a, "mw-user", "mw@example.com", "ValidPass1")
+	user := registerTestUser(t, a, "mw-user", "mw@cassocial.invalid", "ValidPass1")
 
 	token, err := a.GenerateToken(user)
 	if err != nil {
@@ -93,11 +101,102 @@ func TestRequireAuth_ValidToken(t *testing.T) {
 	}
 }
 
-// TestRequireAuth_CookieFallback verifies that a token in a cookie is accepted.
-func TestRequireAuth_CookieFallback(t *testing.T) {
+func TestRequireAuth_AcceptsOpaqueUserTokenAndTracksUse(t *testing.T) {
 	a := newTestAuth(t)
 	m := NewMiddleware(a)
-	user := registerTestUser(t, a, "cookie-user", "cookie@example.com", "ValidPass1")
+	user := registerTestUser(t, a, "opaque-user", "opaque@cassocial.invalid", "ValidPass1")
+	if err := a.db.EnsureUserAccountSchema(); err != nil {
+		t.Fatalf("EnsureUserAccountSchema: %v", err)
+	}
+	raw := "usr_0123456789ABCDEFGHIJKLMNOPQRSTUV"
+	digest := sha256.Sum256([]byte(raw))
+	metadata := &store.UserAPIToken{Name: "middleware", TokenPrefix: raw[:8], Scope: "read"}
+	if err := a.db.CreateUserAPIToken(metadata, hex.EncodeToString(digest[:]), user.ID); err != nil {
+		t.Fatalf("CreateUserAPIToken: %v", err)
+	}
+	called := false
+	next := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		called = true
+		if got, ok := r.Context().Value(ContextKeyUserID).(string); !ok || got != user.ID {
+			t.Errorf("user ID in context = %q, want %q", got, user.ID)
+		}
+		if got, ok := r.Context().Value(ContextKeyTokenScope).(string); !ok || got != "read" {
+			t.Errorf("token scope in context = %q, want read", got)
+		}
+	})
+	req := makeTokenRequest(raw)
+	req.URL.Path = "/api/v1/users/settings"
+	rr := httptest.NewRecorder()
+	m.RequireAuth(next).ServeHTTP(rr, req)
+	if !called || rr.Code != http.StatusOK {
+		t.Fatalf("valid opaque token did not pass: called=%v status=%d body=%s", called, rr.Code, rr.Body.String())
+	}
+	stored, err := a.db.GetUserAPIToken(user.ID, metadata.ID)
+	if err != nil || stored.LastUsedAt == nil {
+		t.Fatalf("successful token use was not recorded: token=%+v err=%v", stored, err)
+	}
+}
+
+func TestRequireAuth_ReportsRevokedOpaqueTokenCode(t *testing.T) {
+	m := newTestMiddleware(t)
+	logDir := t.TempDir()
+	logger, err := NewLogger(logDir, "json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = logger.Close() })
+	m.SetLogger(logger)
+	request := makeTokenRequest("usr_0123456789ABCDEFGHIJKLMNOPQRSTUV")
+	request.Header.Set("User-Agent", "cassocial-cli/1.0")
+	response := httptest.NewRecorder()
+	m.RequireAuth(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+		t.Fatal("revoked token reached protected handler")
+	})).ServeHTTP(response, request)
+	if response.Code != http.StatusUnauthorized {
+		t.Fatalf("status = %d, want %d", response.Code, http.StatusUnauthorized)
+	}
+	if !strings.Contains(response.Body.String(), `"error":"TOKEN_REVOKED"`) {
+		t.Fatalf("response = %s, want TOKEN_REVOKED code", response.Body.String())
+	}
+	audit, err := os.ReadFile(filepath.Join(logDir, "audit.log"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(audit), `"message":"cli.token_revoked_detected on api_token"`) || !strings.Contains(string(audit), `"token_prefix":"usr_0123"`) || strings.Contains(string(audit), "usr_0123456789ABCDEFGHIJKLMNOPQRSTUV") {
+		t.Fatalf("audit entry does not contain safe CLI token-revocation details: %s", audit)
+	}
+}
+
+func TestRequireAuth_EnforcesOpaqueTokenScope(t *testing.T) {
+	a := newTestAuth(t)
+	m := NewMiddleware(a)
+	user := registerTestUser(t, a, "scoped-user", "scoped@cassocial.invalid", "ValidPass1")
+	if err := a.db.EnsureUserAccountSchema(); err != nil {
+		t.Fatalf("EnsureUserAccountSchema: %v", err)
+	}
+	raw := "usr_0123456789ABCDEFGHIJKLMNOPQRSTUV"
+	digest := sha256.Sum256([]byte(raw))
+	metadata := &store.UserAPIToken{Name: "read-only", TokenPrefix: raw[:8], Scope: "read"}
+	if err := a.db.CreateUserAPIToken(metadata, hex.EncodeToString(digest[:]), user.ID); err != nil {
+		t.Fatalf("CreateUserAPIToken: %v", err)
+	}
+	called := false
+	next := http.HandlerFunc(func(http.ResponseWriter, *http.Request) { called = true })
+	req := makeTokenRequest(raw)
+	req.Method = http.MethodPost
+	req.URL.Path = "/api/v1/users/settings"
+	rr := httptest.NewRecorder()
+	m.RequireAuth(next).ServeHTTP(rr, req)
+	if called || rr.Code != http.StatusForbidden {
+		t.Fatalf("read-only token mutation: called=%v status=%d, want 403", called, rr.Code)
+	}
+}
+
+// TestRequireAuth_RejectsCookie verifies browser cookies cannot authenticate API requests.
+func TestRequireAuth_RejectsCookie(t *testing.T) {
+	a := newTestAuth(t)
+	m := NewMiddleware(a)
+	user := registerTestUser(t, a, "cookie-user", "cookie@cassocial.invalid", "ValidPass1")
 
 	token, err := a.GenerateToken(user)
 	if err != nil {
@@ -114,8 +213,11 @@ func TestRequireAuth_CookieFallback(t *testing.T) {
 	rr := httptest.NewRecorder()
 	m.RequireAuth(next).ServeHTTP(rr, req)
 
-	if !called {
-		t.Error("RequireAuth should accept token from cookie")
+	if called {
+		t.Error("RequireAuth must reject browser cookies for API authentication")
+	}
+	if rr.Code != http.StatusUnauthorized {
+		t.Errorf("RequireAuth cookie status = %d, want %d", rr.Code, http.StatusUnauthorized)
 	}
 }
 
@@ -183,36 +285,45 @@ func TestRequireRole_NoRole(t *testing.T) {
 // TestRequireAdmin_AdminPasses verifies that RequireAdmin allows an admin.
 func TestRequireAdmin_AdminPasses(t *testing.T) {
 	m := newTestMiddleware(t)
+	admin := &store.ServerAdmin{ID: "server-admin-id", Username: "server-admin"}
+	if err := m.auth.db.CreateServerAdmin(admin); err != nil {
+		t.Fatalf("CreateServerAdmin: %v", err)
+	}
+	token, err := m.auth.GenerateTokenForAccount(&model.User{ID: admin.ID, Username: admin.Username, Role: "admin"}, "admin")
+	if err != nil {
+		t.Fatalf("GenerateToken: %v", err)
+	}
 
 	called := false
 	next := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		called = true
 	})
 
-	req := httptest.NewRequest(http.MethodGet, "/", nil)
-	ctx := context.WithValue(req.Context(), ContextKeyRole, "admin")
-	req = req.WithContext(ctx)
-
+	req := makeTokenRequest(token)
 	rr := httptest.NewRecorder()
 	m.RequireAdmin(next).ServeHTTP(rr, req)
 
 	if !called {
-		t.Error("RequireAdmin should allow admin role")
+		t.Error("RequireAdmin should allow a token for an identity in server_admins")
 	}
 }
 
 // TestRequireAdmin_UserBlocked verifies that RequireAdmin blocks a regular user.
 func TestRequireAdmin_UserBlocked(t *testing.T) {
-	m := newTestMiddleware(t)
+	a := newTestAuth(t)
+	m := NewMiddleware(a)
+	user := registerTestUser(t, a, "ordinary-user", "ordinary@cassocial.invalid", "ValidPass1")
+	user.Role = "admin"
+	token, err := a.GenerateToken(user)
+	if err != nil {
+		t.Fatalf("GenerateToken: %v", err)
+	}
 
 	next := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		t.Error("next should not be called for non-admin")
 	})
 
-	req := httptest.NewRequest(http.MethodGet, "/", nil)
-	ctx := context.WithValue(req.Context(), ContextKeyRole, "user")
-	req = req.WithContext(ctx)
-
+	req := makeTokenRequest(token)
 	rr := httptest.NewRecorder()
 	m.RequireAdmin(next).ServeHTTP(rr, req)
 
@@ -221,11 +332,68 @@ func TestRequireAdmin_UserBlocked(t *testing.T) {
 	}
 }
 
+func TestRequireAuth_ServerAdminTokenBlocked(t *testing.T) {
+	m := newTestMiddleware(t)
+	admin := &store.ServerAdmin{ID: "separate-admin-id", Username: "separate-admin"}
+	if err := m.auth.db.CreateServerAdmin(admin); err != nil {
+		t.Fatalf("CreateServerAdmin: %v", err)
+	}
+	token, err := m.auth.GenerateTokenForAccount(&model.User{ID: admin.ID, Username: admin.Username, Role: "admin"}, "admin")
+	if err != nil {
+		t.Fatalf("GenerateToken: %v", err)
+	}
+	next := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		t.Error("regular-user middleware must reject Server Admin identities")
+	})
+	rr := httptest.NewRecorder()
+	m.RequireAuth(next).ServeHTTP(rr, makeTokenRequest(token))
+	if rr.Code != http.StatusForbidden {
+		t.Errorf("RequireAuth for Server Admin token: status %d, want %d", rr.Code, http.StatusForbidden)
+	}
+}
+
+func TestJWTAccountKindSeparatesOverlappingAccountIDs(t *testing.T) {
+	m := newTestMiddleware(t)
+	user := &store.User{Username: "overlap-user", Email: "overlap-user@example.invalid", PasswordHash: "hash", Role: "user", Status: "active"}
+	if err := m.auth.db.CreateUser(user); err != nil {
+		t.Fatalf("CreateUser: %v", err)
+	}
+	admin := &store.ServerAdmin{Username: "overlap-admin", Email: "overlap-admin@example.invalid", PasswordHash: "hash"}
+	if err := m.auth.db.CreateServerAdmin(admin); err != nil {
+		t.Fatalf("CreateServerAdmin: %v", err)
+	}
+	if user.ID != admin.ID {
+		t.Fatalf("fixture account IDs = user %q, admin %q; want independent keys to overlap", user.ID, admin.ID)
+	}
+	token, err := m.auth.GenerateTokenForAccount(&model.User{ID: user.ID, Username: user.Username, Role: user.Role}, "user")
+	if err != nil {
+		t.Fatalf("GenerateTokenForAccount: %v", err)
+	}
+	called := false
+	userRequest := httptest.NewRequest(http.MethodGet, "/users", nil)
+	userRequest.Header.Set("Authorization", "Bearer "+token)
+	userResponse := httptest.NewRecorder()
+	m.RequireAuth(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		userID, ok := GetUserIDFromContext(r.Context())
+		called = ok && userID == user.ID
+	})).ServeHTTP(userResponse, userRequest)
+	if userResponse.Code != http.StatusOK || !called {
+		t.Fatalf("user token with overlapping admin ID returned %d; reached user handler=%v", userResponse.Code, called)
+	}
+	adminResponse := httptest.NewRecorder()
+	m.RequireAdmin(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+		t.Error("regular user token reached admin handler")
+	})).ServeHTTP(adminResponse, userRequest)
+	if adminResponse.Code != http.StatusForbidden {
+		t.Fatalf("regular user token with overlapping admin ID returned %d; want forbidden", adminResponse.Code)
+	}
+}
+
 // TestRequireActiveUser_Active verifies that an active user passes through.
 func TestRequireActiveUser_Active(t *testing.T) {
 	a := newTestAuth(t)
 	m := NewMiddleware(a)
-	user := registerTestUser(t, a, "active-user", "active@example.com", "ValidPass1")
+	user := registerTestUser(t, a, "active-user", "active@cassocial.invalid", "ValidPass1")
 
 	called := false
 	next := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -321,7 +489,7 @@ func TestOptionalAuth_InvalidToken(t *testing.T) {
 func TestOptionalAuth_ValidToken(t *testing.T) {
 	a := newTestAuth(t)
 	m := NewMiddleware(a)
-	user := registerTestUser(t, a, "opt-user", "opt@example.com", "ValidPass1")
+	user := registerTestUser(t, a, "opt-user", "opt@cassocial.invalid", "ValidPass1")
 
 	token, err := a.GenerateToken(user)
 	if err != nil {
@@ -394,24 +562,24 @@ func TestRateLimitByUser_Exceeded(t *testing.T) {
 // TestCORS_AllowedOrigin verifies that an allowed origin gets CORS headers.
 func TestCORS_AllowedOrigin(t *testing.T) {
 	m := newTestMiddleware(t)
-	mwFn := m.CORS([]string{"https://example.com"})
+	mwFn := m.CORS([]string{"https://cassocial.invalid"})
 
 	next := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {})
 
 	req := httptest.NewRequest(http.MethodGet, "/", nil)
-	req.Header.Set("Origin", "https://example.com")
+	req.Header.Set("Origin", "https://cassocial.invalid")
 	rr := httptest.NewRecorder()
 	mwFn(next).ServeHTTP(rr, req)
 
-	if got := rr.Header().Get("Access-Control-Allow-Origin"); got != "https://example.com" {
-		t.Errorf("CORS allowed origin: Access-Control-Allow-Origin = %q, want %q", got, "https://example.com")
+	if got := rr.Header().Get("Access-Control-Allow-Origin"); got != "https://cassocial.invalid" {
+		t.Errorf("CORS allowed origin: Access-Control-Allow-Origin = %q, want %q", got, "https://cassocial.invalid")
 	}
 }
 
 // TestCORS_NotAllowedOrigin verifies that a disallowed origin does not get CORS headers.
 func TestCORS_NotAllowedOrigin(t *testing.T) {
 	m := newTestMiddleware(t)
-	mwFn := m.CORS([]string{"https://example.com"})
+	mwFn := m.CORS([]string{"https://cassocial.invalid"})
 
 	next := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {})
 
@@ -445,7 +613,7 @@ func TestCORS_WildcardOrigin(t *testing.T) {
 // TestCORS_PreflightRequest verifies that OPTIONS requests get 200 immediately.
 func TestCORS_PreflightRequest(t *testing.T) {
 	m := newTestMiddleware(t)
-	mwFn := m.CORS([]string{"https://example.com"})
+	mwFn := m.CORS([]string{"https://cassocial.invalid"})
 
 	called := false
 	next := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -453,7 +621,7 @@ func TestCORS_PreflightRequest(t *testing.T) {
 	})
 
 	req := httptest.NewRequest(http.MethodOptions, "/", nil)
-	req.Header.Set("Origin", "https://example.com")
+	req.Header.Set("Origin", "https://cassocial.invalid")
 	rr := httptest.NewRecorder()
 	mwFn(next).ServeHTTP(rr, req)
 
@@ -606,6 +774,7 @@ func TestIsAdmin_NoRole(t *testing.T) {
 // TestGetIPAddress_ForwardedFor verifies X-Forwarded-For extraction.
 func TestGetIPAddress_ForwardedFor(t *testing.T) {
 	req := httptest.NewRequest(http.MethodGet, "/", nil)
+	req.RemoteAddr = "10.0.0.2:8080"
 	req.Header.Set("X-Forwarded-For", "203.0.113.1, 10.0.0.1")
 
 	ip := getIPAddress(req)
@@ -617,6 +786,7 @@ func TestGetIPAddress_ForwardedFor(t *testing.T) {
 // TestGetIPAddress_RealIP verifies X-Real-IP extraction.
 func TestGetIPAddress_RealIP(t *testing.T) {
 	req := httptest.NewRequest(http.MethodGet, "/", nil)
+	req.RemoteAddr = "10.0.0.2:8080"
 	req.Header.Set("X-Real-IP", "198.51.100.5")
 
 	ip := getIPAddress(req)
@@ -640,7 +810,7 @@ func TestGetIPAddress_RemoteAddr(t *testing.T) {
 func TestRequireActiveUser_InactiveUser(t *testing.T) {
 	a := newTestAuth(t)
 	m := NewMiddleware(a)
-	user := registerTestUser(t, a, "inactive-user", "inactive@example.com", "ValidPass1")
+	user := registerTestUser(t, a, "inactive-user", "inactive@cassocial.invalid", "ValidPass1")
 
 	// Suspend the user directly via DB so IsActive() returns false.
 	_, err := a.db.Exec(`UPDATE users SET status = 'suspended' WHERE id = ?`, user.ID)

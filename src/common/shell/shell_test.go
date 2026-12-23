@@ -39,6 +39,50 @@ func TestIsSupported(t *testing.T) {
 	}
 }
 
+func TestHelpRequested(t *testing.T) {
+	for _, args := range [][]string{
+		{"--shell", "--help"},
+		{"--color", "off", "--shell", "-h"},
+		{"--shell=--help"},
+	} {
+		if !HelpRequested(args) {
+			t.Errorf("HelpRequested(%q) = false, want true", args)
+		}
+	}
+	for _, args := range [][]string{
+		{"--help"},
+		{"--shell", "completions", "--help"},
+		{"--shell=init"},
+	} {
+		if HelpRequested(args) {
+			t.Errorf("HelpRequested(%q) = true, want false", args)
+		}
+	}
+}
+
+func TestPrintHelpMatchesShellContractWithoutExitCodes(t *testing.T) {
+	var output bytes.Buffer
+	if err := PrintHelp("cassocial-cli", &output); err != nil {
+		t.Fatalf("PrintHelp: %v", err)
+	}
+	text := output.String()
+	for _, expected := range []string{
+		"Shell integration commands:",
+		"completions [SHELL]",
+		"Supported: bash, zsh, fish, powershell, pwsh",
+		"init [SHELL]",
+		"cassocial-cli --shell init >> ~/.bashrc",
+		"cassocial-cli --shell completions bash > /etc/bash_completion.d/cassocial-cli",
+	} {
+		if !strings.Contains(text, expected) {
+			t.Errorf("shell help missing %q", expected)
+		}
+	}
+	if strings.Contains(text, "Exit Codes") {
+		t.Fatal("shell help must not contain an Exit Codes block")
+	}
+}
+
 func TestHandle(t *testing.T) {
 	flags := []string{"--help", "--version", "--shell", "--debug", "--color", "--lang"}
 

@@ -68,12 +68,12 @@ const (
 
 // Valid import sources
 const (
-	ImportSourceLinktree   = "linktree"
-	ImportSourceLinkstack  = "linkstack"
-	ImportSourceCarrd      = "carrd"
-	ImportSourceAboutMe    = "aboutme"
-	ImportSourceCSV        = "csv"
-	ImportSourceJSON       = "json"
+	ImportSourceLinktree  = "linktree"
+	ImportSourceLinkstack = "linkstack"
+	ImportSourceCarrd     = "carrd"
+	ImportSourceAboutMe   = "aboutme"
+	ImportSourceCSV       = "csv"
+	ImportSourceJSON      = "json"
 )
 
 // Valid import statuses
@@ -86,18 +86,18 @@ const (
 
 // Common audit actions
 const (
-	AuditActionLogin             = "user.login"
-	AuditActionLogout            = "user.logout"
-	AuditActionPasswordChange    = "user.password_change"
-	AuditActionProfileCreate     = "profile.create"
-	AuditActionProfileUpdate     = "profile.update"
-	AuditActionProfileDelete     = "profile.delete"
-	AuditActionLinkCreate        = "link.create"
-	AuditActionLinkUpdate        = "link.update"
-	AuditActionLinkDelete        = "link.delete"
-	AuditActionSettingsUpdate    = "settings.update"
-	AuditActionAPIKeyCreate      = "api_key.create"
-	AuditActionAPIKeyRevoke      = "api_key.revoke"
+	AuditActionLogin          = "user.login"
+	AuditActionLogout         = "user.logout"
+	AuditActionPasswordChange = "user.password_change"
+	AuditActionProfileCreate  = "profile.create"
+	AuditActionProfileUpdate  = "profile.update"
+	AuditActionProfileDelete  = "profile.delete"
+	AuditActionLinkCreate     = "link.create"
+	AuditActionLinkUpdate     = "link.update"
+	AuditActionLinkDelete     = "link.delete"
+	AuditActionSettingsUpdate = "settings.update"
+	AuditActionAPIKeyCreate   = "api_key.create"
+	AuditActionAPIKeyRevoke   = "api_key.revoke"
 )
 
 var (

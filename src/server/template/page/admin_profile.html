@@ -1,0 +1,112 @@
+{{template "admin" .}}
+
+{{define "content"}}
+<header class="page-header">
+  <h1 class="page-title">{{t "admin.profile.title"}}</h1>
+  <p class="page-lead">{{t "admin.profile.description"}}</p>
+</header>
+{{if .ErrorMessage}}<p role="alert">{{.ErrorMessage}}</p>{{end}}
+{{if .SuccessMessage}}<p role="status">{{.SuccessMessage}}</p>{{end}}
+<section class="section-card" aria-labelledby="admin-profile-account">
+  <h2 id="admin-profile-account">{{t "users.email.account_title"}}</h2>
+  <p><strong class="break-anywhere">{{.Email.AccountEmail}}</strong>
+    {{if .Email.AccountEmailVerified}}<span>{{t "users.email.verified"}}</span>{{else}}<span>{{t "users.email.unverified"}}</span>{{end}}
+  </p>
+  {{if .Email.PendingAccountEmail}}<p role="status">{{t "users.email.pending"}} <strong class="break-anywhere">{{.Email.PendingAccountEmail}}</strong></p>{{end}}
+  <p>{{t "users.email.account_usage"}}</p>
+</section>
+<section class="section-card" aria-labelledby="admin-profile-notification">
+  <h2 id="admin-profile-notification">{{t "users.email.notification_title"}}</h2>
+  {{if .Email.NotificationEmail.Valid}}
+  <p><strong class="break-anywhere">{{.Email.NotificationEmail.String}}</strong>
+    {{if .Email.NotificationEmailVerified}}<span>{{t "users.email.verified"}}</span>{{else}}<span>{{t "users.email.unverified"}}</span>{{end}}
+  </p>
+  {{else}}
+  <p>{{t "users.email.using_account"}}</p>
+  {{end}}
+  {{if .Email.PendingNotificationEmail}}<p role="status">{{t "users.email.pending"}} <strong class="break-anywhere">{{.Email.PendingNotificationEmail}}</strong></p>{{end}}
+  <p>{{t "users.email.notification_usage"}}</p>
+</section>
+<p><a class="btn btn-secondary" href="{{.AdminBase}}/{{.AdminUsername}}/profile/security">{{t "admin.security"}}</a></p>
+<section class="section-card" aria-labelledby="admin-profile-update">
+  <h2 id="admin-profile-update">{{t "button.edit"}}</h2>
+  <form method="post" action="{{.AdminBase}}/{{.AdminUsername}}/profile">
+    <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+    <div class="form-group">
+      <label for="admin-profile-username">{{t "admin.user_list.username"}}</label>
+      <input class="input" id="admin-profile-username" name="username" value="{{.Admin.Username}}" minlength="2" maxlength="39" autocomplete="username" required>
+    </div>
+    <div class="form-group">
+      <label for="admin-profile-email">{{t "users.email.account_title"}}</label>
+      <input class="input" id="admin-profile-email" name="email" type="email" value="{{.Email.AccountEmail}}" maxlength="320" autocomplete="email" required>
+    </div>
+    <div class="form-group">
+      <label for="admin-profile-notification-email">{{t "users.email.notification_title"}}</label>
+      <input class="input" id="admin-profile-notification-email" name="notification_email" type="email" value="{{if .Email.NotificationEmail.Valid}}{{.Email.NotificationEmail.String}}{{end}}" maxlength="320" autocomplete="email">
+      <label><input class="check-box" type="checkbox" name="use_account_email" value="on" {{if not .Email.NotificationEmail.Valid}}checked{{end}}> {{t "users.email.use_account"}}</label>
+    </div>
+    <div class="form-group">
+      <label for="admin-profile-password">{{t "users.email.current_password"}}</label>
+      <input class="input" id="admin-profile-password" name="current_password" type="password" autocomplete="current-password">
+    </div>
+    {{if .TwoFactor}}
+    <div class="form-group">
+      <label for="admin-profile-totp">{{t "users.email.totp_code"}}</label>
+      <input class="input" id="admin-profile-totp" name="totp_code" inputmode="numeric" autocomplete="one-time-code">
+    </div>
+    {{end}}
+    <button class="btn btn-primary" type="submit">{{t "button.save"}}</button>
+  </form>
+  <h3>{{t "auth.password_change_required.title"}}</h3>
+  <form method="post" action="{{.AdminBase}}/{{.AdminUsername}}/profile/password">
+    <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+    <div class="form-group">
+      <label for="admin-profile-current-password">{{t "users.email.current_password"}}</label>
+      <input class="input" id="admin-profile-current-password" name="current_password" type="password" autocomplete="current-password" required>
+    </div>
+    <div class="form-group">
+      <label for="admin-profile-new-password">{{t "auth.new_password"}}</label>
+      <input class="input" id="admin-profile-new-password" name="new_password" type="password" autocomplete="new-password" required>
+    </div>
+    <div class="form-group">
+      <label for="admin-profile-confirm-password">{{t "auth.confirm_password"}}</label>
+      <input class="input" id="admin-profile-confirm-password" name="confirm_password" type="password" autocomplete="new-password" required>
+    </div>
+    <button class="btn btn-primary" type="submit">{{t "auth.password_change_required.submit"}}</button>
+  </form>
+  <h3>{{t "admin.tokens.adopt"}}</h3>
+  <form method="post" action="{{.AdminBase}}/{{.AdminUsername}}/profile/token/existing">
+    <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+    <div class="form-group">
+      <label for="admin-profile-existing-token">{{t "admin.tokens.existing_token"}}</label>
+      <input class="input break-anywhere" id="admin-profile-existing-token" name="existing_token" type="password" autocomplete="off" required>
+    </div>
+    <div class="form-group">
+      <label for="admin-profile-existing-password">{{t "users.email.current_password"}}</label>
+      <input class="input" id="admin-profile-existing-password" name="current_password" type="password" autocomplete="current-password" required>
+    </div>
+    {{if .TwoFactor}}<div class="form-group">
+      <label for="admin-profile-existing-totp">{{t "users.email.totp_code"}}</label>
+      <input class="input" id="admin-profile-existing-totp" name="totp_code" inputmode="numeric" autocomplete="one-time-code" required>
+    </div>{{end}}
+    <button class="btn btn-secondary" type="submit">{{t "admin.tokens.adopt"}}</button>
+  </form>
+</section>
+<section class="section-card" aria-labelledby="admin-profile-token">
+  <h2 id="admin-profile-token">{{t "admin.tokens.title"}}</h2>
+  {{if .ProfileToken}}<p><code>{{.ProfileToken.TokenPrefix}}••••••••••••••••••••••••{{if .ProfileToken.TokenLast4}}{{.ProfileToken.TokenLast4}}{{else}}••••{{end}}</code> · {{.ProfileToken.Scope}}</p>{{else}}<p>{{t "admin.tokens.empty"}}</p>{{end}}
+  {{if .CreatedToken}}<p role="status">{{t "admin.tokens.created_once"}}</p><p><code class="break-anywhere">{{.CreatedToken}}</code></p>{{end}}
+  <form method="post" action="{{.AdminBase}}/{{.AdminUsername}}/profile/token">
+    <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+    <div class="form-group">
+      <label for="admin-profile-token-password">{{t "users.email.current_password"}}</label>
+      <input class="input" id="admin-profile-token-password" name="current_password" type="password" autocomplete="current-password" required>
+    </div>
+    {{if .TwoFactor}}<div class="form-group">
+      <label for="admin-profile-token-totp">{{t "users.email.totp_code"}}</label>
+      <input class="input" id="admin-profile-token-totp" name="totp_code" inputmode="numeric" autocomplete="one-time-code" required>
+    </div>{{end}}
+    <button class="btn btn-secondary" type="submit">{{if .ProfileToken}}{{t "admin.tokens.rotate"}}{{else}}{{t "admin.tokens.create"}}{{end}}</button>
+  </form>
+</section>
+{{end}}

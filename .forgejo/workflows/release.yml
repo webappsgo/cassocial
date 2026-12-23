@@ -3,23 +3,30 @@ name: Release
 on:
   push:
     tags:
-      - 'v*'
-      - '[0-9]*.[0-9]*.[0-9]*'
+      - '[vV][0-9]*'
+      - '[0-9]*'
+      - '!*-beta'
   workflow_dispatch:
     inputs:
       tag:
-        description: Existing release tag to rebuild and publish
+        description: Existing stable SemVer tag to release
         required: true
         type: string
 
 concurrency:
-  group: release-${{ inputs.tag || forgejo.ref }}
+  group: release-${{ forgejo.ref }}
   cancel-in-progress: true
 
 permissions:
   contents: read
 
 env:
+  TMPDIR: /root/.local/tmp
+  PROJECT_ORG: webappsgo
+  INTERNAL_NAME: cassocial
+  PROJECT_TMP_DIR: /root/.local/tmp/webappsgo/cassocial
+  GOMODCACHE: /root/.local/tmp/webappsgo/cassocial/go/mod
+  GOCACHE: /root/.local/tmp/webappsgo/cassocial/go/build
   PROJECT_NAME: cassocial
 
 jobs:
@@ -55,35 +62,48 @@ jobs:
         with:
           ref: ${{ inputs.tag || forgejo.ref }}
 
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
-        with:
-          path: |
-            /usr/local/share/go/pkg/mod
-            /usr/local/share/go/cache
-          key: go-${{ runner.os }}-${{ hashFiles('**/go.sum') }}
-          restore-keys: go-${{ runner.os }}-
-
+      - name: Verify generated API snapshots
+        run: |
+          mkdir -p "$PROJECT_TMP_DIR/runs"
+          RUN_DIR="$(mktemp -d "$PROJECT_TMP_DIR/runs/${INTERNAL_NAME}-XXXXXX")"
+          trap 'rm -r -- "$RUN_DIR"' EXIT
+          mkdir -p "$RUN_DIR/generated-api"
+          go run ./src/cmd/graphql-schema "$RUN_DIR/generated-api/schema.graphql"
+          cmp src/graphql/schema.graphql "$RUN_DIR/generated-api/schema.graphql"
+          go run ./src/cmd/openapi-schema "$RUN_DIR/generated-api/openapi.json"
+          cmp src/swagger/openapi.json "$RUN_DIR/generated-api/openapi.json"
       - name: Set build info
         env:
-          INPUT_TAG: ${{ inputs.tag }}
+          SECRET_OFFICIAL_SITE: ${{ secrets.OFFICIAL_SITE }}
+          RELEASE_TAG_INPUT: ${{ inputs.tag }}
         run: |
-          if [ "${{ forgejo.event_name }}" = "workflow_dispatch" ]; then
-            TAG="$INPUT_TAG"
+          if [ -n "$RELEASE_TAG_INPUT" ]; then
+            TAG="$RELEASE_TAG_INPUT"
+            RELEASE_REF="refs/tags/$TAG"
           else
+            RELEASE_REF="$FORGEJO_REF"
             TAG="$FORGEJO_REF_NAME"
           fi
-          echo "VERSION=${TAG#v}" >> $FORGEJO_ENV
-          echo "COMMIT_ID=$(git rev-parse --short=7 HEAD)" >> $FORGEJO_ENV
-          BUILD_EPOCH=$(date -u +%s)
-          echo "BUILD_EPOCH=$BUILD_EPOCH" >> $FORGEJO_ENV
-          echo "BUILD_DATE=$(date -u -d @$BUILD_EPOCH +"%Y-%m-%dT%H:%M:%SZ")" >> $FORGEJO_ENV
-          # OFFICIAL_SITE (optional): site.txt wins; otherwise use repository secrets or leave empty
-          # Never guess or assume - must be explicitly defined by user
-          if [ -f site.txt ]; then
-            echo "OFFICIAL_SITE=$(cat site.txt)" >> $FORGEJO_ENV
-          else
-            echo "OFFICIAL_SITE=${{ secrets.OFFICIAL_SITE }}" >> $FORGEJO_ENV
+          if [[ ! "$RELEASE_REF" =~ ^refs/tags/[vV]?[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::release.yml requires an existing MAJOR.MINOR.PATCH tag with an optional leading v or V."
+            exit 1
           fi
+          if [ "$(git rev-parse "refs/tags/$TAG^{commit}")" != "$(git rev-parse HEAD)" ]; then
+            echo "::error::Release tag '$TAG' does not point at the checked-out commit."
+            exit 1
+          fi
+          VERSION="${TAG#[vV]}"
+          COMMIT_ID="$(git rev-parse --short=7 HEAD)"
+          echo "VERSION=$VERSION" >> "$FORGEJO_ENV"
+          echo "COMMIT_ID=$COMMIT_ID" >> "$FORGEJO_ENV"
+          BUILD_EPOCH=$(date -u +%s)
+          echo "BUILD_EPOCH=$BUILD_EPOCH" >> "$FORGEJO_ENV"
+          BUILD_DATE=$(date -u -d "@$BUILD_EPOCH" +"%Y-%m-%dT%H:%M:%SZ")
+          echo "BUILD_DATE=$BUILD_DATE" >> "$FORGEJO_ENV"
+          if [ -f site.txt ]; then SITE="$(head -n 1 site.txt)"; else SITE="${SECRET_OFFICIAL_SITE}"; fi
+          case "$SITE" in ''|http://*|https://*) ;; *) echo "::error::OFFICIAL_SITE must be an http(s) URL"; exit 1 ;; esac
+          if printf '%s' "$SITE" | grep -q '[^A-Za-z0-9._~:/?#@!&()*+,;=%-]'; then echo "::error::OFFICIAL_SITE has characters outside a URL"; exit 1; fi
+          printf 'OFFICIAL_SITE=%s\n' "$SITE" >> "$FORGEJO_ENV"
 
       - name: Build server
         env:
@@ -92,7 +112,9 @@ jobs:
           CGO_ENABLED: 0
         run: |
           LDFLAGS="-s -w -X 'main.Version=${{ env.VERSION }}' -X 'main.CommitID=${{ env.COMMIT_ID }}' -X 'main.BuildEpoch=${{ env.BUILD_EPOCH }}' -X 'main.OfficialSite=${{ env.OFFICIAL_SITE }}'"
-          go build -buildvcs=false -trimpath -ldflags "${LDFLAGS}" -o ${{ env.PROJECT_NAME }}-${{ matrix.goos }}-${{ matrix.goarch }}${{ matrix.ext }} ./src
+          mkdir -p "$GOMODCACHE" "$GOCACHE" "$PROJECT_TMP_DIR/go/bin"
+          go build -buildvcs=false -trimpath -ldflags "${LDFLAGS}" -o "$PROJECT_TMP_DIR/go/bin/${{ env.PROJECT_NAME }}-${{ matrix.goos }}-${{ matrix.goarch }}${{ matrix.ext }}" ./src
+          cp "$PROJECT_TMP_DIR/go/bin/${{ env.PROJECT_NAME }}-${{ matrix.goos }}-${{ matrix.goarch }}${{ matrix.ext }}" .
 
       # CLI build - only if src/client/ directory exists
       - name: Build CLI
@@ -103,7 +125,9 @@ jobs:
           CGO_ENABLED: 0
         run: |
           LDFLAGS="-s -w -X 'main.Version=${{ env.VERSION }}' -X 'main.CommitID=${{ env.COMMIT_ID }}' -X 'main.BuildEpoch=${{ env.BUILD_EPOCH }}' -X 'main.OfficialSite=${{ env.OFFICIAL_SITE }}'"
-          go build -buildvcs=false -trimpath -ldflags "${LDFLAGS}" -o ${{ env.PROJECT_NAME }}-cli-${{ matrix.goos }}-${{ matrix.goarch }}${{ matrix.ext }} ./src/client
+          mkdir -p "$GOMODCACHE" "$GOCACHE" "$PROJECT_TMP_DIR/go/bin"
+          go build -buildvcs=false -trimpath -ldflags "${LDFLAGS}" -o "$PROJECT_TMP_DIR/go/bin/${{ env.PROJECT_NAME }}-cli-${{ matrix.goos }}-${{ matrix.goarch }}${{ matrix.ext }}" ./src/client
+          cp "$PROJECT_TMP_DIR/go/bin/${{ env.PROJECT_NAME }}-cli-${{ matrix.goos }}-${{ matrix.goarch }}${{ matrix.ext }}" .
 
       - name: Upload server artifact
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a  # v7.0.1
@@ -142,21 +166,22 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
+          ref: ${{ inputs.tag || forgejo.ref }}
           # required: full history needed to inspect and push tags
           fetch-depth: 0
-          ref: ${{ inputs.tag || forgejo.ref }}
 
       - name: Ensure release tag
         env:
-          INPUT_TAG: ${{ inputs.tag }}
+          RELEASE_TAG_INPUT: ${{ inputs.tag }}
+          RELEASE_REF: ${{ forgejo.ref }}
         run: |
-          if [ "${{ forgejo.event_name }}" = "workflow_dispatch" ]; then
-            ref="refs/tags/$INPUT_TAG"
+          if [ -n "$RELEASE_TAG_INPUT" ]; then
+            ref="refs/tags/$RELEASE_TAG_INPUT"
           else
-            ref="${{ forgejo.ref }}"
+            ref="$RELEASE_REF"
           fi
-          if [[ "$ref" != refs/tags/* ]]; then
-            echo "::error::release.yml triggered on non-tag ref '$ref'. Releases require a tag push (refs/tags/v...)."
+          if [[ ! "$ref" =~ ^refs/tags/[vV]?[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::release.yml requires an existing MAJOR.MINOR.PATCH tag with an optional leading v or V."
             exit 1
           fi
           tag="${ref#refs/tags/}"
@@ -164,12 +189,11 @@ jobs:
             echo "::error::Tag '$tag' contains whitespace or control characters and is not a valid tag name."
             exit 1
           fi
-          # Delete existing tag (local + remote) then recreate at current HEAD
-          git tag -d "$tag" 2>/dev/null || true
-          git push origin ":refs/tags/$tag" 2>/dev/null || true
-          git tag "$tag"
-          git push origin "refs/tags/$tag"
-          echo "Tag '$tag' ensured at $(git rev-parse HEAD)"
+          if [ "$(git rev-parse "refs/tags/$tag^{commit}")" != "$(git rev-parse HEAD)" ]; then
+            echo "::error::Release tag '$tag' does not point at the checked-out commit."
+            exit 1
+          fi
+          echo "Release tag '$tag' verified at $(git rev-parse HEAD)"
 
       - name: Download all artifacts
         uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c  # v8.0.1
@@ -178,25 +202,13 @@ jobs:
           merge-multiple: true
 
       - name: Set version
-        env:
-          INPUT_TAG: ${{ inputs.tag }}
         run: |
-          if [ "${{ forgejo.event_name }}" = "workflow_dispatch" ]; then
-            TAG="$INPUT_TAG"
-          else
-            TAG="$FORGEJO_REF_NAME"
-          fi
-          echo "TAG=$TAG" >> $FORGEJO_ENV
-          # VERSION for version.txt (strip v if present)
-          echo "VERSION=${TAG#v}" >> $FORGEJO_ENV
-          # RELEASE_TAG: add v prefix only if semver without v
-          if [[ "$TAG" == v* ]]; then
-            echo "RELEASE_TAG=$TAG" >> $FORGEJO_ENV
-          elif [[ "$TAG" =~ ^[0-9]+\.[0-9]+\.[0-9]+ ]]; then
-            echo "RELEASE_TAG=v$TAG" >> $FORGEJO_ENV
-          else
-            echo "RELEASE_TAG=$TAG" >> $FORGEJO_ENV
-          fi
+          TAG="$(git describe --tags --exact-match HEAD)"
+          {
+            echo "TAG=$TAG"
+            echo "VERSION=${TAG#[vV]}"
+            echo "RELEASE_TAG=$TAG"
+          } >> "$FORGEJO_ENV"
 
       - name: Create version.txt
         run: echo "${{ env.VERSION }}" > binaries/version.txt
@@ -210,14 +222,18 @@ jobs:
       - name: Generate checksums
         run: |
           cd binaries
-          FILES="$(ls)"
-          sha256sum $FILES > sha256.txt
-          sha512sum $FILES > sha512.txt
+          FILES=()
+          while IFS= read -r file; do
+            case "$file" in sha256.txt|sha512.txt) continue ;; esac
+            FILES+=("$file")
+          done < <(find . -maxdepth 1 -type f -printf '%f\n' | sort)
+          sha256sum "${FILES[@]}" > sha256.txt
+          sha512sum "${FILES[@]}" > sha512.txt
 
       - name: Generate release notes
         run: |
           current_tag="$TAG"
-          previous_tag=$(git tag --sort=-version:refname | grep -E '^v?[0-9]+\.[0-9]+\.[0-9]+' | grep -Fvx "$current_tag" | head -n 1 || true)
+          previous_tag=$(git tag --sort=-version:refname | grep -E '^([vV])?[0-9]+\.[0-9]+\.[0-9]+$' | grep -Fvx "$current_tag" | head -n 1 || true)
           if [ -n "$previous_tag" ]; then
             range="$previous_tag..$current_tag"
           else

@@ -1,0 +1,40 @@
+{{define "content"}}
+<div class="container container-sm">
+    <header class="page-header">
+      <h1 class="page-title">{{t "domains.title"}}</h1>
+      <p>{{t "domains.description"}}</p>
+      <a class="btn" href="/users/domains/add">{{t "domains.add"}}</a>
+    </header>
+    {{if eq .Error "limit"}}<p role="alert">{{t "domains.error.limit"}}</p>{{end}}
+    {{if eq .Error "unavailable"}}<p role="alert">{{t "domains.error.unavailable"}}</p>{{end}}
+    {{if eq .Error "invalid"}}<p role="alert">{{t "domains.error.invalid"}}</p>{{end}}
+    {{if .Saved}}<p role="status">{{t "domains.added"}}</p>{{end}}
+    {{if .Deleted}}<p role="status">{{t "domains.deleted"}}</p>{{end}}
+    {{if not .Domains}}
+    <section class="section-card" aria-labelledby="domains-empty-heading">
+      <h2 id="domains-empty-heading">{{t "domains.empty_title"}}</h2>
+      <p>{{t "domains.empty_description"}}</p>
+      <a class="btn" href="/users/domains/add">{{t "domains.first_add"}}</a>
+    </section>
+    {{else}}
+    <section class="section-card" aria-labelledby="domains-list-heading">
+      <h2 id="domains-list-heading">{{t "domains.list_title"}}</h2>
+      <ul class="domain-list">
+        {{range .Domains}}
+        <li class="domain-list-item">
+          <div>
+            <h3 class="long-string"><a href="/users/domains/{{if .IsWildcard}}*.{{end}}{{.Domain}}">{{if .IsWildcard}}*.{{end}}{{.Domain}}</a></h3>
+            <p>{{t "domains.status_domain"}}: <strong>{{t (printf "domains.state.%s" .Status)}}</strong></p>
+            <p>{{t "domains.status_verification"}}: <strong>{{t (printf "domains.state.%s" .VerificationStatus)}}</strong></p>
+            <p>{{t "domains.status_ssl"}}: <strong>{{t (printf "domains.state.%s" .SSLStatus)}}</strong></p>
+          </div>
+          <nav aria-label="Domain actions">
+            <a class="btn btn-secondary" href="/users/domains/{{if .IsWildcard}}*.{{end}}{{.Domain}}">{{t "domains.manage"}}</a>
+          </nav>
+        </li>
+        {{end}}
+      </ul>
+    </section>
+    {{end}}
+</div>
+{{end}}

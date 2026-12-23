@@ -3,6 +3,8 @@ package server
 import (
 	"testing"
 	"time"
+
+	"github.com/webappsgo/cassocial/src/server/store"
 )
 
 func newTestSessionManager(t *testing.T) *SessionManager {
@@ -37,7 +39,7 @@ func TestCreateSession(t *testing.T) {
 	if session == nil {
 		t.Fatal("CreateSession returned nil session")
 	}
-	if session.ID == "" {
+	if session.ID == "" || session.CookieToken == "" || session.ID == session.CookieToken {
 		t.Error("session ID is empty")
 	}
 	if session.UserID != "user-1" {
@@ -51,11 +53,40 @@ func TestCreateSession(t *testing.T) {
 	}
 }
 
+func TestPersistentSessionSeparatesOpaqueIDFromCookieToken(t *testing.T) {
+	auth := newTestAuth(t)
+	sm, err := NewPersistentSessionManager(60, auth.db)
+	if err != nil {
+		t.Fatalf("NewPersistentSessionManager: %v", err)
+	}
+	session, err := sm.CreateSession("persistent-user", "persistent", "user", "192.0.2.4", "test-agent")
+	if err != nil {
+		t.Fatalf("CreateSession: %v", err)
+	}
+	if session.ID == "" || session.CookieToken == "" || session.ID == session.CookieToken {
+		t.Fatal("persistent session did not return distinct opaque ID and cookie token")
+	}
+	var rowID, tokenHash string
+	if err := auth.db.QueryRowR(`SELECT id, token_hash FROM user_sessions WHERE id = ?`, session.ID).Scan(&rowID, &tokenHash); err != nil {
+		t.Fatalf("read persistent session: %v", err)
+	}
+	if rowID != session.ID || tokenHash != store.WebSessionTokenHash(session.CookieToken) {
+		t.Fatalf("stored session = (%q, %q), want opaque ID and cookie SHA-256", rowID, tokenHash)
+	}
+	if rowID == session.CookieToken || tokenHash == session.CookieToken {
+		t.Fatal("database persisted the raw cookie token")
+	}
+	loaded, err := sm.GetTypedSession(session.CookieToken, "user")
+	if err != nil || loaded.ID != session.ID || loaded.CookieToken != session.CookieToken {
+		t.Fatalf("lookup by cookie token = (%#v, %v), want the original opaque ID and token", loaded, err)
+	}
+}
+
 func TestGetSession_Found(t *testing.T) {
 	sm := newTestSessionManager(t)
 	created, _ := sm.CreateSession("user-1", "alice", "user", "127.0.0.1", "")
 
-	got, err := sm.GetSession(created.ID)
+	got, err := sm.GetSession(created.CookieToken)
 	if err != nil {
 		t.Fatalf("GetSession: %v", err)
 	}
@@ -78,10 +109,10 @@ func TestGetSession_Expired(t *testing.T) {
 
 	// Manually expire the session
 	sm.mu.Lock()
-	sm.sessions[created.ID].ExpiresAt = time.Now().Add(-1 * time.Hour)
+	sm.sessions[created.CookieToken].ExpiresAt = time.Now().Add(-1 * time.Hour)
 	sm.mu.Unlock()
 
-	_, err := sm.GetSession(created.ID)
+	_, err := sm.GetSession(created.CookieToken)
 	if err == nil {
 		t.Error("GetSession should return error for expired session")
 	}
@@ -91,7 +122,7 @@ func TestValidateSession_Valid(t *testing.T) {
 	sm := newTestSessionManager(t)
 	created, _ := sm.CreateSession("user-1", "alice", "user", "127.0.0.1", "")
 
-	session, ok := sm.ValidateSession(created.ID)
+	session, ok := sm.ValidateSession(created.CookieToken)
 	if !ok {
 		t.Error("ValidateSession returned false for valid session")
 	}
@@ -112,9 +143,9 @@ func TestDestroySession(t *testing.T) {
 	sm := newTestSessionManager(t)
 	created, _ := sm.CreateSession("user-1", "alice", "user", "127.0.0.1", "")
 
-	sm.DestroySession(created.ID)
+	sm.DestroySession(created.CookieToken)
 
-	_, err := sm.GetSession(created.ID)
+	_, err := sm.GetSession(created.CookieToken)
 	if err == nil {
 		t.Error("session should be gone after DestroySession")
 	}
@@ -132,25 +163,33 @@ func TestDestroyUserSessions(t *testing.T) {
 	s2, _ := sm.CreateSession("user-1", "alice", "user", "127.0.0.2", "browser2")
 	s3, _ := sm.CreateSession("user-2", "bob", "user", "127.0.0.1", "browser1")
 
-	sm.DestroyUserSessions("user-1")
+	if err := sm.DestroyUserSessions("user-1"); err != nil {
+		t.Fatalf("DestroyUserSessions: %v", err)
+	}
 
-	if _, err := sm.GetSession(s1.ID); err == nil {
+	if _, err := sm.GetSession(s1.CookieToken); err == nil {
 		t.Error("s1 should be destroyed")
 	}
-	if _, err := sm.GetSession(s2.ID); err == nil {
+	if _, err := sm.GetSession(s2.CookieToken); err == nil {
 		t.Error("s2 should be destroyed")
 	}
 	// user-2's session should survive
-	if _, err := sm.GetSession(s3.ID); err != nil {
+	if _, err := sm.GetSession(s3.CookieToken); err != nil {
 		t.Errorf("s3 (user-2) should still exist: %v", err)
 	}
 }
 
 func TestGetUserSessions(t *testing.T) {
 	sm := newTestSessionManager(t)
-	sm.CreateSession("user-1", "alice", "user", "127.0.0.1", "b1")
-	sm.CreateSession("user-1", "alice", "user", "127.0.0.2", "b2")
-	sm.CreateSession("user-2", "bob", "user", "127.0.0.1", "b1")
+	if _, err := sm.CreateSession("user-1", "alice", "user", "127.0.0.1", "b1"); err != nil {
+		t.Fatalf("create first session: %v", err)
+	}
+	if _, err := sm.CreateSession("user-1", "alice", "user", "127.0.0.2", "b2"); err != nil {
+		t.Fatalf("create second session: %v", err)
+	}
+	if _, err := sm.CreateSession("user-2", "bob", "user", "127.0.0.1", "b1"); err != nil {
+		t.Fatalf("create third session: %v", err)
+	}
 
 	sessions := sm.GetUserSessions("user-1")
 	if len(sessions) != 2 {
@@ -173,10 +212,10 @@ func TestUpdateSessionActivity(t *testing.T) {
 	before := created.LastActivity
 
 	time.Sleep(2 * time.Millisecond)
-	sm.UpdateSessionActivity(created.ID)
+	sm.UpdateSessionActivity(created.CookieToken)
 
 	sm.mu.RLock()
-	updated := sm.sessions[created.ID]
+	updated := sm.sessions[created.CookieToken]
 	sm.mu.RUnlock()
 
 	if !updated.LastActivity.After(before) {
@@ -192,8 +231,12 @@ func TestUpdateSessionActivity_NonExistent(t *testing.T) {
 
 func TestGetActiveSessions(t *testing.T) {
 	sm := newTestSessionManager(t)
-	sm.CreateSession("u1", "a", "user", "127.0.0.1", "")
-	sm.CreateSession("u2", "b", "user", "127.0.0.1", "")
+	if _, err := sm.CreateSession("u1", "a", "user", "127.0.0.1", ""); err != nil {
+		t.Fatalf("CreateSession: %v", err)
+	}
+	if _, err := sm.CreateSession("u2", "b", "user", "127.0.0.1", ""); err != nil {
+		t.Fatalf("CreateSession: %v", err)
+	}
 
 	count := sm.GetActiveSessions()
 	if count != 2 {
@@ -203,9 +246,16 @@ func TestGetActiveSessions(t *testing.T) {
 
 func TestGetActiveUsers(t *testing.T) {
 	sm := newTestSessionManager(t)
-	sm.CreateSession("u1", "alice", "user", "127.0.0.1", "b1")
-	sm.CreateSession("u1", "alice", "user", "127.0.0.2", "b2") // same user, two sessions
-	sm.CreateSession("u2", "bob", "user", "127.0.0.1", "b1")
+	if _, err := sm.CreateSession("u1", "alice", "user", "127.0.0.1", "b1"); err != nil {
+		t.Fatalf("CreateSession: %v", err)
+	}
+	// These sessions belong to the same user but use different addresses.
+	if _, err := sm.CreateSession("u1", "alice", "user", "127.0.0.2", "b2"); err != nil {
+		t.Fatalf("CreateSession: %v", err)
+	}
+	if _, err := sm.CreateSession("u2", "bob", "user", "127.0.0.1", "b1"); err != nil {
+		t.Fatalf("CreateSession: %v", err)
+	}
 
 	users := sm.GetActiveUsers()
 	if users != 2 {
@@ -219,10 +269,12 @@ func TestCleanupExpired(t *testing.T) {
 
 	// Manually expire
 	sm.mu.Lock()
-	sm.sessions[created.ID].ExpiresAt = time.Now().Add(-1 * time.Hour)
+	sm.sessions[created.CookieToken].ExpiresAt = time.Now().Add(-1 * time.Hour)
 	sm.mu.Unlock()
 
-	sm.cleanupExpired()
+	if err := sm.cleanupExpired(); err != nil {
+		t.Fatalf("cleanup expired sessions: %v", err)
+	}
 
 	if sm.GetActiveSessions() != 0 {
 		t.Error("expired session should have been cleaned up")
@@ -235,12 +287,12 @@ func TestExtendSession(t *testing.T) {
 	original := created.ExpiresAt
 
 	time.Sleep(2 * time.Millisecond)
-	if err := sm.ExtendSession(created.ID, 2*time.Hour); err != nil {
+	if err := sm.ExtendSession(created.CookieToken, 2*time.Hour); err != nil {
 		t.Fatalf("ExtendSession: %v", err)
 	}
 
 	sm.mu.RLock()
-	extended := sm.sessions[created.ID]
+	extended := sm.sessions[created.CookieToken]
 	sm.mu.RUnlock()
 
 	if !extended.ExpiresAt.After(original) {
@@ -293,7 +345,7 @@ func TestGetSessionInfo(t *testing.T) {
 	sm := newTestSessionManager(t)
 	session, _ := sm.CreateSession("u1", "alice", "user", "192.168.1.1", "Firefox")
 
-	info := session.GetSessionInfo(session.ID)
+	info := session.GetSessionInfo(session.CookieToken)
 	if info == nil {
 		t.Fatal("GetSessionInfo returned nil")
 	}
@@ -330,7 +382,7 @@ func TestCleanupLoop_Fires(t *testing.T) {
 		t.Fatalf("CreateSession: %v", err)
 	}
 	sm.mu.Lock()
-	sm.sessions[created.ID].ExpiresAt = time.Now().Add(-time.Hour)
+	sm.sessions[created.CookieToken].ExpiresAt = time.Now().Add(-time.Hour)
 	sm.mu.Unlock()
 
 	// Restart the cleanup goroutine with the new short interval.
@@ -340,7 +392,7 @@ func TestCleanupLoop_Fires(t *testing.T) {
 	deadline := time.Now().Add(200 * time.Millisecond)
 	for time.Now().Before(deadline) {
 		sm.mu.RLock()
-		_, still := sm.sessions[created.ID]
+		_, still := sm.sessions[created.CookieToken]
 		sm.mu.RUnlock()
 		if !still {
 			return // cleaned up — success
@@ -353,9 +405,11 @@ func TestCleanupLoop_Fires(t *testing.T) {
 func TestGetUserSessionsInfo(t *testing.T) {
 	sm := newTestSessionManager(t)
 	s1, _ := sm.CreateSession("u1", "alice", "user", "127.0.0.1", "")
-	sm.CreateSession("u1", "alice", "user", "127.0.0.2", "")
+	if _, err := sm.CreateSession("u1", "alice", "user", "127.0.0.2", ""); err != nil {
+		t.Fatalf("CreateSession: %v", err)
+	}
 
-	infos := sm.GetUserSessionsInfo("u1", s1.ID)
+	infos := sm.GetUserSessionsInfo("u1", s1.CookieToken)
 	if len(infos) != 2 {
 		t.Errorf("GetUserSessionsInfo = %d entries, want 2", len(infos))
 	}

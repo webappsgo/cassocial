@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/casapps/cassocial/src/server/store"
+	"github.com/webappsgo/cassocial/src/server/store"
 )
 
 // newTestServiceHandlers creates a ServiceHandlers backed by an in-memory SQLite database.
@@ -18,10 +18,10 @@ func newTestServiceHandlers(t *testing.T) (*ServiceHandlers, *store.DB) {
 	if err != nil {
 		t.Fatalf("store.Connect returned error: %v", err)
 	}
-	t.Cleanup(func() { db.Close() })
+	t.Cleanup(func() { _ = db.Close() })
 
-	if err := db.RunMigrations(); err != nil {
-		t.Fatalf("RunMigrations returned error: %v", err)
+	if err := db.EnsureSchema(); err != nil {
+		t.Fatalf("EnsureSchema returned error: %v", err)
 	}
 
 	return NewServiceHandlers(db), db

@@ -3,14 +3,18 @@ package handler
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
-	"github.com/casapps/cassocial/src/config"
-	"github.com/casapps/cassocial/src/server/store"
+	"github.com/webappsgo/cassocial/src/config"
+	"github.com/webappsgo/cassocial/src/server"
+	"github.com/webappsgo/cassocial/src/server/store"
 )
 
 // newTestSetupHandler creates a SetupHandler backed by an in-memory SQLite database
@@ -22,10 +26,10 @@ func newTestSetupHandler(t *testing.T) (*SetupHandler, *store.DB) {
 	if err != nil {
 		t.Fatalf("store.Connect returned error: %v", err)
 	}
-	t.Cleanup(func() { db.Close() })
+	t.Cleanup(func() { _ = db.Close() })
 
-	if err := db.RunMigrations(); err != nil {
-		t.Fatalf("RunMigrations returned error: %v", err)
+	if err := db.EnsureSchema(); err != nil {
+		t.Fatalf("EnsureSchema returned error: %v", err)
 	}
 
 	// Use a temp dir so Config.Save() can write without touching the real system.
@@ -38,12 +42,66 @@ func newTestSetupHandler(t *testing.T) (*SetupHandler, *store.DB) {
 	return NewSetupHandler(cfg, db), db
 }
 
+func TestSetupConfigDoesNotPersistTimezone(t *testing.T) {
+	handler, db := newTestSetupHandler(t)
+	if err := db.CreateServerAdmin(&store.ServerAdmin{
+		ID: "setup-timezone-admin", Username: "steward", Email: "steward@example.com",
+		PasswordHash: "test-hash", IsPrimary: true,
+	}); err != nil {
+		t.Fatalf("create primary admin: %v", err)
+	}
+	if err := handler.markSetupProgress("token", "done"); err != nil {
+		t.Fatalf("mark token step: %v", err)
+	}
+	if err := handler.markSetupProgress("config", "done"); err != nil {
+		t.Fatalf("mark config step: %v", err)
+	}
+	request := httptest.NewRequest(http.MethodPost, "/api/v1/server/administration/setup/config", strings.NewReader(`{"site_name":"Cassocial","timezone":"Pacific/Honolulu"}`))
+	request.Header.Set("Content-Type", "application/json")
+	response := httptest.NewRecorder()
+	handler.HandleSetupConfig(response, request)
+	if response.Code != http.StatusOK {
+		t.Fatalf("setup config status = %d, body = %s; want 200", response.Code, response.Body.String())
+	}
+	if _, err := db.GetSetting("site_timezone"); err == nil {
+		t.Fatal("setup persisted site_timezone; the wizard must only display the process timezone")
+	}
+}
+
 // ---- NewSetupHandler ----
 
 func TestNewSetupHandler(t *testing.T) {
 	h, _ := newTestSetupHandler(t)
 	if h == nil {
 		t.Fatal("NewSetupHandler returned nil")
+	}
+}
+
+func TestSetupFormRendersValidationErrorsForBrowserRequests(t *testing.T) {
+	h, _ := newTestSetupHandler(t)
+	tokenStore, token, err := server.EnsureSetupToken(h.config.ConfigDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.tokenStore = tokenStore
+	form := url.Values{"setup_token": {token}}
+	handler := h.SetupForm(2, func(w http.ResponseWriter, r *http.Request) {
+		h.renderError(w, http.StatusBadRequest, "Admin email is invalid")
+	}, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Get("step") != "1" {
+			t.Errorf("validation page step = %q, want 1", r.URL.Query().Get("step"))
+		}
+		if message, ok := r.Context().Value(setupFlashErrorContextKey{}).(string); !ok || message != "Admin email is invalid" {
+			t.Errorf("validation page error = %q, want the setup validation message", message)
+		}
+		_, _ = w.Write([]byte("setup validation page"))
+	})
+	request := httptest.NewRequest(http.MethodPost, "/server/administration/setup/account", strings.NewReader(form.Encode()))
+	request.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	response := httptest.NewRecorder()
+	handler(response, request)
+	if response.Code != http.StatusOK || response.Header().Get("Content-Type") == "application/json" || !strings.Contains(response.Body.String(), "setup validation page") {
+		t.Fatalf("browser validation response = %d %q %s", response.Code, response.Header().Get("Content-Type"), response.Body.String())
 	}
 }
 
@@ -69,6 +127,160 @@ func TestSetupHandler_HandleSetupStatus_NotInitialized(t *testing.T) {
 	}
 	if _, ok := resp["steps"]; !ok {
 		t.Error("response missing 'steps' field")
+	}
+}
+
+func TestSetupHandler_VerifiesBearerTokenWithoutCreatingSession(t *testing.T) {
+	h, _ := newTestSetupHandler(t)
+	tokenStore, token, err := server.EnsureSetupToken(h.config.ConfigDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h = NewSetupHandlerWithToken(h.config, h.db, tokenStore)
+	request := httptest.NewRequest(http.MethodPost, "/api/v1/server/administration/setup/verify", nil)
+	request.Header.Set("Authorization", "Bearer wrong")
+	response := httptest.NewRecorder()
+	h.HandleSetupVerify(response, request)
+	if response.Code != http.StatusUnauthorized {
+		t.Fatalf("invalid token status=%d, want 401", response.Code)
+	}
+
+	replacement, err := tokenStore.Rotate()
+	if err != nil {
+		t.Fatalf("rotate setup token: %v", err)
+	}
+	if tokenStore.Validate(token) || !tokenStore.Validate(replacement) {
+		t.Fatal("setup token rotation did not replace the pending token")
+	}
+	request = httptest.NewRequest(http.MethodPost, "/api/v1/server/administration/setup/verify", nil)
+	request.Header.Set("Authorization", "Bearer "+replacement)
+	response = httptest.NewRecorder()
+	h.HandleSetupVerify(response, request)
+	if response.Code != http.StatusOK {
+		t.Fatalf("valid token status=%d body=%s", response.Code, response.Body.String())
+	}
+	if cookies := response.Result().Cookies(); len(cookies) != 0 {
+		t.Fatalf("setup verification created cookies: %#v", cookies)
+	}
+	request = httptest.NewRequest(http.MethodPost, "/server/administration/setup", strings.NewReader("setup_token="+replacement))
+	request.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	if !h.HasValidSetupToken(request) {
+		t.Fatal("valid form setup token was not accepted")
+	}
+}
+
+func TestSetupHandlerWebTokenReplacementRevokesUnacknowledgedToken(t *testing.T) {
+	h, db := newTestSetupHandler(t)
+	admin := &store.ServerAdmin{ID: "setup-token-admin", Username: "setupadmin", Email: "setup@example.test", PasswordHash: "hash", IsPrimary: true}
+	if err := db.CreateServerAdmin(admin); err != nil {
+		t.Fatal(err)
+	}
+	tokenStore, _, err := server.EnsureSetupToken(h.config.ConfigDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h = NewSetupHandlerWithToken(h.config, db, tokenStore)
+
+	requestToken := func() *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodPost, "/server/administration/setup/token", nil)
+		response := httptest.NewRecorder()
+		h.HandleSetupToken(response, req)
+		return response
+	}
+	first := requestToken()
+	if first.Code != http.StatusCreated {
+		t.Fatalf("first web token response = %d %s", first.Code, first.Body.String())
+	}
+	firstRaw := decodeSetupToken(t, first.Body.Bytes())
+	if status, err := h.setupProgress("token"); err != nil || status != "pending_ack" {
+		t.Fatalf("first token progress = %q, %v; want pending_ack", status, err)
+	}
+
+	second := requestToken()
+	if second.Code != http.StatusCreated {
+		t.Fatalf("replacement web token response = %d %s", second.Code, second.Body.String())
+	}
+	secondRaw := decodeSetupToken(t, second.Body.Bytes())
+	if firstRaw == secondRaw {
+		t.Fatal("replacement setup API token reused the previous plaintext token")
+	}
+	tokens, err := db.ListAllAPITokens()
+	if err != nil {
+		t.Fatal(err)
+	}
+	setupTokenCount := 0
+	for _, token := range tokens {
+		if token.OwnerType == "admin" && token.OwnerID == admin.ID && token.Name == "setup" {
+			setupTokenCount++
+		}
+	}
+	if setupTokenCount != 1 {
+		t.Fatalf("unacknowledged setup API token count = %d, want 1", setupTokenCount)
+	}
+}
+
+func decodeSetupToken(t *testing.T, data []byte) string {
+	t.Helper()
+	var response struct {
+		Token string `json:"token"`
+	}
+	if err := json.Unmarshal(data, &response); err != nil {
+		t.Fatal(err)
+	}
+	if response.Token == "" {
+		t.Fatal("setup API token response did not include the one-time token")
+	}
+	return response.Token
+}
+
+func TestSetupHandler_RejectsReservedPrimaryAdminUsername(t *testing.T) {
+	h, _ := newTestSetupHandler(t)
+	request := httptest.NewRequest(http.MethodPost, "/api/v1/server/administration/setup/account", bytes.NewBufferString(`{"admin_username":"administrator","admin_email":"admin@cassocial.invalid","admin_password":"securepass1","admin_password_confirm":"securepass1"}`))
+	request.Header.Set("Content-Type", "application/json")
+	response := httptest.NewRecorder()
+	h.HandleSetupAccount(response, request)
+	if response.Code != http.StatusBadRequest || !strings.Contains(response.Body.String(), "not available") {
+		t.Fatalf("reserved username response = %d %s", response.Code, response.Body.String())
+	}
+}
+
+func TestSetupHandler_RejectsAdminSectionUsername(t *testing.T) {
+	h, _ := newTestSetupHandler(t)
+	request := httptest.NewRequest(http.MethodPost, "/api/v1/server/administration/setup/account", bytes.NewBufferString(`{"admin_username":"agents","admin_email":"admin@cassocial.invalid","admin_password":"securepass1","admin_password_confirm":"securepass1"}`))
+	request.Header.Set("Content-Type", "application/json")
+	response := httptest.NewRecorder()
+	h.HandleSetupAccount(response, request)
+	if response.Code != http.StatusBadRequest || !strings.Contains(response.Body.String(), "not available") {
+		t.Fatalf("admin section username response = %d %s", response.Code, response.Body.String())
+	}
+}
+
+func TestSetupHandler_SavesBackupPasswordEncryptedAtRest(t *testing.T) {
+	h, _ := newTestSetupHandler(t)
+	if err := h.db.SetSetting("setup_progress_config", "done"); err != nil {
+		t.Fatal(err)
+	}
+	password := "test-backup-password"
+	request := httptest.NewRequest(http.MethodPost, "/api/v1/server/administration/setup/security", bytes.NewBufferString(`{"backup_password":"`+password+`","backup_password_confirm":"`+password+`"}`))
+	request.Header.Set("Content-Type", "application/json")
+	response := httptest.NewRecorder()
+	h.HandleSetupSecurity(response, request)
+	if response.Code != http.StatusOK {
+		t.Fatalf("security setup response = %d %s", response.Code, response.Body.String())
+	}
+	secretFile, err := os.ReadFile(filepath.Join(h.config.ConfigDir, "secrets.yml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bytes.Contains(secretFile, []byte(password)) {
+		t.Fatal("secrets.yml contains the plaintext backup password")
+	}
+	loaded, err := config.Load(h.config.ConfigDir, h.config.DataDir, h.config.LogDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !loaded.Server.Backup.Encryption.Enabled || loaded.Server.Backup.Encryption.Password != password {
+		t.Fatal("backup password was not loaded from encrypted secret storage")
 	}
 }
 
@@ -190,88 +402,6 @@ func TestSetupHandler_HandleSetupBasic_MethodNotAllowed(t *testing.T) {
 	}
 }
 
-// ---- HandleSetupDomain ----
-
-func TestSetupHandler_HandleSetupDomain_GET(t *testing.T) {
-	h, _ := newTestSetupHandler(t)
-
-	req := httptest.NewRequest(http.MethodGet, "/api/setup/domain", nil)
-	rr := httptest.NewRecorder()
-	h.HandleSetupDomain(rr, req)
-
-	if rr.Code != http.StatusOK {
-		t.Fatalf("HandleSetupDomain GET returned %d, want %d; body: %s", rr.Code, http.StatusOK, rr.Body.String())
-	}
-
-	var resp map[string]interface{}
-	if err := json.NewDecoder(rr.Body).Decode(&resp); err != nil {
-		t.Fatalf("failed to decode response: %v", err)
-	}
-	if step, _ := resp["step"].(float64); step != 3 {
-		t.Errorf("expected step=3, got %v", resp["step"])
-	}
-}
-
-func TestSetupHandler_HandleSetupDomain_POST(t *testing.T) {
-	h, _ := newTestSetupHandler(t)
-
-	body, _ := json.Marshal(map[string]interface{}{
-		"domain": "https://example.com",
-		"port":   8080,
-	})
-	req := httptest.NewRequest(http.MethodPost, "/api/setup/domain", bytes.NewReader(body))
-	req.Header.Set("Content-Type", "application/json")
-	rr := httptest.NewRecorder()
-	h.HandleSetupDomain(rr, req)
-
-	if rr.Code != http.StatusOK {
-		t.Fatalf("HandleSetupDomain POST returned %d, want %d; body: %s", rr.Code, http.StatusOK, rr.Body.String())
-	}
-}
-
-func TestSetupHandler_HandleSetupDomain_POST_EmptyDomain(t *testing.T) {
-	h, _ := newTestSetupHandler(t)
-
-	// Empty domain should still succeed (domain is optional in the handler)
-	body, _ := json.Marshal(map[string]interface{}{
-		"domain": "",
-		"port":   8080,
-	})
-	req := httptest.NewRequest(http.MethodPost, "/api/setup/domain", bytes.NewReader(body))
-	req.Header.Set("Content-Type", "application/json")
-	rr := httptest.NewRecorder()
-	h.HandleSetupDomain(rr, req)
-
-	if rr.Code != http.StatusOK {
-		t.Fatalf("HandleSetupDomain POST with empty domain returned %d, want %d; body: %s", rr.Code, http.StatusOK, rr.Body.String())
-	}
-}
-
-func TestSetupHandler_HandleSetupDomain_POST_InvalidBody(t *testing.T) {
-	h, _ := newTestSetupHandler(t)
-
-	req := httptest.NewRequest(http.MethodPost, "/api/setup/domain", bytes.NewBufferString("not json"))
-	req.Header.Set("Content-Type", "application/json")
-	rr := httptest.NewRecorder()
-	h.HandleSetupDomain(rr, req)
-
-	if rr.Code != http.StatusBadRequest {
-		t.Errorf("HandleSetupDomain POST with invalid body returned %d, want %d", rr.Code, http.StatusBadRequest)
-	}
-}
-
-func TestSetupHandler_HandleSetupDomain_MethodNotAllowed(t *testing.T) {
-	h, _ := newTestSetupHandler(t)
-
-	req := httptest.NewRequest(http.MethodPatch, "/api/setup/domain", nil)
-	rr := httptest.NewRecorder()
-	h.HandleSetupDomain(rr, req)
-
-	if rr.Code != http.StatusMethodNotAllowed {
-		t.Errorf("HandleSetupDomain PATCH returned %d, want %d", rr.Code, http.StatusMethodNotAllowed)
-	}
-}
-
 // ---- HandleSetupEmail ----
 
 func TestSetupHandler_HandleSetupEmail_GET(t *testing.T) {
@@ -299,11 +429,11 @@ func TestSetupHandler_HandleSetupEmail_POST_Enabled(t *testing.T) {
 
 	body, _ := json.Marshal(map[string]interface{}{
 		"enabled":  true,
-		"host":     "smtp.example.com",
+		"host":     "smtp.cassocial.invalid",
 		"port":     587,
-		"username": "user@example.com",
+		"username": "user@cassocial.invalid",
 		"password": "secret",
-		"from":     "noreply@example.com",
+		"from":     "noreply@cassocial.invalid",
 		"tls":      true,
 	})
 	req := httptest.NewRequest(http.MethodPost, "/api/setup/email", bytes.NewReader(body))
@@ -525,57 +655,53 @@ func TestSetupHandler_HandleSetupComplete_InvalidBody(t *testing.T) {
 	rr := httptest.NewRecorder()
 	h.HandleSetupComplete(rr, req)
 
-	if rr.Code != http.StatusBadRequest {
-		t.Errorf("HandleSetupComplete POST with invalid body returned %d, want %d", rr.Code, http.StatusBadRequest)
+	if rr.Code != http.StatusConflict || !strings.Contains(rr.Body.String(), "SETUP_STEP_ORDER") {
+		t.Errorf("HandleSetupComplete before required steps returned %d %s", rr.Code, rr.Body.String())
 	}
 }
 
-func TestSetupHandler_HandleSetupComplete_UsernameTooShort(t *testing.T) {
+func TestSetupHandler_HandleSetupAccount_UsernameTooShort(t *testing.T) {
 	h, _ := newTestSetupHandler(t)
 
 	body, _ := json.Marshal(map[string]string{
 		"admin_username": "ab",
-		"admin_email":    "admin@example.com",
+		"admin_email":    "admin@cassocial.invalid",
 		"admin_password": "ValidPass1",
 	})
-	req := httptest.NewRequest(http.MethodPost, "/api/setup/complete", bytes.NewReader(body))
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/server/administration/setup/account", bytes.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
 	rr := httptest.NewRecorder()
-	h.HandleSetupComplete(rr, req)
+	h.HandleSetupAccount(rr, req)
 
 	if rr.Code != http.StatusBadRequest {
-		t.Errorf("HandleSetupComplete with short username returned %d, want %d", rr.Code, http.StatusBadRequest)
+		t.Errorf("HandleSetupAccount with short username returned %d, want %d", rr.Code, http.StatusBadRequest)
 	}
 }
 
-func TestSetupHandler_HandleSetupComplete_PasswordTooShort(t *testing.T) {
+func TestSetupHandler_HandleSetupAccount_PasswordTooShort(t *testing.T) {
 	h, _ := newTestSetupHandler(t)
 
 	body, _ := json.Marshal(map[string]string{
 		"admin_username": "adminuser",
-		"admin_email":    "admin@example.com",
+		"admin_email":    "admin@cassocial.invalid",
 		"admin_password": "short",
 	})
-	req := httptest.NewRequest(http.MethodPost, "/api/setup/complete", bytes.NewReader(body))
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/server/administration/setup/account", bytes.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
 	rr := httptest.NewRecorder()
-	h.HandleSetupComplete(rr, req)
+	h.HandleSetupAccount(rr, req)
 
 	if rr.Code != http.StatusBadRequest {
-		t.Errorf("HandleSetupComplete with short password returned %d, want %d", rr.Code, http.StatusBadRequest)
+		t.Errorf("HandleSetupAccount with short password returned %d, want %d", rr.Code, http.StatusBadRequest)
 	}
 }
 
 func TestSetupHandler_HandleSetupComplete_Valid(t *testing.T) {
-	h, _ := newTestSetupHandler(t)
+	h, db := newTestSetupHandler(t)
+	prepareSetupCompletion(t, h)
 
 	// Config.Save() writes to a temp dir (already configured in newTestSetupHandler).
-	body, _ := json.Marshal(map[string]string{
-		"admin_username": "adminuser",
-		"admin_email":    "admin@example.com",
-		"admin_password": "SecurePass1",
-	})
-	req := httptest.NewRequest(http.MethodPost, "/api/setup/complete", bytes.NewReader(body))
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/server/administration/setup/complete", strings.NewReader("{}"))
 	req.Header.Set("Content-Type", "application/json")
 	rr := httptest.NewRecorder()
 	h.HandleSetupComplete(rr, req)
@@ -598,17 +724,64 @@ func TestSetupHandler_HandleSetupComplete_Valid(t *testing.T) {
 	if admin["username"] != "adminuser" {
 		t.Errorf("expected admin.username=adminuser, got %v", admin["username"])
 	}
+	createdAdmin, err := db.GetServerAdminByUsername("adminuser")
+	if err != nil {
+		t.Fatalf("GetServerAdminByUsername: %v", err)
+	}
+	var regularUserCount int
+	if err := db.QueryRowR("SELECT COUNT(*) FROM users WHERE id = ?", createdAdmin.ID).Scan(&regularUserCount); err != nil {
+		t.Fatalf("query for mirrored Regular User row: %v", err)
+	}
+	if regularUserCount != 0 {
+		t.Errorf("setup created %d Regular User rows for the Server Admin; want 0", regularUserCount)
+	}
+	var sessionCount int
+	if err := db.QueryRowR("SELECT COUNT(*) FROM admin_sessions WHERE admin_id = ?", createdAdmin.ID).Scan(&sessionCount); err != nil {
+		t.Fatalf("query for setup admin session: %v", err)
+	}
+	if sessionCount != 0 {
+		t.Errorf("setup created %d admin sessions; want none", sessionCount)
+	}
+	if cookie := rr.Header().Get("Set-Cookie"); cookie != "" {
+		t.Errorf("setup completion set a session cookie: %q", cookie)
+	}
+}
+
+func TestCompleteSetupRejectsPendingStepsAtomically(t *testing.T) {
+	h, db := newTestSetupHandler(t)
+	admin := &store.ServerAdmin{ID: "setup-pending-admin", Username: "steward", Email: "steward@example.com", PasswordHash: "test-hash", IsPrimary: true}
+	if err := db.CreateServerAdmin(admin); err != nil {
+		t.Fatalf("create primary admin: %v", err)
+	}
+	for _, step := range []string{"token", "config", "security"} {
+		if err := h.markSetupProgress(step, "done"); err != nil {
+			t.Fatalf("mark %s step: %v", step, err)
+		}
+	}
+	err := db.CompleteSetup()
+	var completionErr *store.SetupCompletionError
+	if !errors.As(err, &completionErr) {
+		t.Fatalf("CompleteSetup error = %v, want pending-step error", err)
+	}
+	if len(completionErr.Pending) != 1 || completionErr.Pending[0] != "services" {
+		t.Fatalf("pending steps = %#v, want [services]", completionErr.Pending)
+	}
+	var sessionCount int
+	if err := db.QueryRowR("SELECT COUNT(*) FROM admin_sessions").Scan(&sessionCount); err != nil {
+		t.Fatalf("query admin sessions: %v", err)
+	}
+	if sessionCount != 0 {
+		t.Fatalf("failed setup completion stored %d admin sessions", sessionCount)
+	}
+	if value, err := db.GetSetting("initialized"); err == nil && value == "true" {
+		t.Fatal("failed setup completion marked the server initialized")
+	}
 }
 
 func TestSetupHandler_HandleSetupComplete_SavesConfigFile(t *testing.T) {
 	h, _ := newTestSetupHandler(t)
-
-	body, _ := json.Marshal(map[string]string{
-		"admin_username": "configtest",
-		"admin_email":    "configtest@example.com",
-		"admin_password": "SecurePass1",
-	})
-	req := httptest.NewRequest(http.MethodPost, "/api/setup/complete", bytes.NewReader(body))
+	prepareSetupCompletion(t, h)
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/server/administration/setup/complete", strings.NewReader("{}"))
 	req.Header.Set("Content-Type", "application/json")
 	rr := httptest.NewRecorder()
 	h.HandleSetupComplete(rr, req)
@@ -621,5 +794,28 @@ func TestSetupHandler_HandleSetupComplete_SavesConfigFile(t *testing.T) {
 	configFile := filepath.Join(h.config.ConfigDir, "server.yml")
 	if _, err := os.Stat(configFile); err != nil {
 		t.Errorf("config file not written to %s: %v", configFile, err)
+	}
+}
+
+func prepareSetupCompletion(t *testing.T, h *SetupHandler) {
+	t.Helper()
+	account := httptest.NewRequest(http.MethodPost, "/api/v1/server/administration/setup/account", strings.NewReader(`{"admin_username":"adminuser","admin_email":"admin@cassocial.invalid","admin_password":"SecurePass1","admin_password_confirm":"SecurePass1"}`))
+	account.Header.Set("Content-Type", "application/json")
+	response := httptest.NewRecorder()
+	h.HandleSetupAccount(response, account)
+	if response.Code != http.StatusCreated {
+		t.Fatalf("create primary admin for setup completion: %d %s", response.Code, response.Body.String())
+	}
+	tokenRequest := httptest.NewRequest(http.MethodPost, "/api/v1/server/administration/setup/token", strings.NewReader("{}"))
+	tokenRequest.Header.Set("Content-Type", "application/json")
+	tokenResponse := httptest.NewRecorder()
+	h.HandleSetupToken(tokenResponse, tokenRequest)
+	if tokenResponse.Code != http.StatusCreated {
+		t.Fatalf("create setup API token: %d %s", tokenResponse.Code, tokenResponse.Body.String())
+	}
+	for _, step := range []string{"config", "security", "services"} {
+		if err := h.db.SetSetting("setup_progress_"+step, "done"); err != nil {
+			t.Fatalf("mark %s setup step complete: %v", step, err)
+		}
 	}
 }

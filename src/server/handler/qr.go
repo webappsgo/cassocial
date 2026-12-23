@@ -5,11 +5,85 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/skip2/go-qrcode"
+	"github.com/webappsgo/cassocial/src/server/service"
+	"github.com/webappsgo/cassocial/src/server/store"
 )
+
+func profilePublicURL(db *store.DB, r *http.Request, baseURL, slug, customDomain string, domainVerified bool) string {
+	var learned []string
+	if db != nil {
+		learned, _ = db.ListLearnedOrigins(time.Now())
+	}
+	return profilePublicURLWithLearned(r, baseURL, slug, customDomain, domainVerified, learned)
+}
+
+func profilePublicURLWithLearned(r *http.Request, baseURL, slug, customDomain string, domainVerified bool, learned []string) string {
+	if domainVerified {
+		if origin, ok := publicOrigin("https", customDomain); ok {
+			return origin
+		}
+	}
+	origins := publicRequestOriginsWithLearned(r, learned)
+	if len(origins) == 0 {
+		return ""
+	}
+	return origins[0] + requestBaseURL(r, baseURL) + "/" + url.PathEscape(slug)
+}
+
+func (h *ProfileHandlers) profilePublicURL(r *http.Request, slug, customDomain string, domainVerified bool) string {
+	if h.learnedOrigins != nil {
+		return profilePublicURLWithLearned(r, h.baseURL, slug, customDomain, domainVerified, h.learnedOrigins())
+	}
+	return profilePublicURL(h.db, r, h.baseURL, slug, customDomain, domainVerified)
+}
+
+func (h *PublicHandlers) profilePublicURL(r *http.Request, slug, customDomain string, domainVerified bool) string {
+	if h.learnedOrigins != nil {
+		return profilePublicURLWithLearned(r, h.baseURL, slug, customDomain, domainVerified, h.learnedOrigins())
+	}
+	return profilePublicURL(h.db, r, h.baseURL, slug, customDomain, domainVerified)
+}
+
+func serveProfileQRCode(w http.ResponseWriter, r *http.Request, profileURL string) {
+	qrService := service.NewQRService(nil)
+	settings := qrService.GetDefaultSettings()
+
+	if size := r.URL.Query().Get("size"); size != "" {
+		parsed, err := strconv.Atoi(size)
+		if err != nil {
+			respondError(w, http.StatusBadRequest, "QR size must be 128, 256, 512, or 1024")
+			return
+		}
+		settings.Size = parsed
+	}
+	if format := r.URL.Query().Get("format"); format != "" {
+		settings.Format = strings.ToLower(format)
+	}
+	if settings.Format != "png" && settings.Format != "svg" {
+		respondError(w, http.StatusBadRequest, "QR format must be png or svg")
+		return
+	}
+
+	data, err := qrService.GenerateQRCode(profileURL, settings)
+	if err != nil {
+		respondError(w, http.StatusBadRequest, "invalid QR code settings")
+		return
+	}
+	contentType := "image/png"
+	if settings.Format == "svg" {
+		contentType = "image/svg+xml"
+	}
+	w.Header().Set("Content-Type", contentType)
+	w.Header().Set("Cache-Control", "public, max-age=3600")
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write(data)
+}
 
 // QRHandler handles QR code generation
 type QRHandler struct{}
@@ -65,7 +139,11 @@ func (h *QRHandler) HandleProfileQR(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Build profile URL using the request host
-	profileURL := fmt.Sprintf("https://%s/%s", r.Host, slug)
+	profileURL := buildPublicURL(r, "", "/"+url.PathEscape(slug))
+	if profileURL == "" {
+		http.Error(w, "Public URL is unavailable", http.StatusServiceUnavailable)
+		return
+	}
 
 	// Get size (default 256)
 	sizeStr := r.URL.Query().Get("size")
@@ -90,7 +168,7 @@ func (h *QRHandler) generatePNG(w http.ResponseWriter, content string, size int)
 
 	w.Header().Set("Content-Type", "image/png")
 	w.Header().Set("Cache-Control", "public, max-age=3600")
-	w.Write(png)
+	_, _ = w.Write(png)
 }
 
 // generateSVG generates and serves an SVG QR code
@@ -133,7 +211,7 @@ func (h *QRHandler) generateSVG(w http.ResponseWriter, content string, size int)
 
 	w.Header().Set("Content-Type", "image/svg+xml")
 	w.Header().Set("Cache-Control", "public, max-age=3600")
-	fmt.Fprint(w, sb.String())
+	_, _ = fmt.Fprint(w, sb.String())
 }
 
 // generateBase64 generates and returns a base64-encoded QR code
@@ -148,7 +226,7 @@ func (h *QRHandler) generateBase64(w http.ResponseWriter, content string, size i
 	dataURL := fmt.Sprintf("data:image/png;base64,%s", encoded)
 
 	w.Header().Set("Content-Type", "application/json")
-	json.NewEncoder(w).Encode(map[string]string{
+	_ = json.NewEncoder(w).Encode(map[string]string{
 		"qr_code": dataURL,
 	})
 }

@@ -1,0 +1,35 @@
+{{template "admin" .}}
+
+{{define "content"}}
+<div class="page-header"><h1 class="page-title">{{t "admin.settings"}}</h1><p class="text-muted">{{t "admin.settings.description"}}</p></div>
+{{if .FlashSuccess}}<div class="alert alert-success" role="status">{{.FlashSuccess}}</div>{{end}}
+{{if .FlashError}}<div class="alert alert-danger" role="alert">{{.FlashError}}</div>{{end}}
+<form method="post" action="{{.AdminBase}}/settings">
+  <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+  <div class="form-group"><label for="site_name">{{t "admin.settings.site_name"}}</label><input class="input" id="site_name" name="site_name" required maxlength="80" value="{{index .Settings "site_name"}}"></div>
+  <div class="form-group"><label for="site_description">{{t "admin.settings.site_description"}}</label><textarea class="input" id="site_description" name="site_description" maxlength="300" rows="4">{{index .Settings "site_description"}}</textarea></div>
+  {{if eq (index .Settings "accounts_read_only") "true"}}
+  <p>{{t "admin.settings.accounts_read_only"}} <code>{{index .Settings "accounts_owner"}}</code></p>
+  {{else}}
+  <div class="form-group"><label><input class="check-box" type="checkbox" name="users_enabled"{{if eq (index .Settings "users_enabled") "true"}} checked{{end}}> {{t "admin.settings.users_enabled"}}</label></div>
+  <div class="form-group"><label for="registration_mode">{{t "admin.settings.registration_mode"}}</label><select class="input" id="registration_mode" name="registration_mode"><option value="open"{{if eq (index .Settings "registration_mode") "open"}} selected{{end}}>{{t "admin.settings.registration_open"}}</option><option value="private"{{if eq (index .Settings "registration_mode") "private"}} selected{{end}}>{{t "admin.settings.registration_private"}}</option></select></div>
+  <div class="form-group"><label><input class="check-box" type="checkbox" name="email_verification_enabled"{{if eq (index .Settings "email_verification_enabled") "true"}} checked{{end}}> {{t "admin.settings.email_verification"}}</label><p class="text-muted">{{t "admin.settings.email_verification_help"}}</p></div>
+  <div class="form-group"><label for="password_reset_ttl">{{t "admin.settings.password_reset_ttl"}}</label><input class="input" id="password_reset_ttl" name="password_reset_ttl" type="text" required value="{{index .Settings "password_reset_ttl"}}" aria-describedby="password-reset-ttl-help"><p class="text-muted" id="password-reset-ttl-help">{{t "admin.settings.password_reset_ttl_help"}}</p></div>
+  {{end}}
+  <div class="form-group"><label><input class="check-box" type="checkbox" name="maintenance_mode"{{if eq (index .Settings "maintenance_mode") "true"}} checked{{end}}> {{t "admin.settings.maintenance_mode"}}</label></div>
+  <button class="btn btn-primary" type="submit">{{t "admin.settings.save"}}</button>
+</form>
+<section class="card stack" aria-labelledby="restart-server-heading">
+  <h2 id="restart-server-heading">{{t "admin.settings.restart_title"}}</h2>
+  <p class="text-muted">{{t "admin.settings.restart_description"}}</p>
+  {{if eq (index .Settings "restart_supported") "true"}}
+  <form method="post" action="{{.AdminBase}}/restart">
+    <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+    <div class="form-group"><label for="restart_confirm">{{t "admin.settings.restart_confirm"}}</label><input class="input" id="restart_confirm" name="confirm" required autocomplete="off"></div>
+    <button class="btn btn-danger" type="submit">{{t "admin.settings.restart_button"}}</button>
+  </form>
+  {{else}}
+  <p class="text-muted" role="status">{{t "admin.settings.restart_unavailable"}}</p>
+  {{end}}
+</section>
+{{end}}

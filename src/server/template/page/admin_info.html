@@ -1,0 +1,41 @@
+{{template "admin" .}}
+
+{{define "content"}}
+<div class="page-header">
+  <h1 class="page-title">{{t "admin.info.title"}}</h1>
+  <p class="text-muted">{{t "admin.info.description"}}</p>
+</div>
+<section class="section-card" aria-labelledby="admin-info-build">
+  <h2 id="admin-info-build">{{t "admin.info.build"}}</h2>
+  <dl>
+    <dt>{{t "admin.info.version"}}</dt><dd>{{.Version}}</dd>
+    <dt>{{t "admin.info.commit"}}</dt><dd class="break-anywhere">{{.BuildCommit}}</dd>
+    <dt>{{t "admin.info.build_date"}}</dt><dd>{{.BuildDate}}</dd>
+  </dl>
+</section>
+<section class="section-card" aria-labelledby="admin-info-environment">
+  <h2 id="admin-info-environment">{{t "admin.info.environment"}}</h2>
+  <dl>
+    <dt>{{t "admin.info.mode"}}</dt><dd>{{.Mode}}</dd>
+    <dt>{{t "admin.info.go_runtime"}}</dt><dd>{{.GoVersion}}</dd>
+    <dt>{{t "admin.info.operating_system"}}</dt><dd>{{.OperatingSystem}}</dd>
+    <dt>{{t "admin.info.architecture"}}</dt><dd>{{.Architecture}}</dd>
+    <dt>{{t "admin.info.database_driver"}}</dt><dd>{{.DatabaseDriver}}</dd>
+  </dl>
+</section>
+<section class="section-card" aria-labelledby="admin-info-dependencies">
+  <h2 id="admin-info-dependencies">{{t "admin.info.dependencies"}}</h2>
+  <p>{{t "admin.info.dependencies_description"}}</p>
+  <div class="table-wrapper">
+    <table class="data-table">
+      <caption>{{t "admin.info.dependencies"}}</caption>
+      <thead><tr><th scope="col">{{t "admin.info.component"}}</th><th scope="col">{{t "admin.info.type"}}</th><th scope="col">{{t "admin.info.status"}}</th></tr></thead>
+      <tbody>
+        {{range .Dependencies}}
+        <tr><th scope="row">{{.Name}}</th><td>{{.Kind}}</td><td>{{.Status}}</td></tr>
+        {{end}}
+      </tbody>
+    </table>
+  </div>
+</section>
+{{end}}

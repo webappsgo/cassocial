@@ -55,11 +55,11 @@ const (
 
 // Valid report reasons
 const (
-	ReasonSpam        = "spam"
+	ReasonSpam          = "spam"
 	ReasonInappropriate = "inappropriate"
-	ReasonPhishing    = "phishing"
-	ReasonCopyright   = "copyright"
-	ReasonOther       = "other"
+	ReasonPhishing      = "phishing"
+	ReasonCopyright     = "copyright"
+	ReasonOther         = "other"
 )
 
 // Valid report statuses
@@ -80,13 +80,13 @@ const (
 )
 
 var (
-	ErrPatternEmpty       = errors.New("pattern cannot be empty")
-	ErrInvalidPatternType = errors.New("invalid pattern type")
-	ErrInvalidSeverity    = errors.New("invalid severity")
-	ErrInvalidContentType = errors.New("invalid content type")
-	ErrInvalidReason      = errors.New("invalid report reason")
+	ErrPatternEmpty        = errors.New("pattern cannot be empty")
+	ErrInvalidPatternType  = errors.New("invalid pattern type")
+	ErrInvalidSeverity     = errors.New("invalid severity")
+	ErrInvalidContentType  = errors.New("invalid content type")
+	ErrInvalidReason       = errors.New("invalid report reason")
 	ErrInvalidReportStatus = errors.New("invalid report status")
-	ErrInvalidAction      = errors.New("invalid action taken")
+	ErrInvalidAction       = errors.New("invalid action taken")
 )
 
 // Validate validates the blocked pattern model
@@ -131,11 +131,11 @@ func (rc *ReportedContent) Validate() error {
 	}
 
 	validReasons := map[string]bool{
-		ReasonSpam:        true,
+		ReasonSpam:          true,
 		ReasonInappropriate: true,
-		ReasonPhishing:    true,
-		ReasonCopyright:   true,
-		ReasonOther:       true,
+		ReasonPhishing:      true,
+		ReasonCopyright:     true,
+		ReasonOther:         true,
 	}
 	if !validReasons[rc.Reason] {
 		return ErrInvalidReason

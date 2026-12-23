@@ -1,0 +1,25 @@
+{{template "admin" .}}
+
+{{define "content"}}
+<header class="page-header" aria-labelledby="mcp-help-heading">
+  <h1 id="mcp-help-heading" class="page-title">{{t "admin.pages.help.title"}}</h1>
+  <p>{{t "admin.pages.help.description"}}</p>
+</header>
+{{if .FlashError}}<p class="alert alert-error" role="alert">{{.FlashError}}</p>{{end}}
+{{if .FlashSuccess}}<p class="alert alert-success" role="status">{{.FlashSuccess}}</p>{{end}}
+<section class="section-card" aria-labelledby="mcp-guide-heading">
+  <h2 id="mcp-guide-heading">{{t "admin.pages.help.content"}}</h2>
+<form method="post" action="{{.AdminBase}}/pages/help/mcp">
+  <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+  <div class="form-group">
+    <label for="mcp-guide">{{t "admin.pages.help.content"}}</label>
+    <textarea class="input" id="mcp-guide" name="mcp_guide" rows="20" aria-describedby="mcp-guide-help" required>{{.Guide}}</textarea>
+    <p id="mcp-guide-help" class="form-group-help">{{t "admin.pages.help.content_help"}}</p>
+    <p class="form-group-help">{{t "admin.url.source"}}: {{.GuideSource}}.</p>
+  </div>
+  <div class="form-actions">
+    <button class="btn btn-primary" type="submit">{{t "button.save"}}</button>
+  </div>
+</form>
+</section>
+{{end}}

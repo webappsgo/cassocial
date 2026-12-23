@@ -1,0 +1,11 @@
+{{template "base" .}}
+
+{{define "content"}}
+<section class="container container-sm" aria-labelledby="verify-email-title">
+  <h1 id="verify-email-title" class="page-title">{{t "auth.verify_email"}}</h1>
+  <form method="POST" action="{{.AuthBase}}/verify/{{.Token}}">
+    <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+    <button class="btn btn-primary" type="submit">{{t "auth.verify_email"}}</button>
+  </form>
+</section>
+{{end}}

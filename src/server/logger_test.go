@@ -5,6 +5,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -41,6 +43,36 @@ func TestNewLogger_JSON(t *testing.T) {
 	}
 }
 
+func TestRotateLogsUsesDailyWeeklyAndMonthlyDefaults(t *testing.T) {
+	logger := newTestLogger(t)
+	t.Cleanup(func() { _ = logger.Close() })
+	logger.LogAccess("GET", "/", 200, time.Millisecond, "127.0.0.1", "test")
+	logger.LogInfo("test", "server")
+	logger.LogError("test", "error", nil)
+	logger.LogAudit("admin", "test", "resource", nil)
+	logger.LogSecurity("test", "security", "127.0.0.1", nil)
+
+	if err := logger.RotateLogs(time.Date(2026, time.December, 6, 0, 0, 0, 0, time.UTC)); err != nil {
+		t.Fatalf("RotateLogs() error = %v", err)
+	}
+	for _, name := range []string{"server.log", "error.log", "audit.log", "security.log"} {
+		info, err := os.Stat(filepath.Join(logger.logDir, name))
+		if err != nil {
+			t.Fatalf("stat %s: %v", name, err)
+		}
+		if info.Size() != 0 {
+			t.Errorf("%s size = %d after scheduled rotation, want 0", name, info.Size())
+		}
+	}
+	accessInfo, err := os.Stat(filepath.Join(logger.logDir, "access.log"))
+	if err != nil {
+		t.Fatalf("stat access.log: %v", err)
+	}
+	if accessInfo.Size() == 0 {
+		t.Error("access.log rotated outside its monthly schedule")
+	}
+}
+
 func TestNewLogger_CreatesDirectory(t *testing.T) {
 	base := t.TempDir()
 	dir := base + "/subdir/logs"
@@ -55,6 +87,35 @@ func TestLogAccess_NoPanic(t *testing.T) {
 	lg.LogAccess("GET", "/test", 200, 10*time.Millisecond, "127.0.0.1", "test-agent")
 }
 
+func TestLogAccessIncludesTorCircuitIdentity(t *testing.T) {
+	logger := newTestLogger(t)
+	t.Cleanup(func() { _ = logger.Close() })
+	logger.LogAccess("GET", "/", 200, time.Millisecond, "127.0.0.1", "test-agent", 42)
+	content, err := os.ReadFile(filepath.Join(logger.logDir, "access.log"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(content), "tor:42") {
+		t.Fatalf("access log did not include Tor circuit identity: %s", content)
+	}
+}
+
+func TestRedactOneShotTokenPath(t *testing.T) {
+	tests := map[string]string{
+		"/server/auth/verify/secret-token":                "/server/auth/verify/[redacted]",
+		"/server/auth/verify-admin/secret-token":          "/server/auth/verify-admin/[redacted]",
+		"/api/v1/server/auth/password/reset/secret-token": "/api/v1/server/auth/password/reset/[redacted]",
+		"/server/auth/invite/user/secret-token":           "/server/auth/invite/user/[redacted]",
+		"/server/auth/login":                              "/server/auth/login",
+		"/users/public-profile":                           "/users/public-profile",
+	}
+	for input, expected := range tests {
+		if got := redactOneShotTokenPath(input); got != expected {
+			t.Errorf("redactOneShotTokenPath(%q) = %q, want %q", input, got, expected)
+		}
+	}
+}
+
 func TestLogError_NilError(t *testing.T) {
 	lg := newTestLogger(t)
 	lg.LogError("component", "some error message", nil)
@@ -63,6 +124,25 @@ func TestLogError_NilError(t *testing.T) {
 func TestLogError_WithError(t *testing.T) {
 	lg := newTestLogger(t)
 	lg.LogError("component", "something failed", errors.New("disk full"))
+}
+
+func TestLogWarnWritesWarningToServerLog(t *testing.T) {
+	dir := t.TempDir()
+	lg, err := NewLogger(dir, "text")
+	if err != nil {
+		t.Fatalf("NewLogger: %v", err)
+	}
+	lg.LogWarn("scheduler", "scheduled task failed")
+	if err := lg.Close(); err != nil {
+		t.Fatalf("Close logger: %v", err)
+	}
+	content, err := os.ReadFile(filepath.Join(dir, "server.log"))
+	if err != nil {
+		t.Fatalf("read server log: %v", err)
+	}
+	if !strings.Contains(string(content), "[warn] [scheduler] scheduled task failed") {
+		t.Fatalf("server log did not contain warning entry: %s", content)
+	}
 }
 
 func TestLogAudit_NoPanic(t *testing.T) {

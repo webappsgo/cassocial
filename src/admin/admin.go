@@ -8,8 +8,8 @@ import (
 	"net/http"
 	"runtime"
 
-	"github.com/casapps/cassocial/src/config"
-	"github.com/casapps/cassocial/src/server/store"
+	"github.com/webappsgo/cassocial/src/config"
+	"github.com/webappsgo/cassocial/src/server/store"
 )
 
 // Admin handles admin panel operations
@@ -91,17 +91,17 @@ func (a *Admin) handleDashboard(w http.ResponseWriter, r *http.Request) {
 // handleSystemInfo shows system information
 func (a *Admin) handleSystemInfo(w http.ResponseWriter, r *http.Request) {
 	info := map[string]interface{}{
-		"os":           runtime.GOOS,
-		"arch":         runtime.GOARCH,
-		"go_version":   runtime.Version(),
-		"num_cpu":      runtime.NumCPU(),
+		"os":            runtime.GOOS,
+		"arch":          runtime.GOARCH,
+		"go_version":    runtime.Version(),
+		"num_cpu":       runtime.NumCPU(),
 		"num_goroutine": runtime.NumGoroutine(),
-		"config_dir":   a.config.ConfigDir,
-		"data_dir":     a.config.DataDir,
-		"log_dir":      a.config.LogDir,
-		"server_mode":  a.config.Server.Mode,
-		"server_port":  a.config.Server.Port,
-		"database":     a.config.Database.Driver,
+		"config_dir":    a.config.ConfigDir,
+		"data_dir":      a.config.DataDir,
+		"log_dir":       a.config.LogDir,
+		"server_mode":   a.config.Server.Mode,
+		"server_port":   a.config.Server.Port,
+		"database":      a.config.Database.Driver,
 	}
 
 	a.renderJSON(w, http.StatusOK, info)
@@ -186,7 +186,7 @@ func (a *Admin) handleUserDelete(w http.ResponseWriter, r *http.Request) {
 func (a *Admin) handleProfiles(w http.ResponseWriter, r *http.Request) {
 	a.renderJSON(w, http.StatusOK, map[string]interface{}{
 		"profiles": []interface{}{},
-		"total": 0,
+		"total":    0,
 	})
 }
 
@@ -200,8 +200,8 @@ func (a *Admin) handleProfileView(w http.ResponseWriter, r *http.Request) {
 // handleAnalytics shows analytics overview
 func (a *Admin) handleAnalytics(w http.ResponseWriter, r *http.Request) {
 	a.renderJSON(w, http.StatusOK, map[string]interface{}{
-		"total_views": 0,
-		"total_clicks": 0,
+		"total_views":    0,
+		"total_clicks":   0,
 		"total_profiles": 0,
 	})
 }
@@ -210,7 +210,7 @@ func (a *Admin) handleAnalytics(w http.ResponseWriter, r *http.Request) {
 func (a *Admin) handleServices(w http.ResponseWriter, r *http.Request) {
 	a.renderJSON(w, http.StatusOK, map[string]interface{}{
 		"services": []interface{}{},
-		"total": 0,
+		"total":    0,
 	})
 }
 
@@ -305,7 +305,7 @@ func (a *Admin) handleMaintenanceToggle(w http.ResponseWriter, r *http.Request) 
 // handleSecurity shows security settings
 func (a *Admin) handleSecurity(w http.ResponseWriter, r *http.Request) {
 	a.renderJSON(w, http.StatusOK, map[string]interface{}{
-		"ssl_enabled": a.config.SSL.Enabled,
+		"ssl_enabled":   a.config.Server.SSL.Enabled,
 		"rate_limiting": true,
 	})
 }

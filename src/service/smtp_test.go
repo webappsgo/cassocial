@@ -9,15 +9,18 @@ import (
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/pem"
+	"errors"
 	"fmt"
 	"math/big"
+	"mime"
 	"net"
+	"net/mail"
 	"net/smtp"
 	"strings"
 	"testing"
 	"time"
 
-	models "github.com/casapps/cassocial/src/server/model"
+	models "github.com/webappsgo/cassocial/src/server/model"
 )
 
 // smtpNewClient wraps smtp.NewClient — the stdlib function that turns a net.Conn
@@ -39,7 +42,7 @@ func TestNewClient_InvalidConfig_EmptyHost(t *testing.T) {
 	cfg := &models.SMTPConfig{
 		Host:        "",
 		Port:        587,
-		FromAddress: "from@example.com",
+		FromAddress: "from@cassocial.invalid",
 	}
 	_, err := NewClient(cfg)
 	if err == nil {
@@ -49,9 +52,9 @@ func TestNewClient_InvalidConfig_EmptyHost(t *testing.T) {
 
 func TestNewClient_ValidConfig(t *testing.T) {
 	cfg := &models.SMTPConfig{
-		Host:        "smtp.example.com",
+		Host:        "smtp.cassocial.invalid",
 		Port:        587,
-		FromAddress: "from@example.com",
+		FromAddress: "from@cassocial.invalid",
 	}
 	client, err := NewClient(cfg)
 	if err != nil {
@@ -59,6 +62,79 @@ func TestNewClient_ValidConfig(t *testing.T) {
 	}
 	if client == nil {
 		t.Fatal("NewClient(valid) returned nil client")
+	}
+}
+
+func TestIsPrivateSMTPAddress(t *testing.T) {
+	for _, test := range []struct {
+		host string
+		want bool
+	}{
+		{host: "127.0.0.1", want: true},
+		{host: "10.1.2.3", want: true},
+		{host: "172.16.0.1", want: true},
+		{host: "192.168.1.1", want: true},
+		{host: "100.64.0.1", want: true},
+		{host: "169.254.1.1", want: true},
+		{host: "::1", want: true},
+		{host: "fc00::1", want: true},
+		{host: "fe80::1", want: true},
+		{host: "8.8.8.8", want: false},
+		{host: "smtp.cassocial.invalid", want: false},
+	} {
+		t.Run(test.host, func(t *testing.T) {
+			if got := IsPrivateSMTPAddress(test.host); got != test.want {
+				t.Errorf("IsPrivateSMTPAddress(%q) = %v, want %v", test.host, got, test.want)
+			}
+		})
+	}
+}
+
+func TestSMTPDetectionCandidatesUseSpecPriority(t *testing.T) {
+	candidates := SMTPDetectionCandidates("host.cassocial.invalid", "192.168.1.1", "8.8.8.8")
+	want := []SMTPServerAddress{
+		{Host: "127.0.0.1", Port: 25},
+		{Host: "127.0.0.1", Port: 465},
+		{Host: "127.0.0.1", Port: 587},
+		{Host: "172.17.0.1", Port: 25},
+		{Host: "192.168.1.1", Port: 25},
+		{Host: "host.cassocial.invalid", Port: 25},
+		{Host: "8.8.8.8", Port: 25},
+		{Host: "mail.host.cassocial.invalid", Port: 25},
+		{Host: "smtp.host.cassocial.invalid", Port: 25},
+	}
+	for _, expected := range want {
+		found := false
+		for _, candidate := range candidates {
+			if candidate == expected {
+				found = true
+				break
+			}
+		}
+		if !found {
+			t.Errorf("candidate list is missing %+v", expected)
+		}
+	}
+	if candidates[0] != want[0] || candidates[3] != want[3] {
+		t.Fatalf("candidate priority begins %+v, %+v; want %+v, %+v", candidates[0], candidates[3], want[0], want[3])
+	}
+}
+
+func TestTLSConfigForHostVerificationPolicy(t *testing.T) {
+	for _, test := range []struct {
+		host     string
+		insecure bool
+	}{
+		{host: "172.17.0.1", insecure: true},
+		{host: "8.8.8.8", insecure: false},
+		{host: "relay.cassocial.invalid", insecure: false},
+	} {
+		t.Run(test.host, func(t *testing.T) {
+			client := &Client{config: &models.SMTPConfig{Host: test.host}}
+			if got := client.tlsConfigForHost().InsecureSkipVerify; got != test.insecure {
+				t.Errorf("InsecureSkipVerify = %v, want %v", got, test.insecure)
+			}
+		})
 	}
 }
 
@@ -114,13 +190,13 @@ func TestGetProviderHost_Unknown(t *testing.T) {
 // ---- buildMessage ----
 
 func TestBuildMessage_PlainText(t *testing.T) {
-	msg := buildMessage("Sender Name", "sender@example.com", []string{"recipient@example.com"}, "Test Subject", "Hello World", false)
+	msg := buildMessage("Sender Name", "sender@cassocial.invalid", []string{"recipient@cassocial.invalid"}, "Test Subject", "Hello World", false)
 	msgStr := string(msg)
 
-	if !strings.Contains(msgStr, "From: Sender Name <sender@example.com>") {
+	if !strings.Contains(msgStr, `From: "Sender Name" <sender@cassocial.invalid>`) {
 		t.Errorf("buildMessage() missing From header, got:\n%s", msgStr)
 	}
-	if !strings.Contains(msgStr, "To: recipient@example.com") {
+	if !strings.Contains(msgStr, "To: recipient@cassocial.invalid") {
 		t.Errorf("buildMessage() missing To header, got:\n%s", msgStr)
 	}
 	if !strings.Contains(msgStr, "Subject: Test Subject") {
@@ -135,36 +211,79 @@ func TestBuildMessage_PlainText(t *testing.T) {
 }
 
 func TestBuildMessage_HTML(t *testing.T) {
-	msg := buildMessage("", "sender@example.com", []string{"recipient@example.com"}, "HTML Test", "<h1>Hi</h1>", true)
+	msg := buildMessage("", "sender@cassocial.invalid", []string{"recipient@cassocial.invalid"}, "HTML Test", "<h1>Hi</h1>", true)
 	msgStr := string(msg)
 
 	if !strings.Contains(msgStr, "Content-Type: text/html") {
 		t.Errorf("buildMessage(isHTML=true) missing text/html Content-Type, got:\n%s", msgStr)
 	}
-	if !strings.Contains(msgStr, "From: sender@example.com") {
+	if !strings.Contains(msgStr, "From: sender@cassocial.invalid") {
 		t.Errorf("buildMessage(noFromName) missing bare From header, got:\n%s", msgStr)
 	}
 }
 
 func TestBuildMessage_MultipleRecipients(t *testing.T) {
-	msg := buildMessage("Sender", "s@example.com", []string{"a@example.com", "b@example.com", "c@example.com"}, "Multi", "body", false)
-	msgStr := string(msg)
+	msg := buildMessage("Sender", "s@cassocial.invalid", []string{"a@cassocial.invalid", "b@cassocial.invalid", "c@cassocial.invalid"}, "Multi", "body", false)
+	parsed, err := mail.ReadMessage(bufio.NewReader(strings.NewReader(string(msg))))
+	if err != nil {
+		t.Fatalf("mail.ReadMessage(): %v", err)
+	}
+	recipients, err := mail.ParseAddressList(parsed.Header.Get("To"))
+	if err != nil {
+		t.Fatalf("parse To header: %v", err)
+	}
+	if len(recipients) != 1 || recipients[0].Address != "a@cassocial.invalid" {
+		t.Errorf("To header recipients = %#v, want only a@cassocial.invalid", recipients)
+	}
+	if parsed.Header.Get("Cc") != "" || parsed.Header.Get("Bcc") != "" {
+		t.Error("message exposed additional recipients in Cc or Bcc headers")
+	}
+}
 
-	// First recipient in To:
-	if !strings.Contains(msgStr, "To: a@example.com") {
-		t.Errorf("buildMessage() missing primary recipient, got:\n%s", msgStr)
+func TestBuildMessage_EmailStandards(t *testing.T) {
+	msg := buildMessage("Séndér Name", "sender@cassocial.invalid", []string{"recipient@cassocial.invalid"}, "Tést Subject", "plain body", false)
+	text := string(msg)
+	for _, header := range []string{"From:", "To: recipient@cassocial.invalid", "Subject:", "Date:", "Message-ID: <", "@cassocial.invalid>", "MIME-Version: 1.0", "Auto-Submitted: auto-generated", "multipart/alternative", "text/plain; charset=UTF-8", "text/html; charset=UTF-8", "Content-Transfer-Encoding: quoted-printable"} {
+		if !strings.Contains(text, header) {
+			t.Errorf("message missing %q: %s", header, text)
+		}
 	}
-	// Additional recipients as Cc:
-	if !strings.Contains(msgStr, "Cc: b@example.com") {
-		t.Errorf("buildMessage() missing Cc for b@example.com, got:\n%s", msgStr)
+	if !strings.Contains(text, "=?UTF-8?q?") {
+		t.Errorf("non-ASCII headers were not RFC 2047 encoded: %s", text)
 	}
-	if !strings.Contains(msgStr, "Cc: c@example.com") {
-		t.Errorf("buildMessage() missing Cc for c@example.com, got:\n%s", msgStr)
+	if !strings.Contains(text, "plain body") {
+		t.Errorf("plain-text alternative is empty: %s", text)
+	}
+	if strings.Contains(text, "\n") && strings.Contains(strings.ReplaceAll(text, "\r\n", ""), "\n") {
+		t.Error("message contains bare LF")
+	}
+	for _, line := range strings.Split(text, "\r\n") {
+		if len(line) > 998 {
+			t.Errorf("line has %d octets", len(line))
+		}
+	}
+	decoder := new(mime.WordDecoder)
+	decoded, err := decoder.DecodeHeader("=?UTF-8?q?T=C3=A9st_Subject?=")
+	if err != nil || decoded != "Tést Subject" {
+		t.Errorf("RFC 2047 subject round trip = %q, %v", decoded, err)
+	}
+}
+
+func TestBuildMessageRejectsHeaderInjection(t *testing.T) {
+	for _, fields := range []struct{ name, from, recipient, subject string }{
+		{"Bad\r\nBcc: x", "sender@cassocial.invalid", "r@cassocial.invalid", "Subject"},
+		{"Sender", "sender@cassocial.invalid\nBcc:x", "r@cassocial.invalid", "Subject"},
+		{"Sender", "sender@cassocial.invalid", "r@cassocial.invalid\r\nBcc:x", "Subject"},
+		{"Sender", "sender@cassocial.invalid", "r@cassocial.invalid", "Subject\nBcc:x"},
+	} {
+		if _, err := buildMessageChecked("cassocial.invalid", fields.name, fields.from, []string{fields.recipient}, fields.subject, "body", false); err == nil {
+			t.Errorf("accepted injected header: %+v", fields)
+		}
 	}
 }
 
 func TestBuildMessage_SingleRecipient_NoCc(t *testing.T) {
-	msg := buildMessage("S", "s@example.com", []string{"a@example.com"}, "Single", "body", false)
+	msg := buildMessage("S", "s@cassocial.invalid", []string{"a@cassocial.invalid"}, "Single", "body", false)
 	msgStr := string(msg)
 
 	if strings.Contains(msgStr, "Cc:") {
@@ -173,7 +292,7 @@ func TestBuildMessage_SingleRecipient_NoCc(t *testing.T) {
 }
 
 func TestBuildMessage_MIMEVersion(t *testing.T) {
-	msg := buildMessage("S", "s@example.com", []string{"r@example.com"}, "Sub", "body", false)
+	msg := buildMessage("S", "s@cassocial.invalid", []string{"r@cassocial.invalid"}, "Sub", "body", false)
 	if !strings.Contains(string(msg), "MIME-Version: 1.0") {
 		t.Error("buildMessage() missing MIME-Version header")
 	}
@@ -222,7 +341,7 @@ func newSMTPClientForHost(t *testing.T, host string, port int, security string) 
 	cfg := &models.SMTPConfig{
 		Host:        host,
 		Port:        port,
-		FromAddress: "from@example.com",
+		FromAddress: "from@cassocial.invalid",
 		Security:    security,
 	}
 	client, err := NewClient(cfg)
@@ -264,7 +383,7 @@ func TestConnection_UnknownSecurity(t *testing.T) {
 	cfg := &models.SMTPConfig{
 		Host:        "127.0.0.1",
 		Port:        587,
-		FromAddress: "from@example.com",
+		FromAddress: "from@cassocial.invalid",
 		Security:    "UNKNOWN_SECURITY",
 	}
 	client := &Client{config: cfg}
@@ -341,9 +460,9 @@ func smtpErrWraps(err error, target error) bool {
 func TestSend_DisabledConfig_ReturnsError(t *testing.T) {
 	cfg := &models.SMTPConfig{
 		Enabled:     false,
-		Host:        "smtp.example.com",
+		Host:        "smtp.cassocial.invalid",
 		Port:        587,
-		FromAddress: "from@example.com",
+		FromAddress: "from@cassocial.invalid",
 		Security:    string(SecuritySTARTTLS),
 	}
 	client, err := NewClient(cfg)
@@ -351,7 +470,7 @@ func TestSend_DisabledConfig_ReturnsError(t *testing.T) {
 		t.Fatalf("NewClient: %v", err)
 	}
 
-	err = client.Send([]string{"to@example.com"}, "Subject", "body", false)
+	err = client.Send([]string{"to@cassocial.invalid"}, "Subject", "body", false)
 	if err == nil {
 		t.Error("Send() on disabled config should return error")
 	}
@@ -367,7 +486,8 @@ func newEnabledClient(t *testing.T, port int, security SecurityType) *Client {
 		Enabled:     true,
 		Host:        "127.0.0.1",
 		Port:        port,
-		FromAddress: "from@example.com",
+		FQDN:        "example.com",
+		FromAddress: "from@cassocial.invalid",
 		Security:    string(security),
 		RetryDelay:  0, // zero delay so retries don't slow the test
 	}
@@ -381,7 +501,7 @@ func newEnabledClient(t *testing.T, port int, security SecurityType) *Client {
 func TestSend_SSLTLS_ConnectionFailed(t *testing.T) {
 	client := newEnabledClient(t, 1, SecuritySSLTLS)
 
-	err := client.Send([]string{"to@example.com"}, "Sub", "body", true)
+	err := client.Send([]string{"to@cassocial.invalid"}, "Sub", "body", true)
 	if err == nil {
 		t.Error("Send(SSL/TLS, unreachable) should return error")
 	}
@@ -393,7 +513,7 @@ func TestSend_SSLTLS_ConnectionFailed(t *testing.T) {
 func TestSend_STARTTLS_ConnectionFailed(t *testing.T) {
 	client := newEnabledClient(t, 1, SecuritySTARTTLS)
 
-	err := client.Send([]string{"to@example.com"}, "Sub", "body", true)
+	err := client.Send([]string{"to@cassocial.invalid"}, "Sub", "body", true)
 	if err == nil {
 		t.Error("Send(STARTTLS, unreachable) should return error")
 	}
@@ -405,7 +525,7 @@ func TestSend_STARTTLS_ConnectionFailed(t *testing.T) {
 func TestSend_None_ConnectionFailed(t *testing.T) {
 	client := newEnabledClient(t, 1, SecurityNone)
 
-	err := client.Send([]string{"to@example.com"}, "Sub", "body", false)
+	err := client.Send([]string{"to@cassocial.invalid"}, "Sub", "body", false)
 	if err == nil {
 		t.Error("Send(NONE, unreachable) should return error")
 	}
@@ -420,12 +540,12 @@ func TestSend_UnknownSecurity_ReturnsError(t *testing.T) {
 		Enabled:     true,
 		Host:        "127.0.0.1",
 		Port:        587,
-		FromAddress: "from@example.com",
+		FromAddress: "from@cassocial.invalid",
 		Security:    "UNKNOWN",
 	}
 	client := &Client{config: cfg}
 
-	err := client.Send([]string{"to@example.com"}, "Sub", "body", false)
+	err := client.Send([]string{"to@cassocial.invalid"}, "Sub", "body", false)
 	if err == nil {
 		t.Error("Send with unknown security type should return error")
 	}
@@ -434,7 +554,7 @@ func TestSend_UnknownSecurity_ReturnsError(t *testing.T) {
 func TestSendWithTLS_UnreachableHost(t *testing.T) {
 	client := newEnabledClient(t, 1, SecuritySSLTLS)
 
-	err := client.sendWithTLS(unreachableAddr, []string{"to@example.com"}, []byte("msg"))
+	err := client.sendWithTLS(unreachableAddr, []string{"to@cassocial.invalid"}, []byte("msg"))
 	if err == nil {
 		t.Error("sendWithTLS to unreachable host should return error")
 	}
@@ -446,7 +566,7 @@ func TestSendWithTLS_UnreachableHost(t *testing.T) {
 func TestSendWithPlain_UnreachableHost_None(t *testing.T) {
 	client := newEnabledClient(t, 1, SecurityNone)
 
-	err := client.sendWithPlain(unreachableAddr, []string{"to@example.com"}, []byte("msg"))
+	err := client.sendWithPlain(unreachableAddr, []string{"to@cassocial.invalid"}, []byte("msg"))
 	if err == nil {
 		t.Error("sendWithPlain(NONE) to unreachable host should return error")
 	}
@@ -458,7 +578,7 @@ func TestSendWithPlain_UnreachableHost_None(t *testing.T) {
 func TestSendWithPlain_UnreachableHost_STARTTLS(t *testing.T) {
 	client := newEnabledClient(t, 1, SecuritySTARTTLS)
 
-	err := client.sendWithPlain(unreachableAddr, []string{"to@example.com"}, []byte("msg"))
+	err := client.sendWithPlain(unreachableAddr, []string{"to@cassocial.invalid"}, []byte("msg"))
 	if err == nil {
 		t.Error("sendWithPlain(STARTTLS) to unreachable host should return error")
 	}
@@ -475,13 +595,14 @@ func TestSendWithRetry_RetriesAndReturnsError(t *testing.T) {
 		Enabled:     true,
 		Host:        "127.0.0.1",
 		Port:        1,
-		FromAddress: "from@example.com",
+		FQDN:        "example.com",
+		FromAddress: "from@cassocial.invalid",
 		Security:    string(SecurityNone),
 		RetryDelay:  0,
 	}
 	client := &Client{config: cfg}
 
-	err := client.SendWithRetry([]string{"to@example.com"}, "Sub", "body", false, 2)
+	err := client.SendWithRetry([]string{"to@cassocial.invalid"}, "Sub", "body", false, 2)
 	if err == nil {
 		t.Error("SendWithRetry should return error when all attempts fail")
 	}
@@ -496,15 +617,48 @@ func TestSendWithRetry_ZeroRetries_ReturnsError(t *testing.T) {
 		Enabled:     true,
 		Host:        "127.0.0.1",
 		Port:        1,
-		FromAddress: "from@example.com",
+		FQDN:        "example.com",
+		FromAddress: "from@cassocial.invalid",
 		Security:    string(SecurityNone),
 		RetryDelay:  0,
 	}
 	client := &Client{config: cfg}
 
-	err := client.SendWithRetry([]string{"to@example.com"}, "Sub", "body", false, 0)
+	err := client.SendWithRetry([]string{"to@cassocial.invalid"}, "Sub", "body", false, 0)
 	if err == nil {
 		t.Error("SendWithRetry(0 retries) should return error on connection failure")
+	}
+}
+
+func TestSendWithRetryOnlyRetriesPreSendNetworkFailures(t *testing.T) {
+	permanent := fmt.Errorf("%w: recipient rejected", ErrSendFailed)
+	var retryable *smtpPreSendError
+	if errors.As(permanent, &retryable) {
+		t.Fatal("SMTP response rejection was classified as safe to retry")
+	}
+
+	preSend := &smtpPreSendError{err: fmt.Errorf("%w: connection refused", ErrSendFailed)}
+	if !errors.As(preSend, &retryable) {
+		t.Fatal("connection failure before SMTP delivery was not classified as safe to retry")
+	}
+}
+
+func TestSMTPRetryDelayUsesCappedExponentialBackoff(t *testing.T) {
+	for _, test := range []struct {
+		base  time.Duration
+		index int
+		min   time.Duration
+		max   time.Duration
+	}{
+		{base: 0, index: 0, min: 0, max: 0},
+		{base: time.Second, index: 0, min: 500 * time.Millisecond, max: time.Second},
+		{base: time.Second, index: 1, min: time.Second, max: 2 * time.Second},
+		{base: 20 * time.Second, index: 2, min: 15 * time.Second, max: 30 * time.Second},
+	} {
+		got := smtpRetryDelay(test.base, test.index)
+		if got < test.min || got > test.max {
+			t.Errorf("smtpRetryDelay(%s, %d) = %s; want %s..%s", test.base, test.index, got, test.min, test.max)
+		}
 	}
 }
 
@@ -516,9 +670,9 @@ func TestSendWithRetry_ZeroRetries_ReturnsError(t *testing.T) {
 
 // fakeSMTPResponse describes how a fake server handles a given SMTP verb.
 type fakeSMTPResponse struct {
-	rejectMAIL          bool
-	rejectRCPT          bool
-	rejectDATA          bool
+	rejectMAIL           bool
+	rejectRCPT           bool
+	rejectDATA           bool
 	closeAfterDATAAccept bool // send 354 then close connection immediately
 }
 
@@ -537,18 +691,18 @@ func startFakeSMTPServerWith(t *testing.T, cfg fakeSMTPResponse) (addr string, d
 
 	go func() {
 		defer close(doneCh)
-		defer ln.Close()
+		defer func() { _ = ln.Close() }()
 
 		conn, err := ln.Accept()
 		if err != nil {
 			return
 		}
-		defer conn.Close()
+		defer func() { _ = conn.Close() }()
 
 		rw := bufio.NewReadWriter(bufio.NewReader(conn), bufio.NewWriter(conn))
 
 		writeLine := func(s string) {
-			fmt.Fprintf(rw, "%s\r\n", s)
+			_, _ = fmt.Fprintf(rw, "%s\r\n", s)
 			rw.Flush() //nolint:errcheck
 		}
 
@@ -617,7 +771,7 @@ func startFakeSMTPServerWith(t *testing.T, cfg fakeSMTPResponse) (addr string, d
 // clientForFakeServer builds an SMTP Client pointed at a fake server address.
 func clientForFakeServer(t *testing.T, addr string) *Client {
 	t.Helper()
-	host, portStr, err := net.SplitHostPort(addr)
+	_, portStr, err := net.SplitHostPort(addr)
 	if err != nil {
 		t.Fatalf("clientForFakeServer SplitHostPort(%q): %v", addr, err)
 	}
@@ -627,9 +781,10 @@ func clientForFakeServer(t *testing.T, addr string) *Client {
 	}
 	cfg := &models.SMTPConfig{
 		Enabled:     true,
-		Host:        host,
+		Host:        "localhost",
 		Port:        port,
-		FromAddress: "from@example.com",
+		FQDN:        "example.com",
+		FromAddress: "from@cassocial.invalid",
 		Security:    string(SecurityNone),
 		RetryDelay:  0,
 	}
@@ -637,6 +792,8 @@ func clientForFakeServer(t *testing.T, addr string) *Client {
 	if err != nil {
 		t.Fatalf("clientForFakeServer NewClient: %v", err)
 	}
+	c.config.Host = "localhost"
+	c.addressOverride = addr
 	return c
 }
 
@@ -648,7 +805,7 @@ func TestSendMessage_Success(t *testing.T) {
 	addr, done := startFakeSMTPServerWith(t, fakeSMTPResponse{})
 
 	client := clientForFakeServer(t, addr)
-	err := client.Send([]string{"to@example.com"}, "Test Subject", "Hello World", false)
+	err := client.Send([]string{"to@cassocial.invalid"}, "Test Subject", "Hello World", false)
 
 	select {
 	case <-done:
@@ -672,17 +829,17 @@ func TestSendMessage_MailFromError(t *testing.T) {
 
 	smtpClient, err := smtpNewClient(conn, "127.0.0.1")
 	if err != nil {
-		conn.Close()
+		_ = conn.Close()
 		t.Fatalf("smtp.NewClient: %v", err)
 	}
 
 	c := clientForFakeServer(t, addr)
-	msg := buildMessage("", "from@example.com", []string{"to@example.com"}, "Sub", "body", false)
-	sendErr := c.sendMessage(smtpClient, []string{"to@example.com"}, msg)
+	msg := buildMessage("", "from@cassocial.invalid", []string{"to@cassocial.invalid"}, "Sub", "body", false)
+	sendErr := c.sendMessage(smtpClient, []string{"to@cassocial.invalid"}, msg)
 
 	// Close the connection so the fake server unblocks and its goroutine exits.
 	smtpClient.Quit() //nolint:errcheck
-	conn.Close()
+	_ = conn.Close()
 
 	select {
 	case <-done:
@@ -708,16 +865,16 @@ func TestSendMessage_RcptToError(t *testing.T) {
 
 	smtpClient, err := smtpNewClient(conn, "127.0.0.1")
 	if err != nil {
-		conn.Close()
+		_ = conn.Close()
 		t.Fatalf("smtp.NewClient: %v", err)
 	}
 
 	c := clientForFakeServer(t, addr)
-	msg := buildMessage("", "from@example.com", []string{"to@example.com"}, "Sub", "body", false)
-	sendErr := c.sendMessage(smtpClient, []string{"to@example.com"}, msg)
+	msg := buildMessage("", "from@cassocial.invalid", []string{"to@cassocial.invalid"}, "Sub", "body", false)
+	sendErr := c.sendMessage(smtpClient, []string{"to@cassocial.invalid"}, msg)
 
 	smtpClient.Quit() //nolint:errcheck
-	conn.Close()
+	_ = conn.Close()
 
 	select {
 	case <-done:
@@ -741,8 +898,8 @@ func TestSendWithPlain_Success_None(t *testing.T) {
 	addr, done := startFakeSMTPServerWith(t, fakeSMTPResponse{})
 
 	client := clientForFakeServer(t, addr)
-	msg := buildMessage("", "from@example.com", []string{"to@example.com"}, "Sub", "body", false)
-	err := client.sendWithPlain(addr, []string{"to@example.com"}, msg)
+	msg := buildMessage("", "from@cassocial.invalid", []string{"to@cassocial.invalid"}, "Sub", "body", false)
+	err := client.sendWithPlain(addr, []string{"to@cassocial.invalid"}, msg)
 
 	select {
 	case <-done:
@@ -797,7 +954,8 @@ func TestTestPlainConnection_STARTTLS_UpgradeFails(t *testing.T) {
 		Enabled:     true,
 		Host:        host,
 		Port:        port,
-		FromAddress: "from@example.com",
+		FQDN:        "example.com",
+		FromAddress: "from@cassocial.invalid",
 		Security:    string(SecuritySTARTTLS),
 		RetryDelay:  0,
 	}
@@ -810,6 +968,57 @@ func TestTestPlainConnection_STARTTLS_UpgradeFails(t *testing.T) {
 	err = client.TestConnection()
 	if err == nil {
 		t.Error("TestConnection(STARTTLS) to non-TLS server should return error")
+	}
+}
+
+func TestSMTPAutoOnPlainPortsDoesNotStartWithTLS(t *testing.T) {
+	for _, port := range []int{25, 587} {
+		t.Run(fmt.Sprintf("port-%d", port), func(t *testing.T) {
+			addr, done := startFakeSMTPServerWith(t, fakeSMTPResponse{})
+			client := clientForFakeServer(t, addr)
+			client.config.Port = port
+			client.config.Security = "auto"
+			if err := client.TestConnection(); err != nil {
+				t.Fatalf("TestConnection(auto, %d): %v", port, err)
+			}
+			select {
+			case <-done:
+			case <-time.After(5 * time.Second):
+				t.Fatal("plain SMTP server did not finish; client may have sent a TLS hello first")
+			}
+		})
+	}
+}
+
+func TestSMTPAutoUsesSTARTTLSWhenAdvertised(t *testing.T) {
+	addr, done := startFakeSTARTTLSSMTPServer(t)
+	client := clientForFakeServer(t, addr)
+	client.config.Port = 587
+	client.config.Security = "auto"
+	client.tlsConfig = insecureTLSConfig(client.config.Host)
+	if err := client.TestConnection(); err != nil {
+		t.Fatalf("TestConnection(auto with STARTTLS): %v", err)
+	}
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("STARTTLS server did not finish")
+	}
+}
+
+func TestSMTPAutoUsesImplicitTLSOn465(t *testing.T) {
+	addr, done := startFakeTLSSMTPServer(t)
+	client := clientForFakeServer(t, addr)
+	client.config.Port = 465
+	client.config.Security = "auto"
+	client.tlsConfig = insecureTLSConfig(client.config.Host)
+	if err := client.TestConnection(); err != nil {
+		t.Fatalf("TestConnection(auto, 465): %v", err)
+	}
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("implicit-TLS server did not finish")
 	}
 }
 
@@ -827,16 +1036,16 @@ func startFakeSMTPServerRejectDATA(t *testing.T) (addr string, done <-chan struc
 	doneCh := make(chan struct{})
 	go func() {
 		defer close(doneCh)
-		defer ln.Close()
+		defer func() { _ = ln.Close() }()
 		conn, err := ln.Accept()
 		if err != nil {
 			return
 		}
-		defer conn.Close()
+		defer func() { _ = conn.Close() }()
 
 		rw := bufio.NewReadWriter(bufio.NewReader(conn), bufio.NewWriter(conn))
 		writeLine := func(s string) {
-			fmt.Fprintf(rw, "%s\r\n", s)
+			_, _ = fmt.Fprintf(rw, "%s\r\n", s)
 			rw.Flush() //nolint:errcheck
 		}
 
@@ -880,16 +1089,16 @@ func startFakeSMTPServerRejectAfterBody(t *testing.T) (addr string, done <-chan 
 	doneCh := make(chan struct{})
 	go func() {
 		defer close(doneCh)
-		defer ln.Close()
+		defer func() { _ = ln.Close() }()
 		conn, err := ln.Accept()
 		if err != nil {
 			return
 		}
-		defer conn.Close()
+		defer func() { _ = conn.Close() }()
 
 		rw := bufio.NewReadWriter(bufio.NewReader(conn), bufio.NewWriter(conn))
 		writeLine := func(s string) {
-			fmt.Fprintf(rw, "%s\r\n", s)
+			_, _ = fmt.Fprintf(rw, "%s\r\n", s)
 			rw.Flush() //nolint:errcheck
 		}
 
@@ -943,16 +1152,16 @@ func TestSendMessage_DataCommandRejected(t *testing.T) {
 
 	smtpClient, err := smtpNewClient(conn, "127.0.0.1")
 	if err != nil {
-		conn.Close()
+		_ = conn.Close()
 		t.Fatalf("smtp.NewClient: %v", err)
 	}
 
 	c := clientForFakeServer(t, addr)
-	msg := buildMessage("", "from@example.com", []string{"to@example.com"}, "Sub", "body", false)
-	sendErr := c.sendMessage(smtpClient, []string{"to@example.com"}, msg)
+	msg := buildMessage("", "from@cassocial.invalid", []string{"to@cassocial.invalid"}, "Sub", "body", false)
+	sendErr := c.sendMessage(smtpClient, []string{"to@cassocial.invalid"}, msg)
 
 	smtpClient.Quit() //nolint:errcheck
-	conn.Close()
+	_ = conn.Close()
 
 	select {
 	case <-done:
@@ -978,16 +1187,16 @@ func TestSendMessage_BodyRejectedAtClose(t *testing.T) {
 
 	smtpClient, err := smtpNewClient(conn, "127.0.0.1")
 	if err != nil {
-		conn.Close()
+		_ = conn.Close()
 		t.Fatalf("smtp.NewClient: %v", err)
 	}
 
 	c := clientForFakeServer(t, addr)
-	msg := buildMessage("", "from@example.com", []string{"to@example.com"}, "Sub", "body", false)
-	sendErr := c.sendMessage(smtpClient, []string{"to@example.com"}, msg)
+	msg := buildMessage("", "from@cassocial.invalid", []string{"to@cassocial.invalid"}, "Sub", "body", false)
+	sendErr := c.sendMessage(smtpClient, []string{"to@cassocial.invalid"}, msg)
 
 	smtpClient.Quit() //nolint:errcheck
-	conn.Close()
+	_ = conn.Close()
 
 	select {
 	case <-done:
@@ -1014,16 +1223,16 @@ func startFakeSMTPServerDropAfterDATA(t *testing.T) (addr string, done <-chan st
 	doneCh := make(chan struct{})
 	go func() {
 		defer close(doneCh)
-		defer ln.Close()
+		defer func() { _ = ln.Close() }()
 		conn, err := ln.Accept()
 		if err != nil {
 			return
 		}
-		defer conn.Close()
+		defer func() { _ = conn.Close() }()
 
 		rw := bufio.NewReadWriter(bufio.NewReader(conn), bufio.NewWriter(conn))
 		writeLine := func(s string) {
-			fmt.Fprintf(rw, "%s\r\n", s)
+			_, _ = fmt.Fprintf(rw, "%s\r\n", s)
 			rw.Flush() //nolint:errcheck
 		}
 
@@ -1060,7 +1269,7 @@ func TestSendMessage_DataWriteError(t *testing.T) {
 	addr, done := startFakeSMTPServerDropAfterDATA(t)
 
 	client := clientForFakeServer(t, addr)
-	err := client.Send([]string{"to@example.com"}, "Test Subject", "Hello World", false)
+	err := client.Send([]string{"to@cassocial.invalid"}, "Test Subject", "Hello World", false)
 
 	select {
 	case <-done:
@@ -1079,25 +1288,26 @@ func TestSendMessage_DataWriteError(t *testing.T) {
 
 // startFakeSMTPServerRejectAuth starts a fake server that accepts EHLO/MAIL/RCPT/DATA
 // normally but advertises AUTH and then rejects AUTH LOGIN/PLAIN credentials.
-func startFakeSMTPServerRejectAuth(t *testing.T) (addr string, done <-chan struct{}) {
+func startFakeSMTPServerRejectAuth(t *testing.T) (addr string, done <-chan struct{}, authAttempted <-chan struct{}) {
 	t.Helper()
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatalf("startFakeSMTPServerRejectAuth: listen: %v", err)
 	}
 	doneCh := make(chan struct{})
+	authCh := make(chan struct{}, 1)
 	go func() {
 		defer close(doneCh)
-		defer ln.Close()
+		defer func() { _ = ln.Close() }()
 		conn, err := ln.Accept()
 		if err != nil {
 			return
 		}
-		defer conn.Close()
+		defer func() { _ = conn.Close() }()
 
 		rw := bufio.NewReadWriter(bufio.NewReader(conn), bufio.NewWriter(conn))
 		writeLine := func(s string) {
-			fmt.Fprintf(rw, "%s\r\n", s)
+			_, _ = fmt.Fprintf(rw, "%s\r\n", s)
 			rw.Flush() //nolint:errcheck
 		}
 
@@ -1115,6 +1325,7 @@ func startFakeSMTPServerRejectAuth(t *testing.T) (addr string, done <-chan struc
 				writeLine("250-AUTH PLAIN LOGIN")
 				writeLine("250 OK")
 			case strings.HasPrefix(upper, "AUTH"):
+				authCh <- struct{}{}
 				// Reject all auth attempts
 				writeLine("535 Authentication credentials invalid")
 			case strings.HasPrefix(upper, "QUIT"):
@@ -1125,31 +1336,32 @@ func startFakeSMTPServerRejectAuth(t *testing.T) (addr string, done <-chan struc
 			}
 		}
 	}()
-	return ln.Addr().String(), doneCh
+	return ln.Addr().String(), doneCh, authCh
 }
 
 func TestSendWithRetry_AuthFailed_NoRetry(t *testing.T) {
 	// A fake server that rejects AUTH. sendWithPlain will get ErrAuthFailed.
 	// SendWithRetry must return immediately (no further retries) on auth failure.
-	addr, done := startFakeSMTPServerRejectAuth(t)
+	addr, done, authAttempted := startFakeSMTPServerRejectAuth(t)
 
-	host, portStr, _ := net.SplitHostPort(addr) //nolint:errcheck
+	_, portStr, _ := net.SplitHostPort(addr) //nolint:errcheck
 	var port int
 	fmt.Sscanf(portStr, "%d", &port) //nolint:errcheck
 
 	cfg := &models.SMTPConfig{
 		Enabled:     true,
-		Host:        host,
+		Host:        "localhost",
 		Port:        port,
-		FromAddress: "from@example.com",
+		FQDN:        "example.com",
+		FromAddress: "from@cassocial.invalid",
 		Security:    string(SecurityNone),
-		User:        "user@example.com",
+		User:        "user@cassocial.invalid",
 		Password:    "wrongpassword",
 		RetryDelay:  0,
 	}
 	client := &Client{config: cfg}
 
-	err := client.SendWithRetry([]string{"to@example.com"}, "Sub", "body", false, 3)
+	err := client.SendWithRetry([]string{"to@cassocial.invalid"}, "Sub", "body", false, 3)
 
 	select {
 	case <-done:
@@ -1162,6 +1374,11 @@ func TestSendWithRetry_AuthFailed_NoRetry(t *testing.T) {
 	}
 	if !smtpErrWraps(err, ErrAuthFailed) {
 		t.Errorf("SendWithRetry auth failure should wrap ErrAuthFailed, got: %v", err)
+	}
+	select {
+	case <-authAttempted:
+		t.Error("client attempted AUTH without a TLS upgrade")
+	default:
 	}
 }
 
@@ -1180,16 +1397,16 @@ func startFakeSMTPServerAcceptAuth(t *testing.T) (addr string, done <-chan struc
 	doneCh := make(chan struct{})
 	go func() {
 		defer close(doneCh)
-		defer ln.Close()
+		defer func() { _ = ln.Close() }()
 		conn, err := ln.Accept()
 		if err != nil {
 			return
 		}
-		defer conn.Close()
+		defer func() { _ = conn.Close() }()
 
 		rw := bufio.NewReadWriter(bufio.NewReader(conn), bufio.NewWriter(conn))
 		writeLine := func(s string) {
-			fmt.Fprintf(rw, "%s\r\n", s)
+			_, _ = fmt.Fprintf(rw, "%s\r\n", s)
 			rw.Flush() //nolint:errcheck
 		}
 
@@ -1243,10 +1460,10 @@ func startFakeSMTPServerAcceptAuth(t *testing.T) (addr string, done <-chan struc
 	return ln.Addr().String(), doneCh
 }
 
-func TestSendWithPlain_WithCredentials_Success(t *testing.T) {
+func TestSendWithPlain_RejectsCredentialsWithoutTLS(t *testing.T) {
 	addr, done := startFakeSMTPServerAcceptAuth(t)
 
-	host, portStr, err := net.SplitHostPort(addr)
+	_, portStr, err := net.SplitHostPort(addr)
 	if err != nil {
 		t.Fatalf("SplitHostPort: %v", err)
 	}
@@ -1255,17 +1472,18 @@ func TestSendWithPlain_WithCredentials_Success(t *testing.T) {
 
 	cfg := &models.SMTPConfig{
 		Enabled:     true,
-		Host:        host,
+		Host:        "localhost",
 		Port:        port,
-		FromAddress: "from@example.com",
+		FQDN:        "example.com",
+		FromAddress: "from@cassocial.invalid",
 		Security:    string(SecurityNone),
-		User:        "user@example.com",
+		User:        "user@cassocial.invalid",
 		Password:    "secret",
 		RetryDelay:  0,
 	}
 	client := &Client{config: cfg}
-	msg := buildMessage("", "from@example.com", []string{"to@example.com"}, "Sub", "body", false)
-	err = client.sendWithPlain(addr, []string{"to@example.com"}, msg)
+	msg := buildMessage("", "from@cassocial.invalid", []string{"to@cassocial.invalid"}, "Sub", "body", false)
+	err = client.sendWithPlain(addr, []string{"to@cassocial.invalid"}, msg)
 
 	select {
 	case <-done:
@@ -1273,15 +1491,15 @@ func TestSendWithPlain_WithCredentials_Success(t *testing.T) {
 		t.Error("fake SMTP server did not complete in time")
 	}
 
-	if err != nil {
-		t.Errorf("sendWithPlain with credentials returned unexpected error: %v", err)
+	if !smtpErrWraps(err, ErrAuthFailed) {
+		t.Errorf("sendWithPlain with credentials without TLS = %v, want ErrAuthFailed", err)
 	}
 }
 
-func TestTestPlainConnection_WithCredentials_AuthAccepted(t *testing.T) {
-	addr, done := startFakeSMTPServerAcceptAuth(t)
+func TestTestPlainConnection_RejectsCredentialsWithoutTLS(t *testing.T) {
+	addr, done, authAttempted := startFakeSMTPServerRejectAuth(t)
 
-	host, portStr, err := net.SplitHostPort(addr)
+	_, portStr, err := net.SplitHostPort(addr)
 	if err != nil {
 		t.Fatalf("SplitHostPort: %v", err)
 	}
@@ -1290,49 +1508,12 @@ func TestTestPlainConnection_WithCredentials_AuthAccepted(t *testing.T) {
 
 	cfg := &models.SMTPConfig{
 		Enabled:     true,
-		Host:        host,
+		Host:        "localhost",
 		Port:        port,
-		FromAddress: "from@example.com",
+		FQDN:        "example.com",
+		FromAddress: "from@cassocial.invalid",
 		Security:    string(SecurityNone),
-		User:        "user@example.com",
-		Password:    "secret",
-		RetryDelay:  0,
-	}
-	client, err := NewClient(cfg)
-	if err != nil {
-		t.Fatalf("NewClient: %v", err)
-	}
-
-	err = client.TestConnection()
-
-	select {
-	case <-done:
-	case <-time.After(5 * time.Second):
-		t.Error("fake SMTP server did not complete in time")
-	}
-
-	if err != nil {
-		t.Errorf("TestConnection() with accepted credentials returned unexpected error: %v", err)
-	}
-}
-
-func TestTestPlainConnection_WithCredentials_AuthRejected(t *testing.T) {
-	addr, done := startFakeSMTPServerRejectAuth(t)
-
-	host, portStr, err := net.SplitHostPort(addr)
-	if err != nil {
-		t.Fatalf("SplitHostPort: %v", err)
-	}
-	var port int
-	fmt.Sscanf(portStr, "%d", &port) //nolint:errcheck
-
-	cfg := &models.SMTPConfig{
-		Enabled:     true,
-		Host:        host,
-		Port:        port,
-		FromAddress: "from@example.com",
-		Security:    string(SecurityNone),
-		User:        "user@example.com",
+		User:        "user@cassocial.invalid",
 		Password:    "wrongpass",
 		RetryDelay:  0,
 	}
@@ -1347,6 +1528,11 @@ func TestTestPlainConnection_WithCredentials_AuthRejected(t *testing.T) {
 	case <-done:
 	case <-time.After(5 * time.Second):
 		t.Error("fake SMTP server did not complete in time")
+	}
+	select {
+	case <-authAttempted:
+		t.Error("client sent credentials before TLS was established")
+	default:
 	}
 
 	if err == nil {
@@ -1407,12 +1593,12 @@ func startFakeTLSSMTPServer(t *testing.T) (addr string, done <-chan struct{}) {
 	doneCh := make(chan struct{})
 	go func() {
 		defer close(doneCh)
-		defer ln.Close()
+		defer func() { _ = ln.Close() }()
 		conn, err := ln.Accept()
 		if err != nil {
 			return
 		}
-		defer conn.Close()
+		defer func() { _ = conn.Close() }()
 		serveConnFromGreeting(conn)
 	}()
 	return ln.Addr().String(), doneCh
@@ -1423,7 +1609,7 @@ func startFakeTLSSMTPServer(t *testing.T) (addr string, done <-chan struct{}) {
 func serveConnFromGreeting(conn net.Conn) {
 	rw := bufio.NewReadWriter(bufio.NewReader(conn), bufio.NewWriter(conn))
 	writeLine := func(s string) {
-		fmt.Fprintf(rw, "%s\r\n", s)
+		_, _ = fmt.Fprintf(rw, "%s\r\n", s)
 		rw.Flush() //nolint:errcheck
 	}
 	writeLine("220 localhost ESMTP")
@@ -1436,7 +1622,7 @@ func serveConnFromGreeting(conn net.Conn) {
 func serveConnAfterTLS(conn net.Conn) {
 	rw := bufio.NewReadWriter(bufio.NewReader(conn), bufio.NewWriter(conn))
 	writeLine := func(s string) {
-		fmt.Fprintf(rw, "%s\r\n", s)
+		_, _ = fmt.Fprintf(rw, "%s\r\n", s)
 		rw.Flush() //nolint:errcheck
 	}
 	serveConnCommands(rw, writeLine)
@@ -1499,16 +1685,16 @@ func startFakeSTARTTLSSMTPServer(t *testing.T) (addr string, done <-chan struct{
 	doneCh := make(chan struct{})
 	go func() {
 		defer close(doneCh)
-		defer ln.Close()
+		defer func() { _ = ln.Close() }()
 		conn, err := ln.Accept()
 		if err != nil {
 			return
 		}
-		defer conn.Close()
+		defer func() { _ = conn.Close() }()
 
 		rw := bufio.NewReadWriter(bufio.NewReader(conn), bufio.NewWriter(conn))
 		writeLine := func(s string) {
-			fmt.Fprintf(rw, "%s\r\n", s)
+			_, _ = fmt.Fprintf(rw, "%s\r\n", s)
 			rw.Flush() //nolint:errcheck
 		}
 
@@ -1573,9 +1759,10 @@ func TestTestTLSConnection_FakeTLSServer_Succeeds(t *testing.T) {
 	client := &Client{
 		config: &models.SMTPConfig{
 			Enabled:     true,
-			Host:        host,
+			Host:        "localhost",
 			Port:        port,
-			FromAddress: "from@example.com",
+			FQDN:        "example.com",
+			FromAddress: "from@cassocial.invalid",
 			Security:    string(SecuritySSLTLS),
 		},
 		tlsConfig: insecureTLSConfig(host),
@@ -1606,11 +1793,12 @@ func TestTestTLSConnection_FakeTLSServer_WithCredentials(t *testing.T) {
 	client := &Client{
 		config: &models.SMTPConfig{
 			Enabled:     true,
-			Host:        host,
+			Host:        "localhost",
 			Port:        port,
-			FromAddress: "from@example.com",
+			FQDN:        "example.com",
+			FromAddress: "from@cassocial.invalid",
 			Security:    string(SecuritySSLTLS),
-			User:        "user@example.com",
+			User:        "user@cassocial.invalid",
 			Password:    "secret",
 		},
 		tlsConfig: insecureTLSConfig(host),
@@ -1645,15 +1833,16 @@ func TestSendWithTLS_FakeTLSServer_Succeeds(t *testing.T) {
 	client := &Client{
 		config: &models.SMTPConfig{
 			Enabled:     true,
-			Host:        host,
+			Host:        "localhost",
 			Port:        port,
-			FromAddress: "from@example.com",
+			FQDN:        "example.com",
+			FromAddress: "from@cassocial.invalid",
 			Security:    string(SecuritySSLTLS),
 		},
 		tlsConfig: insecureTLSConfig(host),
 	}
-	msg := buildMessage("", "from@example.com", []string{"to@example.com"}, "Sub", "body", false)
-	err = client.sendWithTLS(addr, []string{"to@example.com"}, msg)
+	msg := buildMessage("", "from@cassocial.invalid", []string{"to@cassocial.invalid"}, "Sub", "body", false)
+	err = client.sendWithTLS(addr, []string{"to@cassocial.invalid"}, msg)
 
 	select {
 	case <-done:
@@ -1683,15 +1872,16 @@ func TestSendWithPlain_STARTTLS_FakeServer_Succeeds(t *testing.T) {
 	client := &Client{
 		config: &models.SMTPConfig{
 			Enabled:     true,
-			Host:        host,
+			Host:        "localhost",
 			Port:        port,
-			FromAddress: "from@example.com",
+			FQDN:        "example.com",
+			FromAddress: "from@cassocial.invalid",
 			Security:    string(SecuritySTARTTLS),
 		},
 		tlsConfig: insecureTLSConfig(host),
 	}
-	msg := buildMessage("", "from@example.com", []string{"to@example.com"}, "Sub", "body", false)
-	err = client.sendWithPlain(addr, []string{"to@example.com"}, msg)
+	msg := buildMessage("", "from@cassocial.invalid", []string{"to@cassocial.invalid"}, "Sub", "body", false)
+	err = client.sendWithPlain(addr, []string{"to@cassocial.invalid"}, msg)
 
 	select {
 	case <-done:
@@ -1717,9 +1907,10 @@ func TestTestPlainConnection_STARTTLS_FakeServer_Succeeds(t *testing.T) {
 	client := &Client{
 		config: &models.SMTPConfig{
 			Enabled:     true,
-			Host:        host,
+			Host:        "localhost",
 			Port:        port,
-			FromAddress: "from@example.com",
+			FQDN:        "example.com",
+			FromAddress: "from@cassocial.invalid",
 			Security:    string(SecuritySTARTTLS),
 		},
 		tlsConfig: insecureTLSConfig(host),
@@ -1750,17 +1941,18 @@ func TestSendWithTLS_FakeTLSServer_WithCredentials(t *testing.T) {
 	client := &Client{
 		config: &models.SMTPConfig{
 			Enabled:     true,
-			Host:        host,
+			Host:        "localhost",
 			Port:        port,
-			FromAddress: "from@example.com",
+			FQDN:        "example.com",
+			FromAddress: "from@cassocial.invalid",
 			Security:    string(SecuritySSLTLS),
-			User:        "user@example.com",
+			User:        "user@cassocial.invalid",
 			Password:    "secret",
 		},
 		tlsConfig: insecureTLSConfig(host),
 	}
-	msg := buildMessage("", "from@example.com", []string{"to@example.com"}, "Sub", "body", false)
-	err = client.sendWithTLS(addr, []string{"to@example.com"}, msg)
+	msg := buildMessage("", "from@cassocial.invalid", []string{"to@cassocial.invalid"}, "Sub", "body", false)
+	err = client.sendWithTLS(addr, []string{"to@cassocial.invalid"}, msg)
 
 	select {
 	case <-done:
@@ -1786,17 +1978,18 @@ func TestSendWithPlain_STARTTLS_WithCredentials(t *testing.T) {
 	client := &Client{
 		config: &models.SMTPConfig{
 			Enabled:     true,
-			Host:        host,
+			Host:        "localhost",
 			Port:        port,
-			FromAddress: "from@example.com",
+			FQDN:        "example.com",
+			FromAddress: "from@cassocial.invalid",
 			Security:    string(SecuritySTARTTLS),
-			User:        "user@example.com",
+			User:        "user@cassocial.invalid",
 			Password:    "secret",
 		},
 		tlsConfig: insecureTLSConfig(host),
 	}
-	msg := buildMessage("", "from@example.com", []string{"to@example.com"}, "Sub", "body", false)
-	err = client.sendWithPlain(addr, []string{"to@example.com"}, msg)
+	msg := buildMessage("", "from@cassocial.invalid", []string{"to@cassocial.invalid"}, "Sub", "body", false)
+	err = client.sendWithPlain(addr, []string{"to@cassocial.invalid"}, msg)
 
 	select {
 	case <-done:
@@ -1820,7 +2013,7 @@ func TestSendWithPlain_STARTTLS_DefaultTLSConfig_CertFails(t *testing.T) {
 	// The point is to exercise the `if startTLSConfig == nil` branch in smtp.go.
 	addr, done := startFakeSTARTTLSSMTPServer(t)
 
-	host, portStr, err := net.SplitHostPort(addr)
+	_, portStr, err := net.SplitHostPort(addr)
 	if err != nil {
 		t.Fatalf("SplitHostPort: %v", err)
 	}
@@ -1831,15 +2024,16 @@ func TestSendWithPlain_STARTTLS_DefaultTLSConfig_CertFails(t *testing.T) {
 	client := &Client{
 		config: &models.SMTPConfig{
 			Enabled:     true,
-			Host:        host,
+			Host:        "localhost",
 			Port:        port,
-			FromAddress: "from@example.com",
+			FQDN:        "example.com",
+			FromAddress: "from@cassocial.invalid",
 			Security:    string(SecuritySTARTTLS),
 		},
 		// tlsConfig intentionally nil — exercises the default-config branch
 	}
-	msg := buildMessage("", "from@example.com", []string{"to@example.com"}, "Sub", "body", false)
-	err = client.sendWithPlain(addr, []string{"to@example.com"}, msg)
+	msg := buildMessage("", "from@cassocial.invalid", []string{"to@cassocial.invalid"}, "Sub", "body", false)
+	err = client.sendWithPlain(addr, []string{"to@cassocial.invalid"}, msg)
 
 	// Server may or may not complete depending on how TLS failure propagates;
 	// drain the channel with a short timeout.
@@ -1861,7 +2055,7 @@ func TestSendWithPlain_STARTTLS_DefaultTLSConfig_CertFails(t *testing.T) {
 func TestTestPlainConnection_STARTTLS_DefaultTLSConfig_CertFails(t *testing.T) {
 	addr, done := startFakeSTARTTLSSMTPServer(t)
 
-	host, portStr, err := net.SplitHostPort(addr)
+	_, portStr, err := net.SplitHostPort(addr)
 	if err != nil {
 		t.Fatalf("SplitHostPort: %v", err)
 	}
@@ -1871,9 +2065,9 @@ func TestTestPlainConnection_STARTTLS_DefaultTLSConfig_CertFails(t *testing.T) {
 	client := &Client{
 		config: &models.SMTPConfig{
 			Enabled:     true,
-			Host:        host,
+			Host:        "localhost",
 			Port:        port,
-			FromAddress: "from@example.com",
+			FromAddress: "from@cassocial.invalid",
 			Security:    string(SecuritySTARTTLS),
 		},
 	}
@@ -1892,7 +2086,7 @@ func TestTestPlainConnection_STARTTLS_DefaultTLSConfig_CertFails(t *testing.T) {
 func TestTestTLSConnection_DefaultTLSConfig_CertFails(t *testing.T) {
 	addr, done := startFakeTLSSMTPServer(t)
 
-	host, portStr, err := net.SplitHostPort(addr)
+	_, portStr, err := net.SplitHostPort(addr)
 	if err != nil {
 		t.Fatalf("SplitHostPort: %v", err)
 	}
@@ -1902,9 +2096,9 @@ func TestTestTLSConnection_DefaultTLSConfig_CertFails(t *testing.T) {
 	client := &Client{
 		config: &models.SMTPConfig{
 			Enabled:     true,
-			Host:        host,
+			Host:        "localhost",
 			Port:        port,
-			FromAddress: "from@example.com",
+			FromAddress: "from@cassocial.invalid",
 			Security:    string(SecuritySSLTLS),
 		},
 		// nil tlsConfig — uses default (no InsecureSkipVerify)
@@ -1927,7 +2121,7 @@ func TestTestTLSConnection_DefaultTLSConfig_CertFails(t *testing.T) {
 func TestSendWithTLS_DefaultTLSConfig_CertFails(t *testing.T) {
 	addr, done := startFakeTLSSMTPServer(t)
 
-	host, portStr, err := net.SplitHostPort(addr)
+	_, portStr, err := net.SplitHostPort(addr)
 	if err != nil {
 		t.Fatalf("SplitHostPort: %v", err)
 	}
@@ -1937,15 +2131,15 @@ func TestSendWithTLS_DefaultTLSConfig_CertFails(t *testing.T) {
 	client := &Client{
 		config: &models.SMTPConfig{
 			Enabled:     true,
-			Host:        host,
+			Host:        "localhost",
 			Port:        port,
-			FromAddress: "from@example.com",
+			FromAddress: "from@cassocial.invalid",
 			Security:    string(SecuritySSLTLS),
 		},
 		// nil tlsConfig — uses default (no InsecureSkipVerify)
 	}
-	msg := buildMessage("", "from@example.com", []string{"to@example.com"}, "Sub", "body", false)
-	err = client.sendWithTLS(addr, []string{"to@example.com"}, msg)
+	msg := buildMessage("", "from@cassocial.invalid", []string{"to@cassocial.invalid"}, "Sub", "body", false)
+	err = client.sendWithTLS(addr, []string{"to@cassocial.invalid"}, msg)
 
 	select {
 	case <-done:
@@ -1965,9 +2159,9 @@ func TestSendWithRetry_DisabledSMTP_NoRetries(t *testing.T) {
 	// SendWithRetry should propagate that error without any exponential sleep.
 	cfg := &models.SMTPConfig{
 		Enabled:     false,
-		Host:        "smtp.example.com",
+		Host:        "smtp.cassocial.invalid",
 		Port:        587,
-		FromAddress: "from@example.com",
+		FromAddress: "from@cassocial.invalid",
 		Security:    string(SecuritySTARTTLS),
 		RetryDelay:  0, // zero delay so the test does not sleep between retries
 	}
@@ -1976,7 +2170,7 @@ func TestSendWithRetry_DisabledSMTP_NoRetries(t *testing.T) {
 		t.Fatalf("NewClient: %v", err)
 	}
 
-	err = client.SendWithRetry([]string{"to@example.com"}, "Sub", "body", false, 3)
+	err = client.SendWithRetry([]string{"to@cassocial.invalid"}, "Sub", "body", false, 3)
 	if err == nil {
 		t.Error("SendWithRetry on disabled SMTP should return error")
 	}
@@ -1998,16 +2192,16 @@ func startFakeTLSSMTPServerRejectAuth(t *testing.T) (addr string, done <-chan st
 	doneCh := make(chan struct{})
 	go func() {
 		defer close(doneCh)
-		defer ln.Close()
+		defer func() { _ = ln.Close() }()
 		conn, err := ln.Accept()
 		if err != nil {
 			return
 		}
-		defer conn.Close()
+		defer func() { _ = conn.Close() }()
 
 		rw := bufio.NewReadWriter(bufio.NewReader(conn), bufio.NewWriter(conn))
 		writeLine := func(s string) {
-			fmt.Fprintf(rw, "%s\r\n", s)
+			_, _ = fmt.Fprintf(rw, "%s\r\n", s)
 			rw.Flush() //nolint:errcheck
 		}
 
@@ -2049,12 +2243,12 @@ func startFakeTLSSMTPServerBadGreeting(t *testing.T) (addr string, done <-chan s
 	doneCh := make(chan struct{})
 	go func() {
 		defer close(doneCh)
-		defer ln.Close()
+		defer func() { _ = ln.Close() }()
 		conn, err := ln.Accept()
 		if err != nil {
 			return
 		}
-		defer conn.Close()
+		defer func() { _ = conn.Close() }()
 		// Send a non-SMTP response; smtp.NewClient expects "220 ..." banner
 		fmt.Fprintf(conn, "500 Not an SMTP server\r\n") //nolint:errcheck
 	}()
@@ -2072,12 +2266,12 @@ func startFakePlainSMTPServerBadGreeting(t *testing.T) (addr string, done <-chan
 	doneCh := make(chan struct{})
 	go func() {
 		defer close(doneCh)
-		defer ln.Close()
+		defer func() { _ = ln.Close() }()
 		conn, err := ln.Accept()
 		if err != nil {
 			return
 		}
-		defer conn.Close()
+		defer func() { _ = conn.Close() }()
 		fmt.Fprintf(conn, "500 Not an SMTP server\r\n") //nolint:errcheck
 	}()
 	return ln.Addr().String(), doneCh
@@ -2098,7 +2292,7 @@ func TestTestTLSConnection_BadGreeting_NewClientFails(t *testing.T) {
 			Enabled:     true,
 			Host:        host,
 			Port:        port,
-			FromAddress: "from@example.com",
+			FromAddress: "from@cassocial.invalid",
 			Security:    string(SecuritySSLTLS),
 		},
 		tlsConfig: insecureTLSConfig(host),
@@ -2134,13 +2328,13 @@ func TestSendWithTLS_BadGreeting_NewClientFails(t *testing.T) {
 			Enabled:     true,
 			Host:        host,
 			Port:        port,
-			FromAddress: "from@example.com",
+			FromAddress: "from@cassocial.invalid",
 			Security:    string(SecuritySSLTLS),
 		},
 		tlsConfig: insecureTLSConfig(host),
 	}
-	msg := buildMessage("", "from@example.com", []string{"to@example.com"}, "Sub", "body", false)
-	err = client.sendWithTLS(addr, []string{"to@example.com"}, msg)
+	msg := buildMessage("", "from@cassocial.invalid", []string{"to@cassocial.invalid"}, "Sub", "body", false)
+	err = client.sendWithTLS(addr, []string{"to@cassocial.invalid"}, msg)
 
 	select {
 	case <-done:
@@ -2171,7 +2365,7 @@ func TestTestPlainConnection_BadGreeting_NewClientFails(t *testing.T) {
 			Enabled:     true,
 			Host:        host,
 			Port:        port,
-			FromAddress: "from@example.com",
+			FromAddress: "from@cassocial.invalid",
 			Security:    string(SecurityNone),
 		},
 	}
@@ -2206,12 +2400,12 @@ func TestSendWithPlain_BadGreeting_NewClientFails(t *testing.T) {
 			Enabled:     true,
 			Host:        host,
 			Port:        port,
-			FromAddress: "from@example.com",
+			FromAddress: "from@cassocial.invalid",
 			Security:    string(SecurityNone),
 		},
 	}
-	msg := buildMessage("", "from@example.com", []string{"to@example.com"}, "Sub", "body", false)
-	err = client.sendWithPlain(addr, []string{"to@example.com"}, msg)
+	msg := buildMessage("", "from@cassocial.invalid", []string{"to@cassocial.invalid"}, "Sub", "body", false)
+	err = client.sendWithPlain(addr, []string{"to@cassocial.invalid"}, msg)
 
 	select {
 	case <-done:
@@ -2242,9 +2436,9 @@ func TestTestTLSConnection_FakeTLSServer_AuthRejected(t *testing.T) {
 			Enabled:     true,
 			Host:        host,
 			Port:        port,
-			FromAddress: "from@example.com",
+			FromAddress: "from@cassocial.invalid",
 			Security:    string(SecuritySSLTLS),
-			User:        "user@example.com",
+			User:        "user@cassocial.invalid",
 			Password:    "wrongpassword",
 		},
 		tlsConfig: insecureTLSConfig(host),
@@ -2280,15 +2474,15 @@ func TestSendWithTLS_FakeTLSServer_AuthRejected(t *testing.T) {
 			Enabled:     true,
 			Host:        host,
 			Port:        port,
-			FromAddress: "from@example.com",
+			FromAddress: "from@cassocial.invalid",
 			Security:    string(SecuritySSLTLS),
-			User:        "user@example.com",
+			User:        "user@cassocial.invalid",
 			Password:    "wrongpassword",
 		},
 		tlsConfig: insecureTLSConfig(host),
 	}
-	msg := buildMessage("", "from@example.com", []string{"to@example.com"}, "Sub", "body", false)
-	err = client.sendWithTLS(addr, []string{"to@example.com"}, msg)
+	msg := buildMessage("", "from@cassocial.invalid", []string{"to@cassocial.invalid"}, "Sub", "body", false)
+	err = client.sendWithTLS(addr, []string{"to@cassocial.invalid"}, msg)
 
 	select {
 	case <-done:
@@ -2321,7 +2515,7 @@ func TestSendMessage_WriteError(t *testing.T) {
 
 	smtpClient, err := smtpNewClient(conn, "127.0.0.1")
 	if err != nil {
-		conn.Close()
+		_ = conn.Close()
 		t.Fatalf("smtp.NewClient: %v", err)
 	}
 
@@ -2329,11 +2523,11 @@ func TestSendMessage_WriteError(t *testing.T) {
 	// Build a large message so the buffered write is more likely to flush to
 	// the (now-closed) connection before the smtp layer notices.
 	bigBody := strings.Repeat("x", 65536)
-	msg := buildMessage("", "from@example.com", []string{"to@example.com"}, "Sub", bigBody, false)
-	sendErr := c.sendMessage(smtpClient, []string{"to@example.com"}, msg)
+	msg := buildMessage("", "from@cassocial.invalid", []string{"to@cassocial.invalid"}, "Sub", bigBody, false)
+	sendErr := c.sendMessage(smtpClient, []string{"to@cassocial.invalid"}, msg)
 
 	smtpClient.Quit() //nolint:errcheck
-	conn.Close()
+	_ = conn.Close()
 
 	select {
 	case <-done:
@@ -2362,16 +2556,16 @@ func TestSendMessage_DataCommandError(t *testing.T) {
 
 	smtpClient, err := smtpNewClient(conn, "127.0.0.1")
 	if err != nil {
-		conn.Close()
+		_ = conn.Close()
 		t.Fatalf("smtp.NewClient: %v", err)
 	}
 
 	c := clientForFakeServer(t, addr)
-	msg := buildMessage("", "from@example.com", []string{"to@example.com"}, "Sub", "body", false)
-	sendErr := c.sendMessage(smtpClient, []string{"to@example.com"}, msg)
+	msg := buildMessage("", "from@cassocial.invalid", []string{"to@cassocial.invalid"}, "Sub", "body", false)
+	sendErr := c.sendMessage(smtpClient, []string{"to@cassocial.invalid"}, msg)
 
 	smtpClient.Quit() //nolint:errcheck
-	conn.Close()
+	_ = conn.Close()
 
 	select {
 	case <-done:

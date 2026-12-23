@@ -1,15 +1,47 @@
 package server
 
 import (
+	"context"
 	"encoding/json"
+	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
 
-	"github.com/casapps/cassocial/src/config"
-	"github.com/casapps/cassocial/src/server/store"
+	"github.com/webappsgo/cassocial/src/config"
+	"github.com/webappsgo/cassocial/src/scheduler"
+	"github.com/webappsgo/cassocial/src/server/store"
 )
+
+type torServiceCapture struct {
+	service *TorService
+}
+
+func (*torServiceCapture) ServeHTTP(http.ResponseWriter, *http.Request) {}
+
+func (capture *torServiceCapture) SetTorService(service *TorService) {
+	capture.service = service
+}
+
+func TestNewWiresTorServiceIntoHandler(t *testing.T) {
+	db, err := store.Connect("sqlite", ":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = db.Close() }()
+	if err := db.EnsureSchema(); err != nil {
+		t.Fatal(err)
+	}
+	handler := &torServiceCapture{}
+	app, err := New(&config.Config{DataDir: t.TempDir(), Server: config.ServerConfig{Mode: "production"}}, db, handler, "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if handler.service == nil || handler.service != app.TorService() {
+		t.Fatal("server did not attach its Tor service to the HTTP handler")
+	}
+}
 
 // newTestServer creates a minimal Server for testing handlers.
 func newTestServer(t *testing.T) *Server {
@@ -18,9 +50,9 @@ func newTestServer(t *testing.T) *Server {
 	if err != nil {
 		t.Fatalf("store.Connect: %v", err)
 	}
-	t.Cleanup(func() { db.Close() })
-	if err := db.RunMigrations(); err != nil {
-		t.Fatalf("RunMigrations: %v", err)
+	t.Cleanup(func() { _ = db.Close() })
+	if err := db.EnsureSchema(); err != nil {
+		t.Fatalf("EnsureSchema: %v", err)
 	}
 
 	cfg := &config.Config{
@@ -30,10 +62,79 @@ func newTestServer(t *testing.T) *Server {
 		},
 	}
 
-	return &Server{
+	s := &Server{
 		config:    cfg,
 		db:        db,
 		startTime: time.Now(),
+	}
+	s.healthProbe = NewHealthProbe(db, cfg.DataDir, nil)
+	s.healthProbe.Refresh(context.Background())
+	return s
+}
+
+func TestConfigureSchedulerPersistenceUsesClusterNodeID(t *testing.T) {
+	for _, test := range []struct {
+		name    string
+		nodeID  string
+		wantErr bool
+	}{
+		{name: "configured node identity", nodeID: "saved-node-id"},
+		{name: "missing node identity", wantErr: true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			server := newTestServer(t)
+			server.scheduler = scheduler.New()
+			server.config.Cluster.NodeID = test.nodeID
+			err := server.configureSchedulerPersistence()
+			if (err != nil) != test.wantErr {
+				t.Fatalf("configureSchedulerPersistence() error = %v, wantErr %t", err, test.wantErr)
+			}
+			if test.wantErr && !strings.Contains(err.Error(), "cluster.node_id") {
+				t.Fatalf("missing-node error = %v, want cluster.node_id context", err)
+			}
+		})
+	}
+}
+
+func TestConfiguredLimitDuration(t *testing.T) {
+	for _, test := range []struct {
+		value    string
+		fallback time.Duration
+		want     time.Duration
+	}{
+		{value: "45s", fallback: 30 * time.Second, want: 45 * time.Second},
+		{value: "", fallback: 30 * time.Second, want: 30 * time.Second},
+		{value: "0s", fallback: 120 * time.Second, want: 120 * time.Second},
+		{value: "invalid", fallback: 120 * time.Second, want: 120 * time.Second},
+	} {
+		if got := configuredLimitDuration(test.value, test.fallback); got != test.want {
+			t.Errorf("configuredLimitDuration(%q) = %s, want %s", test.value, got, test.want)
+		}
+	}
+}
+
+type runtimeLimitRecorder struct {
+	limits config.LimitConfig
+}
+
+func (recorder *runtimeLimitRecorder) SetRuntimeLimits(limits config.LimitConfig) {
+	recorder.limits = limits.Clone()
+}
+
+func TestServerApplyRuntimeLimitsPublishesIndependentSnapshot(t *testing.T) {
+	active := 12
+	recorder := &runtimeLimitRecorder{}
+	app := &Server{runtimeLimitApplier: recorder}
+	limits := config.LimitConfig{MaxBodySize: "2MB", MaxActiveRequests: &active}
+	app.ApplyRuntimeLimits(limits)
+	active = 99
+	limits.MaxBodySize = "9MB"
+	if recorder.limits.BodySizeBytes() != 2*1024*1024 || recorder.limits.ActiveRequestsLimit() != 12 {
+		t.Fatalf("published runtime limits = %+v, want independent 2MB and 12-request snapshot", recorder.limits)
+	}
+	current := app.runtimeLimits.Load()
+	if current == nil || current.BodySizeBytes() != 2*1024*1024 || current.ActiveRequestsLimit() != 12 {
+		t.Fatalf("server runtime limits = %+v, want independent 2MB and 12-request snapshot", current)
 	}
 }
 
@@ -49,6 +150,22 @@ func TestHandleHealthz_OK(t *testing.T) {
 	ct := rr.Header().Get("Content-Type")
 	if !strings.Contains(ct, "text/html") {
 		t.Errorf("Content-Type = %q, want text/html", ct)
+	}
+}
+
+func TestRequestRestartRequiresSupervisorAndQueuesOnce(t *testing.T) {
+	s := newTestServer(t)
+	s.SetAutoInstallPolicy(true, true)
+	if err := s.RequestRestart(); err != ErrNoSupervisor {
+		t.Fatalf("RequestRestart without supervisor = %v, want %v", err, ErrNoSupervisor)
+	}
+	s.SetRestartSupported(true)
+	s.restartRequests = make(chan struct{}, 1)
+	if err := s.RequestRestart(); err != nil {
+		t.Fatalf("RequestRestart with supervisor: %v", err)
+	}
+	if err := s.RequestRestart(); err == nil {
+		t.Fatal("second restart request succeeded while one was pending")
 	}
 }
 
@@ -101,7 +218,9 @@ func TestHandleAPIHealthz_ShuttingDown(t *testing.T) {
 	}
 
 	var health HealthResponse
-	json.NewDecoder(rr.Body).Decode(&health)
+	if err := json.NewDecoder(rr.Body).Decode(&health); err != nil {
+		t.Fatalf("decode health response: %v", err)
+	}
 	if health.Status == "healthy" {
 		t.Error("status should not be healthy when shutting down")
 	}
@@ -125,6 +244,18 @@ func TestGetHealthStatus(t *testing.T) {
 	}
 	if _, ok := health.Checks["disk"]; !ok {
 		t.Error("Checks missing 'disk' key")
+	}
+}
+
+func TestGetHealthStatusDatasetFailureIsDegraded(t *testing.T) {
+	s := newTestServer(t)
+	if err := s.healthProbe.ReplaceDatasetChecks([]DatasetHealthCheck{{Key: "geoip_country", Probe: func() string { return "error" }}}); err != nil {
+		t.Fatalf("register dataset check: %v", err)
+	}
+	s.healthProbe.Refresh(context.Background())
+	health := s.getHealthStatus()
+	if health.Status != "degraded" || health.Checks["geoip_country"] != "error" {
+		t.Fatalf("dataset failure health = %q / %q, want degraded / error", health.Status, health.Checks["geoip_country"])
 	}
 }
 
@@ -154,8 +285,8 @@ func TestFormatUptime_Days(t *testing.T) {
 
 func TestFormatUptime_Zero(t *testing.T) {
 	got := formatUptime(0)
-	if got != "0m" {
-		t.Errorf("formatUptime(0) = %q, want 0m", got)
+	if got != "0s" {
+		t.Errorf("formatUptime(0) = %q, want 0s", got)
 	}
 }
 
@@ -194,13 +325,16 @@ func TestNew(t *testing.T) {
 	if err != nil {
 		t.Fatalf("store.Connect: %v", err)
 	}
-	t.Cleanup(func() { db.Close() })
-	if err := db.RunMigrations(); err != nil {
-		t.Fatalf("RunMigrations: %v", err)
+	t.Cleanup(func() { _ = db.Close() })
+	if err := db.EnsureSchema(); err != nil {
+		t.Fatalf("EnsureSchema: %v", err)
 	}
 
 	cfg := &config.Config{
 		DataDir: t.TempDir(),
+		Limit: config.LimitConfig{
+			ReadTimeout: "45s", WriteTimeout: "40s", IdleTimeout: "90s",
+		},
 		Server: config.ServerConfig{
 			Address: "127.0.0.1",
 			Port:    0,
@@ -223,6 +357,34 @@ func TestNew(t *testing.T) {
 	}
 	if s.httpServer == nil {
 		t.Error("httpServer not initialized")
+	} else if s.httpServer.ReadTimeout != 45*time.Second || s.httpServer.WriteTimeout != 40*time.Second || s.httpServer.IdleTimeout != 90*time.Second {
+		t.Errorf("HTTP timeouts = %s/%s/%s, want 45s/40s/90s", s.httpServer.ReadTimeout, s.httpServer.WriteTimeout, s.httpServer.IdleTimeout)
+	}
+}
+
+func TestRemovedClusterNodeBlocksRequests(t *testing.T) {
+	db, err := store.Connect("sqlite", ":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	if err := db.EnsureSchema(); err != nil {
+		t.Fatal(err)
+	}
+	called := false
+	cfg := &config.Config{
+		ConfigDir: t.TempDir(), DataDir: t.TempDir(), LogDir: t.TempDir(),
+		Server: config.ServerConfig{I18N: config.I18NConfig{DefaultLanguage: "es"}},
+	}
+	server, err := New(cfg, db, http.HandlerFunc(func(http.ResponseWriter, *http.Request) { called = true }), "test")
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	server.clusterRemoved.Store(true)
+	response := httptest.NewRecorder()
+	server.httpServer.Handler.ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/", nil))
+	if response.Code != http.StatusServiceUnavailable || response.Header().Get("Cache-Control") != "no-store" || called || !strings.Contains(response.Body.String(), "Este nodo se eliminó del clúster") {
+		t.Fatalf("removed-node response = %d, cache=%q, handler called=%t", response.Code, response.Header().Get("Cache-Control"), called)
 	}
 }
 
@@ -231,9 +393,9 @@ func TestShutdown(t *testing.T) {
 	if err != nil {
 		t.Fatalf("store.Connect: %v", err)
 	}
-	t.Cleanup(func() { db.Close() })
-	if err := db.RunMigrations(); err != nil {
-		t.Fatalf("RunMigrations: %v", err)
+	t.Cleanup(func() { _ = db.Close() })
+	if err := db.EnsureSchema(); err != nil {
+		t.Fatalf("EnsureSchema: %v", err)
 	}
 
 	cfg := &config.Config{
@@ -272,6 +434,8 @@ func TestGetHealthStatus_UnhealthyDisk(t *testing.T) {
 	s := newTestServer(t)
 	// Point DataDir at a non-writable path so disk check fails
 	s.config.DataDir = "/nonexistent/path/that/does/not/exist"
+	s.healthProbe.dataDir = s.config.DataDir
+	s.healthProbe.Refresh(context.Background())
 	health := s.getHealthStatus()
 	if health.Status == "healthy" {
 		t.Error("status should not be healthy when disk is not writable")
@@ -288,9 +452,9 @@ func TestStart_InvalidAddress(t *testing.T) {
 	if err != nil {
 		t.Fatalf("store.Connect: %v", err)
 	}
-	defer db.Close()
-	if err := db.RunMigrations(); err != nil {
-		t.Fatalf("RunMigrations: %v", err)
+	defer func() { _ = db.Close() }()
+	if err := db.EnsureSchema(); err != nil {
+		t.Fatalf("EnsureSchema: %v", err)
 	}
 
 	cfg := &config.Config{
@@ -319,8 +483,8 @@ func TestGetHealthStatus_DBError(t *testing.T) {
 	if err != nil {
 		t.Fatalf("store.Connect: %v", err)
 	}
-	if err := db.RunMigrations(); err != nil {
-		t.Fatalf("RunMigrations: %v", err)
+	if err := db.EnsureSchema(); err != nil {
+		t.Fatalf("EnsureSchema: %v", err)
 	}
 
 	cfg := &config.Config{
@@ -335,9 +499,11 @@ func TestGetHealthStatus_DBError(t *testing.T) {
 		db:        db,
 		startTime: time.Now(),
 	}
+	s.healthProbe = NewHealthProbe(db, cfg.DataDir, nil)
 
-	// Close the DB so Ping fails.
-	db.Close()
+	// Close the DB so both cached health queries fail.
+	_ = db.Close()
+	s.healthProbe.Refresh(context.Background())
 
 	health := s.getHealthStatus()
 	if health.Status == "healthy" {

@@ -20,7 +20,7 @@
   </div>
   {{end}}
 
-  <h1 class="profile-display-name">
+  <h1 class="profile-display-name page-title">
     {{if .Profile.DisplayName}}{{.Profile.DisplayName}}{{else}}@{{.Profile.Slug}}{{end}}
   </h1>
 
@@ -31,7 +31,7 @@
   {{if .Links}}
   <section aria-label="Links" class="profile-links">
     {{range .Links}}
-    {{template "link_card" .}}
+    {{template "link_card" (profileLink . $.ShowUsernames)}}
     {{end}}
   </section>
   {{end}}

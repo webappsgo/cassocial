@@ -21,6 +21,8 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
+
+	"github.com/webappsgo/cassocial/tests/testutil"
 )
 
 // errReader always returns an error from Read.
@@ -41,7 +43,8 @@ func TestGenerateRandomString_PanicOnRandError(t *testing.T) {
 	randReaderAuth = &errReader{}
 	defer func() {
 		randReaderAuth = orig
-		recover() // suppress panic output — we expected it
+		// Suppress the panic output because the test expects this panic.
+		_ = recover()
 	}()
 
 	// This call must panic. If it returns normally the test fails.
@@ -118,47 +121,15 @@ func TestGenerateRandomToken_RandError(t *testing.T) {
 // GeoIPMiddleware — CheckCountryBlocked returns error (fail-open path)
 // ---------------------------------------------------------------------------
 
-// fakeGeoIP implements the interface GeoIPMiddleware needs: it reports itself
-// as enabled so the middleware does not short-circuit, but Lookup returns an
-// error to trigger the fail-open branch inside CheckCountryBlocked.
-//
-// We achieve this by directly constructing a GeoIP with enabled=true but
-// a broken db field (nil), so Lookup errors.
+// GeoIP is always active; this test exercises the missing-database fail-open
+// behavior using the canonical downloaded database names.
 func TestGeoIPMiddleware_FailOpen_OnLookupError(t *testing.T) {
-	// Build a GeoIP that IsEnabled() → true but Lookup → error.
-	// The stub Lookup returns an error only when enabled==false; the real
-	// MaxMind Lookup errors when the db reader is nil/invalid.
-	// We set enabled=true and leave dbPath as a non-existent file so that
-	// Lookup hits the "not enabled" guard — but we want the error path in
-	// CheckCountryBlocked after the guard.
-	//
-	// Easiest approach: build an enabled GeoIP where the mmdb field is nil
-	// (it won't be opened), which makes Lookup return the stub "XX" success
-	// path — that doesn't give us the error. Instead, directly test
-	// CheckCountryBlocked with enabled=true and a forced Lookup error.
-	//
-	// Since GeoIP.Lookup is not an interface, the only way to trigger the
-	// lookup-error branch in the middleware is to have a GeoIP that is
-	// enabled=true and whose internal mmdb call fails.  The stub in geoip.go
-	// returns ("Unknown","XX",nil) when enabled=true, so CheckCountryBlocked
-	// never errors in the current test double. The middleware's error branch
-	// (lines 133-136 in geoip.go) is therefore only reachable when a real
-	// mmdb database returns an error.
-	//
-	// We cover it at the CheckCountryBlocked unit level by directly testing
-	// GeoIPMiddleware's CheckCountryBlocked call via the exported function,
-	// and at the middleware level we add a coverage note.
-	//
-	// What we CAN test at the middleware level: confirm that when GeoIP is
-	// enabled and the blocked list is non-empty, a successful Lookup for a
-	// country NOT in the block list passes the request through. This exercises
-	// the non-error branch that was not covered by the existing tests.
 	dir := t.TempDir()
 	dbDir := filepath.Join(dir, "security", "geoip")
 	if err := os.MkdirAll(dbDir, 0755); err != nil {
 		t.Fatalf("MkdirAll: %v", err)
 	}
-	if err := os.WriteFile(filepath.Join(dbDir, "GeoLite2-Country.mmdb"), []byte("placeholder"), 0644); err != nil {
+	if err := os.WriteFile(filepath.Join(dbDir, "user-country.mmdb"), []byte("placeholder"), 0644); err != nil {
 		t.Fatalf("WriteFile: %v", err)
 	}
 
@@ -280,17 +251,15 @@ func TestWaitForOnionAddress_Timeout_ShortMode(t *testing.T) {
 // is findable on PATH. We install a minimal executable into a temp dir and
 // prepend it to PATH for the duration of the test.
 func TestNewTorService_TorInstalled(t *testing.T) {
-	tmpDir := t.TempDir()
+	tmpDir := testutil.ProjectRunDir(t)
 	fakeTor := filepath.Join(tmpDir, "tor")
 
 	// Write a tiny shell script that exits 0 so exec.LookPath succeeds.
-	if err := os.WriteFile(fakeTor, []byte("#!/bin/sh\nexit 0\n"), 0755); err != nil {
+	if err := os.WriteFile(fakeTor, []byte("#!/bin/sh\nset -u\nexit 0\n"), 0755); err != nil {
 		t.Fatalf("WriteFile fake tor: %v", err)
 	}
 
-	origPath := os.Getenv("PATH")
-	os.Setenv("PATH", tmpDir+":"+origPath)
-	defer os.Setenv("PATH", origPath)
+	t.Setenv("PATH", tmpDir+":"+os.Getenv("PATH"))
 
 	ts := NewTorService(t.TempDir())
 	if !ts.enabled {
@@ -354,8 +323,8 @@ func TestTorService_Stop_Timeout(t *testing.T) {
 		t.Skipf("cannot start SIGTERM-ignoring command: %v", err)
 	}
 	t.Cleanup(func() {
-		cmd.Process.Kill()
-		cmd.Wait()
+		_ = cmd.Process.Kill()
+		_ = cmd.Wait()
 	})
 
 	ts.cmd = cmd

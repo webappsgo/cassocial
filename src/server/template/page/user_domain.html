@@ -1,0 +1,81 @@
+{{define "content"}}
+<div class="container container-sm">
+    <header class="page-header">
+      <h1 class="page-title long-string">{{if .Domain.IsWildcard}}*.{{end}}{{.Domain.Domain}}</h1>
+      <p>{{t "domains.management_description"}}</p>
+      <nav aria-label="{{t "domains.management"}}">
+        <a href="/users/domains/{{if .Domain.IsWildcard}}*.{{end}}{{.Domain.Domain}}">{{t "domains.overview"}}</a>
+        <a href="/users/domains/{{if .Domain.IsWildcard}}*.{{end}}{{.Domain.Domain}}/dns">{{t "domains.dns"}}</a>
+        <a href="/users/domains/{{if .Domain.IsWildcard}}*.{{end}}{{.Domain.Domain}}/ssl">{{t "domains.ssl"}}</a>
+      </nav>
+    </header>
+    {{if eq .Error "dns"}}<p role="alert">{{t "domains.error.dns"}}</p>{{end}}
+    {{if eq .Error "missing"}}<p role="alert">{{t "domains.error.missing"}}</p>{{end}}
+    {{if eq .Error "expired"}}<p role="alert">{{t "domains.error.expired"}}</p>{{end}}
+    {{if eq .Error "credentials"}}<p role="alert">{{t "domains.error.credentials"}}</p>{{end}}
+    {{if eq .Error "issuance"}}<p role="alert">{{t "domains.error.issuance"}}</p>{{end}}
+    {{if eq .Error "unavailable"}}<p role="alert">{{t "domains.error.ssl_unavailable"}}</p>{{end}}
+    {{if .Verified}}<p role="status">{{t "domains.verified"}}</p>{{end}}
+    {{if .Saved}}<p role="status">{{t "domains.ssl_saved"}}</p>{{end}}
+    {{if eq .View "details"}}
+    <section class="section-card" aria-labelledby="domain-status-heading">
+      <h2 id="domain-status-heading">{{t "domains.status_title"}}</h2>
+      <p>{{t "domains.status"}}: <strong>{{t (printf "domains.state.%s" .Domain.Status)}}</strong></p>
+      <p>{{t "domains.status_verification"}}: <strong>{{t (printf "domains.state.%s" .Domain.VerificationStatus)}}</strong></p>
+      <p>{{t "domains.status_ssl"}}: <strong>{{t (printf "domains.state.%s" .Domain.SSLStatus)}}</strong></p>
+      {{if ne .Domain.VerificationStatus "verified"}}
+      <h3>{{t "domains.verify_ownership"}}</h3>
+      <p>{{t "domains.verify_help"}}</p>
+      <form method="post" action="/users/domains/{{if .Domain.IsWildcard}}*.{{end}}{{.Domain.Domain}}/verify">
+        <button class="btn" type="submit">{{t "domains.verify_action"}}</button>
+      </form>
+      {{end}}
+      <p><a href="/users/domains/{{if .Domain.IsWildcard}}*.{{end}}{{.Domain.Domain}}/dns">{{t "domains.view_dns"}}</a></p>
+      <p><a href="/users/domains/{{if .Domain.IsWildcard}}*.{{end}}{{.Domain.Domain}}/ssl">{{t "domains.manage_ssl"}}</a></p>
+      <p><a href="/users/domains/{{if .Domain.IsWildcard}}*.{{end}}{{.Domain.Domain}}/delete">{{t "domains.delete"}}</a></p>
+    </section>
+    {{else if eq .View "dns"}}
+    <section class="section-card" aria-labelledby="domain-dns-heading">
+      <h2 id="domain-dns-heading">{{t "domains.dns_title"}}</h2>
+      <p>{{t "domains.dns_intro"}}</p>
+      <dl>
+        <dt>{{t "domains.record_type"}}</dt><dd>{{.DNS.Verification.Type}}</dd>
+        <dt>{{t "domains.record_name"}}</dt><dd class="long-string">{{.DNS.Verification.Name}}</dd>
+        <dt>{{t "domains.record_value"}}</dt><dd><code class="long-string">{{.DNS.Verification.Value}}</code></dd>
+      </dl>
+      <p>{{.DNS.Routing.Instructions}}</p>
+      {{if .DNS.Routing.Target}}<p>{{t "domains.routing_target"}}: <code class="long-string">{{.DNS.Routing.Target}}</code></p>{{end}}
+      {{range .DNS.Routing.TargetIPs}}<p>{{t "domains.server_address"}}: <code class="long-string">{{.}}</code></p>{{end}}
+      <form method="post" action="/users/domains/{{if .Domain.IsWildcard}}*.{{end}}{{.Domain.Domain}}/verify"><button class="btn" type="submit">{{t "domains.verify_action"}}</button></form>
+    </section>
+    {{else}}
+    <section class="section-card" aria-labelledby="domain-ssl-heading">
+      <h2 id="domain-ssl-heading">{{t "domains.ssl_title"}}</h2>
+      <p>{{t "domains.certificate_status"}}: <strong>{{t (printf "domains.state.%s" .Domain.SSLStatus)}}</strong></p>
+      {{if .SSLExpiry}}<p>{{t "domains.expires"}}: <time datetime="{{.SSLExpiryISO}}">{{.SSLExpiry}}</time></p>{{end}}
+      {{if eq .Domain.VerificationStatus "verified"}}
+      <form method="post" action="/users/domains/{{if .Domain.IsWildcard}}*.{{end}}{{.Domain.Domain}}/ssl">
+        <label for="challenge">{{t "domains.challenge_label"}}</label>
+        <select class="input" id="challenge" name="challenge" required>
+          <option value="auto">{{t "domains.challenge_auto"}}</option>
+          <option value="http-01">{{t "domains.challenge_http"}}</option>
+          <option value="tls-alpn-01">{{t "domains.challenge_tls"}}</option>
+          <option value="dns-01">{{t "domains.challenge_dns"}}</option>
+        </select>
+        <label for="provider">{{t "domains.provider_label"}}</label>
+        <input class="input" id="provider" name="provider" maxlength="64" autocomplete="off">
+        <label for="credentials">{{t "domains.credentials_label"}}</label>
+        <textarea class="input long-string" id="credentials" name="credentials" rows="5" autocomplete="off" aria-describedby="credentials-help"></textarea>
+        <p id="credentials-help">{{t "domains.credentials_help"}}</p>
+        <button class="btn" type="submit">{{t "domains.configure_ssl"}}</button>
+      </form>
+      {{if .Domain.SSLEnabled}}
+      <form method="post" action="/users/domains/{{if .Domain.IsWildcard}}*.{{end}}{{.Domain.Domain}}/ssl/renew">
+        <button class="btn btn-secondary" type="submit">{{t "domains.renew_ssl"}}</button>
+      </form>
+      {{end}}
+      {{else}}<p>{{t "domains.verify_before_ssl"}}</p>{{end}}
+    </section>
+    {{end}}
+</div>
+{{end}}

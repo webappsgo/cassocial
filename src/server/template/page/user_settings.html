@@ -1,0 +1,101 @@
+{{define "content"}}
+<div class="container container-sm">
+  <header class="page-header"><h1 class="page-title">{{.MetaTitle}}</h1></header>
+  <section class="section-card" aria-labelledby="settings-navigation-heading">
+  <h2 id="settings-navigation-heading">{{t "users.settings.nav.label"}}</h2>
+  <nav aria-labelledby="settings-navigation-heading">
+    <ul>
+      <li><a href="/users/settings">{{t "users.settings.nav.account"}}</a></li>
+      <li><a href="/users/settings/privacy">{{t "users.settings.nav.privacy"}}</a></li>
+      <li><a href="/users/settings/email">{{t "users.email.title"}}</a></li>
+      <li><a href="/users/consents">{{t "users.consents.title"}}</a></li>
+      <li><a href="/users/data/export">{{t "privacy.request.title"}}</a></li>
+      <li><a href="/users/settings/notifications">{{t "settings.notifications"}}</a></li>
+      <li><a href="/users/settings/appearance">{{t "users.settings.nav.appearance"}}</a></li>
+      <li><a href="/users/security/sessions">{{t "users.settings.nav.sessions"}}</a></li>
+      <li><a href="/users/security/passkeys">{{t "users.passkeys.title"}}</a></li>
+      <li><a href="/users/tokens">{{t "users.settings.nav.tokens"}}</a></li>
+    </ul>
+  </nav>
+  </section>
+  {{if .Error}}<p role="alert">{{.Error}}</p>{{end}}
+  {{if .FlashSuccess}}<p role="status">{{t "status.saved"}}</p>{{end}}
+  <section class="section-card" aria-labelledby="settings-form-heading">
+  <h2 id="settings-form-heading">{{.MetaTitle}}</h2>
+  <form method="post" action="{{if eq .Category "account"}}/users/settings{{else}}/users/settings/{{.Category}}{{end}}">
+    <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+    {{if eq .Category "account"}}
+    <label for="display_name">{{t "profile.display_name"}}</label>
+    <input class="input" id="display_name" name="display_name" maxlength="100" value="{{.Settings.Account.DisplayName}}">
+    <label for="bio">{{t "profile.bio"}}</label>
+    <textarea class="input" id="bio" name="bio" maxlength="500" rows="5">{{.Settings.Account.Bio}}</textarea>
+    <label for="location">{{t "users.settings.location"}}</label>
+    <input class="input" id="location" name="location" maxlength="100" value="{{.Settings.Account.Location}}">
+    <label for="website">{{t "users.settings.website"}}</label>
+    <input class="input" id="website" name="website" type="url" maxlength="2048" value="{{.Settings.Account.Website}}">
+    <label for="timezone">{{t "users.settings.timezone"}}</label>
+    <select class="input" id="timezone" name="timezone">
+      {{range .Timezones}}<option value="{{.}}" {{if eq . $.Settings.Account.Timezone}}selected{{end}}>{{if eq . ""}}{{t "users.settings.auto_detect"}}{{else}}{{.}}{{end}}</option>{{end}}
+    </select>
+    {{else if eq .Category "privacy"}}
+    <label for="visibility">{{t "profile.visibility"}}</label>
+    <select class="input" id="visibility" name="visibility">
+      <option value="public" {{if eq .Settings.Privacy.Visibility "public"}}selected{{end}}>{{t "profile.public"}}</option>
+      <option value="private" {{if eq .Settings.Privacy.Visibility "private"}}selected{{end}}>{{t "profile.private"}}</option>
+    </select>
+    <label><input class="check-box" type="checkbox" name="show_email" value="true" {{if .Settings.Privacy.ShowEmail}}checked{{end}}> {{t "users.settings.show_email"}}</label>
+    {{if .TorPreferenceAllowed}}
+    <label for="use_tor_network">{{t "users.settings.tor_network"}}</label>
+    <select class="input" id="use_tor_network" name="use_tor_network">
+      <option value="" {{if eq .TorPreferenceValue ""}}selected{{end}}>{{t "users.settings.tor_inherit"}}</option>
+      <option value="true" {{if eq .TorPreferenceValue "true"}}selected{{end}}>{{t "users.settings.tor_always"}}</option>
+      <option value="false" {{if eq .TorPreferenceValue "false"}}selected{{end}}>{{t "users.settings.tor_never"}}</option>
+    </select>
+    {{end}}
+    {{else if eq .Category "notifications"}}
+    {{range .NotificationGroups}}
+    <fieldset>
+      <legend>{{t .LabelKey}}</legend>
+      {{range .Events}}
+      <div class="form-group">
+        <span>{{t .LabelKey}}</span>
+        <label><input class="check-box" type="checkbox" name="webui_{{.Name}}" value="true" {{if .WebUI}}checked{{end}} {{if .Required}}disabled{{end}}> {{t "users.notifications.webui"}}</label>
+        {{if .HasEmail}}<label><input class="check-box" type="checkbox" name="email_{{.Name}}" value="true" {{if .Email}}checked{{end}} {{if .Required}}disabled{{end}}> {{t "users.notifications.email"}}</label>{{end}}
+        {{if .Required}}<span class="form-group-help">{{t "users.notifications.required"}}</span>{{end}}
+      </div>
+      {{end}}
+    </fieldset>
+    {{end}}
+    {{else}}
+    <label for="theme">{{t "users.settings.theme"}}</label>
+    <select class="input" id="theme" name="theme">
+      <option value="dark" {{if eq .Settings.Appearance.Theme "dark"}}selected{{end}}>{{t "users.settings.dark"}}</option>
+      <option value="light" {{if eq .Settings.Appearance.Theme "light"}}selected{{end}}>{{t "users.settings.light"}}</option>
+      <option value="auto" {{if eq .Settings.Appearance.Theme "auto"}}selected{{end}}>{{t "users.settings.automatic"}}</option>
+    </select>
+    <label for="font_size">{{t "users.settings.font_size"}}</label>
+    <select class="input" id="font_size" name="font_size">
+      <option value="small" {{if eq .Settings.Appearance.FontSize "small"}}selected{{end}}>{{t "users.settings.small"}}</option>
+      <option value="medium" {{if eq .Settings.Appearance.FontSize "medium"}}selected{{end}}>{{t "users.settings.medium"}}</option>
+      <option value="large" {{if eq .Settings.Appearance.FontSize "large"}}selected{{end}}>{{t "users.settings.large"}}</option>
+    </select>
+    <label for="date_format">{{t "users.settings.date_format"}}</label>
+    <select class="input" id="date_format" name="date_format">
+      <option value="auto" {{if eq .Settings.Appearance.DateFormat "auto"}}selected{{end}}>{{t "users.settings.automatic"}}</option>
+      <option value="YYYY-MM-DD" {{if eq .Settings.Appearance.DateFormat "YYYY-MM-DD"}}selected{{end}}>YYYY-MM-DD</option>
+      <option value="MM/DD/YYYY" {{if eq .Settings.Appearance.DateFormat "MM/DD/YYYY"}}selected{{end}}>MM/DD/YYYY</option>
+      <option value="DD/MM/YYYY" {{if eq .Settings.Appearance.DateFormat "DD/MM/YYYY"}}selected{{end}}>DD/MM/YYYY</option>
+    </select>
+    <label for="time_format">{{t "users.settings.time_format"}}</label>
+    <select class="input" id="time_format" name="time_format">
+      <option value="auto" {{if eq .Settings.Appearance.TimeFormat "auto"}}selected{{end}}>{{t "users.settings.automatic"}}</option>
+      <option value="24h" {{if eq .Settings.Appearance.TimeFormat "24h"}}selected{{end}}>{{t "users.settings.time_24h"}}</option>
+      <option value="12h" {{if eq .Settings.Appearance.TimeFormat "12h"}}selected{{end}}>{{t "users.settings.time_12h"}}</option>
+    </select>
+    <label><input class="check-box" type="checkbox" name="reduce_motion" value="true" {{if .Settings.Appearance.ReduceMotion}}checked{{end}}> {{t "users.settings.reduce_motion"}}</label>
+    {{end}}
+    <button class="btn" type="submit">{{t "button.save"}}</button>
+  </form>
+  </section>
+</div>
+{{end}}

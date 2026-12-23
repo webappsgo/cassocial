@@ -1,17 +1,33 @@
 package store
 
 import (
+	"context"
 	"crypto/sha256"
 	"database/sql"
 	"encoding/hex"
 	"errors"
-	"io/fs"
+	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
+	"regexp"
+	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
+
+	mssql "github.com/microsoft/go-mssqldb"
 )
+
+func accountTestID(t *testing.T, db *DB, kind, id string) any {
+	t.Helper()
+	value, err := db.AccountIDArg(kind, id)
+	if err != nil {
+		t.Fatalf("account ID argument: %v", err)
+	}
+	return value
+}
 
 // hashToken returns the SHA-256 hex digest of a raw token string.
 // Mirrors server.HashToken without creating an import cycle.
@@ -20,54 +36,827 @@ func hashToken(raw string) string {
 	return hex.EncodeToString(h[:])
 }
 
-// newTestDB opens an in-memory SQLite database and runs migrations.
+// newTestDB opens an in-memory SQLite database and ensures its schema.
 func newTestDB(t *testing.T) *DB {
 	t.Helper()
 
-	db, err := Connect("sqlite", ":memory:")
+	tempDir := t.TempDir()
+	db, err := ConnectWithDBDir("sqlite", ":memory:", "", "", filepath.Join(tempDir, "backup"))
 	if err != nil {
 		t.Fatalf("Connect(\"sqlite\", \":memory:\") returned error: %v", err)
 	}
 
-	t.Cleanup(func() { db.Close() })
+	t.Cleanup(func() { _ = db.Close() })
 
-	if err := db.RunMigrations(); err != nil {
-		t.Fatalf("RunMigrations returned error: %v", err)
+	if err := db.EnsureSchema(); err != nil {
+		t.Fatalf("EnsureSchema returned error: %v", err)
 	}
 
 	return db
 }
 
-func TestRunMigrations(t *testing.T) {
+func setTestPremigrationBackupDir(t *testing.T, db *DB) {
+	t.Helper()
+	db.backupDir = filepath.Join(t.TempDir(), "backup")
+}
+
+func TestEnsureSchema(t *testing.T) {
 	db, err := Connect("sqlite", ":memory:")
 	if err != nil {
 		t.Fatalf("Connect returned error: %v", err)
 	}
-	defer db.Close()
+	setTestPremigrationBackupDir(t, db)
+	defer func() { _ = db.Close() }()
 
-	if err := db.RunMigrations(); err != nil {
-		t.Errorf("RunMigrations returned error: %v", err)
+	if err := db.EnsureSchema(); err != nil {
+		t.Errorf("EnsureSchema returned error: %v", err)
+	}
+}
+
+func TestSchemaStatementsAreOrderedInFourPhases(t *testing.T) {
+	phases, err := orderedSchemaStatements()
+	if err != nil {
+		t.Fatalf("orderedSchemaStatements: %v", err)
+	}
+	if len(phases[schemaPhaseTables]) == 0 || len(phases[schemaPhaseColumns]) == 0 || len(phases[schemaPhaseData]) == 0 || len(phases[schemaPhaseIndexes]) == 0 {
+		t.Fatalf("schema phases are incomplete: tables=%d columns=%d data=%d indexes=%d", len(phases[schemaPhaseTables]), len(phases[schemaPhaseColumns]), len(phases[schemaPhaseData]), len(phases[schemaPhaseIndexes]))
+	}
+	for phase, statements := range phases {
+		for _, statement := range statements {
+			got, err := schemaPhaseFor(statement)
+			if err != nil || int(got) != phase {
+				t.Errorf("statement %q is in phase %d, classified as %d (err=%v)", statement.name, phase, got, err)
+			}
+		}
+	}
+	first := func(phase schemaPhase, table string) int {
+		for index, statement := range phases[phase] {
+			if strings.Contains(strings.ToLower(statement.sql), "create table if not exists "+table+" ") {
+				return index
+			}
+		}
+		return -1
+	}
+	if users, profiles, links := first(schemaPhaseTables, "users"), first(schemaPhaseTables, "profiles"), first(schemaPhaseTables, "links"); users < 0 || profiles <= users || links <= profiles {
+		t.Errorf("foreign-key table order users/profiles/links = %d/%d/%d", users, profiles, links)
+	}
+}
+
+func TestSchemaRunnerKeepsStaticAndSupplementalWorkInGlobalPhases(t *testing.T) {
+	var phases [4][]schemaStatement
+	for phase := schemaPhaseTables; phase <= schemaPhaseIndexes; phase++ {
+		phases[phase] = []schemaStatement{{name: fmt.Sprintf("static-%d", phase)}}
+	}
+	var got []string
+	steps := []func(schemaPhase) error{
+		func(phase schemaPhase) error {
+			got = append(got, fmt.Sprintf("users-%d", phase))
+			return nil
+		},
+		func(phase schemaPhase) error {
+			got = append(got, fmt.Sprintf("mfa-%d", phase))
+			return nil
+		},
+	}
+	if err := runSchemaPhases(phases, func(statement schemaStatement) error {
+		got = append(got, statement.name)
+		return nil
+	}, steps, func() error {
+		got = append(got, "legacy-data-migration")
+		return nil
+	}); err != nil {
+		t.Fatalf("runSchemaPhases: %v", err)
+	}
+	want := []string{
+		"static-0", "users-0", "mfa-0",
+		"static-1", "users-1", "mfa-1",
+		"static-2", "users-2", "mfa-2", "legacy-data-migration",
+		"static-3", "users-3", "mfa-3",
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("schema phase execution order = %v, want %v", got, want)
+	}
+}
+
+func TestEnsureSchemaUpgradesPreviousReleaseShapesTwice(t *testing.T) {
+	db, err := Connect("sqlite", ":memory:")
+	if err != nil {
+		t.Fatalf("Connect: %v", err)
+	}
+	setTestPremigrationBackupDir(t, db)
+	defer func() { _ = db.Close() }()
+	if _, err := db.userWrite.Exec(`CREATE TABLE users (
+		id TEXT PRIMARY KEY,
+		username TEXT UNIQUE NOT NULL,
+		email TEXT UNIQUE NOT NULL,
+		password_hash TEXT,
+		role TEXT NOT NULL DEFAULT 'user',
+		status TEXT NOT NULL DEFAULT 'active',
+		created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+		updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+	)`); err != nil {
+		t.Fatalf("create previous-release users shape: %v", err)
+	}
+	if _, err := db.userWrite.Exec(`CREATE TABLE admins (
+		id INTEGER PRIMARY KEY AUTOINCREMENT,
+		username TEXT UNIQUE NOT NULL,
+		email TEXT UNIQUE NOT NULL,
+		password_hash TEXT NOT NULL,
+		is_primary BOOLEAN DEFAULT 0,
+		created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+		updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+		last_login TIMESTAMP
+	)`); err != nil {
+		t.Fatalf("create previous-release admins shape: %v", err)
+	}
+	if _, err := db.userWrite.Exec(`CREATE TABLE email_verification_tokens (
+		id TEXT PRIMARY KEY,
+		user_id TEXT NOT NULL,
+		token TEXT NOT NULL,
+		expires_at TIMESTAMP NOT NULL,
+		created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+	)`); err != nil {
+		t.Fatalf("create previous-release email_verification_tokens shape: %v", err)
+	}
+	if _, err := db.writeDB.Exec(`CREATE TABLE learned_origins (
+		host TEXT PRIMARY KEY,
+		first_seen INTEGER NOT NULL DEFAULT (strftime('%s', 'now')),
+		observed_at INTEGER NOT NULL DEFAULT (strftime('%s', 'now')),
+		source TEXT NOT NULL DEFAULT 'trusted_proxy'
+	)`); err != nil {
+		t.Fatalf("create previous-release learned_origins shape: %v", err)
+	}
+	for run := 1; run <= 2; run++ {
+		if err := db.EnsureSchema(); err != nil {
+			t.Fatalf("EnsureSchema run %d: %v", run, err)
+		}
+	}
+	for _, column := range []struct {
+		table string
+		name  string
+		want  string
+	}{{"profiles", "user_id", "TEXT"}, {"totp_secrets", "user_id", "TEXT"}, {"password_history", "account_id", "TEXT"}} {
+		var got string
+		rows, err := db.userWrite.Query("PRAGMA table_info(" + column.table + ")")
+		if err != nil {
+			t.Fatalf("inspect %s columns: %v", column.table, err)
+		}
+		for rows.Next() {
+			var cid, notNull, primaryKey int
+			var name, dataType string
+			var defaultValue sql.NullString
+			if err := rows.Scan(&cid, &name, &dataType, &notNull, &defaultValue, &primaryKey); err != nil {
+				_ = rows.Close()
+				t.Fatalf("read %s columns: %v", column.table, err)
+			}
+			if name == column.name {
+				got = strings.ToUpper(dataType)
+				break
+			}
+		}
+		if err := rows.Close(); err != nil {
+			t.Fatalf("close %s schema rows: %v", column.table, err)
+		}
+		if got != column.want {
+			t.Errorf("%s.%s type = %q, want %q", column.table, column.name, got, column.want)
+		}
+	}
+	for _, column := range []string{"source", "external_id", "force_password_change", "display_name", "notification_email"} {
+		exists, err := db.tableColumnExists("users", column)
+		if err != nil {
+			t.Fatalf("inspect users.%s after upgrade: %v", column, err)
+		}
+		if !exists {
+			t.Errorf("upgraded users table is missing %s", column)
+		}
+	}
+	for _, column := range []string{"email_verified", "notification_email", "notification_email_verified", "password_changed_at", "role", "source", "external_id", "groups", "last_sync"} {
+		exists, err := db.tableColumnExists("admins", column)
+		if err != nil {
+			t.Fatalf("inspect admins.%s after upgrade: %v", column, err)
+		}
+		if !exists {
+			t.Errorf("upgraded admins table is missing %s", column)
+		}
+	}
+	if exists, err := db.tableColumnExists("learned_origins", "scheme"); err != nil || !exists {
+		t.Errorf("learned_origins.scheme after upgrade exists=%t err=%v", exists, err)
+	}
+	if exists, err := db.tableColumnExists("email_verification_tokens", "token_hash"); err != nil || !exists {
+		t.Errorf("email_verification_tokens.token_hash after upgrade exists=%t err=%v", exists, err)
+	}
+	for _, index := range []string{"idx_users_external_identity", "idx_user_activity_user_time", "idx_user_activations_user"} {
+		var count int
+		if err := db.userWrite.QueryRow(`SELECT COUNT(*) FROM sqlite_master WHERE type = 'index' AND name = ?`, index).Scan(&count); err != nil {
+			t.Fatalf("inspect index %s after upgrade: %v", index, err)
+		}
+		if count != 1 {
+			t.Errorf("index %s count = %d, want 1", index, count)
+		}
+	}
+	for _, index := range []string{"idx_admins_external_identity", "idx_learned_origins_observed", "idx_evtoken_hash"} {
+		var count int
+		handle := db.writeDB
+		if index == "idx_admins_external_identity" || index == "idx_evtoken_hash" {
+			handle = db.userWrite
+		}
+		if err := handle.QueryRow(`SELECT COUNT(*) FROM sqlite_master WHERE type = 'index' AND name = ?`, index).Scan(&count); err != nil {
+			t.Fatalf("inspect index %s after upgrade: %v", index, err)
+		}
+		if count != 1 {
+			t.Errorf("index %s count = %d, want 1", index, count)
+		}
+	}
+	fresh, err := Connect("sqlite", ":memory:")
+	if err != nil {
+		t.Fatalf("Connect fresh comparison database: %v", err)
+	}
+	setTestPremigrationBackupDir(t, fresh)
+	defer func() { _ = fresh.Close() }()
+	if err := fresh.EnsureSchema(); err != nil {
+		t.Fatalf("EnsureSchema fresh comparison database: %v", err)
+	}
+	for _, column := range []struct {
+		table string
+		name  string
+		want  string
+	}{{"profiles", "user_id", "INTEGER"}, {"totp_secrets", "user_id", "INTEGER"}, {"password_history", "account_id", "INTEGER"}} {
+		var got string
+		rows, err := fresh.userWrite.Query("PRAGMA table_info(" + column.table + ")")
+		if err != nil {
+			t.Fatalf("inspect fresh %s columns: %v", column.table, err)
+		}
+		for rows.Next() {
+			var cid, notNull, primaryKey int
+			var name, dataType string
+			var defaultValue sql.NullString
+			if err := rows.Scan(&cid, &name, &dataType, &notNull, &defaultValue, &primaryKey); err != nil {
+				_ = rows.Close()
+				t.Fatalf("read fresh %s columns: %v", column.table, err)
+			}
+			if name == column.name {
+				got = strings.ToUpper(dataType)
+				break
+			}
+		}
+		if err := rows.Close(); err != nil {
+			t.Fatalf("close fresh %s schema rows: %v", column.table, err)
+		}
+		if got != column.want {
+			t.Errorf("fresh %s.%s type = %q, want %q", column.table, column.name, got, column.want)
+		}
+	}
+	for _, table := range []struct {
+		name       string
+		upgradedDB *sql.DB
+		freshDB    *sql.DB
+	}{
+		{"users", db.userWrite, fresh.userWrite},
+		{"admins", db.userWrite, fresh.userWrite},
+		{"email_verification_tokens", db.userWrite, fresh.userWrite},
+		{"learned_origins", db.writeDB, fresh.writeDB},
+	} {
+		upgradedColumns, err := sqliteColumnNames(table.upgradedDB, table.name)
+		if err != nil {
+			t.Fatalf("inspect upgraded %s columns: %v", table.name, err)
+		}
+		freshColumns, err := sqliteColumnNames(table.freshDB, table.name)
+		if err != nil {
+			t.Fatalf("inspect fresh %s columns: %v", table.name, err)
+		}
+		upgradedSet := make(map[string]struct{}, len(upgradedColumns))
+		for _, column := range upgradedColumns {
+			upgradedSet[column] = struct{}{}
+		}
+		for _, column := range freshColumns {
+			if _, exists := upgradedSet[column]; !exists {
+				t.Errorf("upgraded %s table is missing canonical column %q", table.name, column)
+			}
+		}
+	}
+}
+
+func TestInMemorySQLiteConnectionsAreIsolated(t *testing.T) {
+	first, err := Connect("sqlite", ":memory:")
+	if err != nil {
+		t.Fatalf("connect first database: %v", err)
+	}
+	setTestPremigrationBackupDir(t, first)
+	defer func() { _ = first.Close() }()
+	second, err := Connect("sqlite", ":memory:")
+	if err != nil {
+		t.Fatalf("connect second database: %v", err)
+	}
+	defer func() { _ = second.Close() }()
+	if err := first.EnsureSchema(); err != nil {
+		t.Fatalf("ensure first schema: %v", err)
+	}
+	if _, err := second.Query("SELECT key, value FROM settings"); err == nil {
+		t.Fatal("second in-memory database shared the first database's schema")
+	}
+}
+
+func TestSQLiteSchemaUsesSeparateServerAndUserFiles(t *testing.T) {
+	dir := t.TempDir()
+	db, err := Connect("sqlite", filepath.Join(dir, "server.db"))
+	if err != nil {
+		t.Fatalf("Connect: %v", err)
+	}
+	setTestPremigrationBackupDir(t, db)
+	defer func() { _ = db.Close() }()
+	if err := db.EnsureSchema(); err != nil {
+		t.Fatalf("EnsureSchema: %v", err)
+	}
+	for _, check := range []struct {
+		handle *sql.DB
+		table  string
+		want   bool
+	}{
+		{db.writeDB, "settings", true}, {db.writeDB, "users", false},
+		{db.userWrite, "users", true}, {db.userWrite, "settings", false},
+	} {
+		var count int
+		if err := check.handle.QueryRow(`SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name=?`, check.table).Scan(&count); err != nil {
+			t.Fatalf("inspect %s: %v", check.table, err)
+		}
+		if (count == 1) != check.want {
+			t.Errorf("table %q presence = %v, want %v", check.table, count == 1, check.want)
+		}
+	}
+}
+
+func TestAdoptLegacySQLiteSplitCopiesRowsAndSplitsSessions(t *testing.T) {
+	dir := t.TempDir()
+	serverPath := filepath.Join(dir, "server.db")
+	legacy, err := sql.Open("sqlite", serverPath)
+	if err != nil {
+		t.Fatalf("open legacy server DB: %v", err)
+	}
+	legacyDDL := []string{
+		`CREATE TABLE users (id TEXT PRIMARY KEY, username TEXT, email TEXT, password_hash TEXT)`,
+		`CREATE TABLE server_admins (id TEXT PRIMARY KEY, username TEXT, email TEXT, password_hash TEXT, is_primary INTEGER, two_factor_enabled INTEGER, two_factor_secret TEXT, created_at TIMESTAMP, updated_at TIMESTAMP, last_login TIMESTAMP)`,
+		`CREATE TABLE sessions (id TEXT PRIMARY KEY, user_id TEXT, user_type TEXT, username TEXT, role TEXT, expires_at TIMESTAMP, created_at TIMESTAMP)`,
+		`INSERT INTO users VALUES ('u1','user1','user1@example.invalid','hash')`,
+		`INSERT INTO server_admins VALUES ('a1','admin1','admin1@example.invalid','hash',1,0,'','2026-01-01 00:00:00','2026-01-01 00:00:00',NULL)`,
+		`INSERT INTO sessions VALUES ('us1','u1','user','user1','user',strftime('%s','now')+3600,strftime('%s','now'))`,
+		`INSERT INTO sessions VALUES ('as1','a1','admin','admin1','admin',strftime('%s','now')+3600,strftime('%s','now'))`,
+	}
+	for _, statement := range legacyDDL {
+		if _, err := legacy.Exec(statement); err != nil {
+			_ = legacy.Close()
+			t.Fatalf("prepare legacy database: %v", err)
+		}
+	}
+	if err := legacy.Close(); err != nil {
+		t.Fatalf("close legacy database: %v", err)
+	}
+
+	if _, err := Connect("sqlite", serverPath); err == nil || !strings.Contains(err.Error(), "adopt-sqlite-split") {
+		t.Fatalf("Connect should require explicit adoption, got %v", err)
+	}
+	if err := AdoptLegacySQLiteSplit(serverPath, filepath.Join(dir, "backup")); err != nil {
+		t.Fatalf("AdoptLegacySQLiteSplit: %v", err)
+	}
+	db, err := Connect("sqlite", serverPath)
+	if err != nil {
+		t.Fatalf("Connect after explicit adoption: %v", err)
+	}
+	setTestPremigrationBackupDir(t, db)
+	defer func() { _ = db.Close() }()
+	if err := db.EnsureSchema(); err != nil {
+		t.Fatalf("EnsureSchema: %v", err)
+	}
+	for _, check := range []struct {
+		handle *sql.DB
+		table  string
+		id     string
+	}{
+		{db.userWrite, "users", "u1"}, {db.userWrite, "admins", "a1"},
+	} {
+		var count int
+		query := `SELECT COUNT(*) FROM "` + check.table + `" WHERE id = ?`
+		if err := check.handle.QueryRow(query, check.id).Scan(&count); err != nil {
+			t.Fatalf("read migrated %s row: %v", check.table, err)
+		}
+		if count != 1 {
+			t.Errorf("migrated %s row count = %d, want 1", check.table, count)
+		}
+	}
+	for _, check := range []struct {
+		token string
+		kind  string
+	}{
+		{token: "us1", kind: "user"}, {token: "as1", kind: "admin"},
+	} {
+		session, err := db.GetWebSession(check.token, check.kind)
+		if err != nil {
+			t.Fatalf("lookup migrated %s session by legacy cookie token: %v", check.kind, err)
+		}
+		if session.ID == check.token || !session.MatchesCookieToken(check.token) {
+			t.Errorf("migrated %s session exposes its cookie token as row ID or cannot match it: %#v", check.kind, session)
+		}
+	}
+	var retained int
+	if err := db.writeDB.QueryRow(`SELECT COUNT(*) FROM users WHERE id='u1'`).Scan(&retained); err != nil {
+		t.Fatalf("verify legacy source remains: %v", err)
+	}
+	if retained != 1 {
+		t.Errorf("legacy users source rows = %d, want preserved row", retained)
+	}
+}
+
+func TestEnsureSchemaOmitsInactiveOrganizationTables(t *testing.T) {
+	db := newTestDB(t)
+	for _, table := range []string{"organizations", "organization_members", "organization_invites"} {
+		var count int
+		if err := db.QueryRow(`SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = ?`, table).Scan(&count); err != nil {
+			t.Fatalf("inspect schema for %s: %v", table, err)
+		}
+		if count != 0 {
+			t.Errorf("inactive PART 35 table %q was created", table)
+		}
+	}
+}
+
+func TestRebindPrefixesRemoteTablesByDatabaseOwner(t *testing.T) {
+	db := &DB{Driver: "postgres"}
+	got := db.Rebind("SELECT u.id FROM users u JOIN profiles p ON p.user_id = u.id JOIN services s ON s.id = p.id")
+	want := "SELECT u.id FROM usr_users u JOIN usr_profiles p ON p.user_id = u.id JOIN srv_services s ON s.id = p.id"
+	if got != want {
+		t.Fatalf("Rebind() = %q, want %q", got, want)
+	}
+	got = db.Rebind("UPDATE update_check_state SET available = ? WHERE id = ?")
+	want = "UPDATE srv_update_check_state SET available = $1 WHERE id = $2"
+	if got != want {
+		t.Fatalf("Rebind() for server-owned update state = %q, want %q", got, want)
+	}
+	got = db.Rebind("SELECT value FROM srv_cluster_state WHERE key = ?")
+	want = "SELECT value FROM srv_cluster_state WHERE key = $1"
+	if got != want {
+		t.Fatalf("Rebind() double-prefixed canonical table = %q, want %q", got, want)
+	}
+}
+
+func TestSQLServerRebindUsesNamedParametersAndDBOSchema(t *testing.T) {
+	db := &DB{Driver: "sqlserver"}
+	got := db.Rebind("SELECT * FROM users WHERE username = ? AND note = '?' AND [question?] = ? -- ?\n")
+	want := "SELECT * FROM dbo.usr_users WHERE username = @p1 AND note = '?' AND [question?] = @p2 -- ?\n"
+	if got != want {
+		t.Fatalf("SQL Server Rebind() = %q, want %q", got, want)
+	}
+	if got := db.tableName("srv_cluster_state"); got != "dbo.srv_cluster_state" {
+		t.Fatalf("SQL Server tableName() = %q, want dbo.srv_cluster_state", got)
+	}
+	if got := db.Rebind("SELECT id FROM dbo.usr_users WHERE id = ?"); got != "SELECT id FROM dbo.usr_users WHERE id = @p1" {
+		t.Fatalf("SQL Server Rebind() changed an already qualified table: %q", got)
+	}
+	for _, driver := range sql.Drivers() {
+		if driver == "sqlserver" {
+			return
+		}
+	}
+	t.Fatal("SQL Server database/sql driver is not registered")
+}
+
+func TestNormalizeSQLServerDSN(t *testing.T) {
+	for _, test := range []struct {
+		name  string
+		input string
+		want  string
+	}{
+		{name: "mssql URL", input: "mssql://user:pass@host/db", want: "sqlserver://user:pass@host/db"},
+		{name: "sqlserver URL", input: "sqlserver://user:pass@host/db", want: "sqlserver://user:pass@host/db"},
+		{name: "ADO.NET", input: "Server=db.example;Database=social;User Id=app;Password=secret", want: "Server=db.example;Database=social;User Id=app;Password=secret"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			if got := normalizeSQLServerDSN(test.input); got != test.want {
+				t.Fatalf("normalizeSQLServerDSN() = %q, want %q", got, test.want)
+			}
+		})
+	}
+}
+
+func TestSQLServerSchemaAdaptationUsesGuardedDDLAndNativeTypes(t *testing.T) {
+	db := &DB{Driver: "sqlserver"}
+	createTable := db.adaptSQL(`CREATE TABLE IF NOT EXISTS users (
+		id INTEGER PRIMARY KEY AUTOINCREMENT,
+		username TEXT UNIQUE NOT NULL,
+		bio TEXT,
+		payload JSON NOT NULL,
+		public_id UUID NOT NULL,
+		active BOOLEAN NOT NULL DEFAULT 1,
+		created_at INTEGER NOT NULL DEFAULT (strftime('%s', 'now'))
+	)`)
+	for _, required := range []string{
+		"IF OBJECT_ID(N'dbo.usr_users', N'U') IS NULL CREATE TABLE dbo.usr_users (",
+		"id BIGINT IDENTITY(1,1) PRIMARY KEY",
+		"username NVARCHAR(255) UNIQUE NOT NULL",
+		"bio NVARCHAR(MAX)",
+		"payload NVARCHAR(MAX) NOT NULL CHECK (ISJSON(payload) = 1)",
+		"public_id UNIQUEIDENTIFIER NOT NULL",
+		"active BIT NOT NULL DEFAULT 1",
+		"DATEDIFF_BIG(SECOND, CONVERT(datetime2, '1970-01-01T00:00:00', 126), SYSUTCDATETIME())",
+	} {
+		if !strings.Contains(createTable, required) {
+			t.Errorf("SQL Server table adaptation is missing %q: %s", required, createTable)
+		}
+	}
+	addColumn := db.adaptSQL(`ALTER TABLE users ADD COLUMN last_seen INTEGER`)
+	if want := "IF COL_LENGTH(N'dbo.usr_users', N'last_seen') IS NULL ALTER TABLE dbo.usr_users ADD last_seen BIGINT"; addColumn != want {
+		t.Errorf("SQL Server column adaptation = %q, want %q", addColumn, want)
+	}
+	if got := db.adaptSQL(addColumn); got != addColumn {
+		t.Errorf("SQL Server column adaptation is not idempotent: %q became %q", addColumn, got)
+	}
+	index := db.adaptSQL(`CREATE UNIQUE INDEX IF NOT EXISTS idx_users_username ON users(username)`)
+	if want := "IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = N'idx_users_username' AND object_id = OBJECT_ID(N'dbo.usr_users')) CREATE UNIQUE INDEX idx_users_username ON dbo.usr_users(username)"; index != want {
+		t.Errorf("SQL Server index adaptation = %q, want %q", index, want)
+	}
+	compositeKey := db.adaptSQL(`CREATE TABLE IF NOT EXISTS analytics_hourly (
+		profile_id TEXT NOT NULL,
+		hour TIMESTAMP NOT NULL,
+		PRIMARY KEY (profile_id, hour)
+	)`)
+	if !strings.Contains(compositeKey, "profile_id NVARCHAR(255) NOT NULL") {
+		t.Errorf("SQL Server composite-key column was not narrowed for indexing: %s", compositeKey)
+	}
+	indexedAlter := db.adaptSQL(`ALTER TABLE server_admins ADD COLUMN source TEXT NOT NULL DEFAULT 'local'`)
+	if !strings.Contains(indexedAlter, "source NVARCHAR(255) NOT NULL") {
+		t.Errorf("SQL Server indexed text column was not narrowed during ALTER: %s", indexedAlter)
+	}
+}
+
+func TestQuoteSQLServerKeyIdentifiersPreservesLiteralsAndConstraints(t *testing.T) {
+	statement := "CREATE TABLE config (key TEXT, PRIMARY KEY (key)); SELECT 'key' AS label, [key] FROM config -- key\n"
+	want := "CREATE TABLE config ([key] TEXT, PRIMARY KEY ([key])); SELECT 'key' AS label, [key] FROM config -- key\n"
+	if got := quoteSQLServerKeyIdentifiers(statement); got != want {
+		t.Fatalf("SQL Server key identifier adaptation = %q, want %q", got, want)
+	}
+}
+
+func TestSQLServerDuplicateColumnUsesDriverErrorCode(t *testing.T) {
+	if !isDuplicateColumnError(mssql.Error{Number: 2705}) {
+		t.Fatal("SQL Server error 2705 was not recognized as a duplicate column")
+	}
+	if isDuplicateColumnError(mssql.Error{Number: 2627}) {
+		t.Fatal("SQL Server unique-key error 2627 was classified as a duplicate column")
+	}
+}
+
+func TestSchemaStatementsDeclareExactlyOneDatabaseOwner(t *testing.T) {
+	for table := range userTables {
+		if serverTables[table] {
+			t.Errorf("table %q is registered as both user-owned and server-owned", table)
+		}
+	}
+	tables := regexp.MustCompile(`(?i)CREATE\s+TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?["` + "`" + `]?([a-z_][a-z0-9_]*)`)
+	for _, statement := range schemaStatements {
+		for _, match := range tables.FindAllStringSubmatch(statement.sql, -1) {
+			name := strings.ToLower(match[1])
+			if userTables[name] == serverTables[name] {
+				t.Errorf("schema statement %q declares table %q without exactly one database owner", statement.name, name)
+			}
+		}
+	}
+}
+
+func TestSQLiteRoutingUsesTableOperandsAndRejectsCrossFileSQL(t *testing.T) {
+	db := newTestDB(t)
+	handle, query := db.routeSQL(`CREATE UNIQUE INDEX IF NOT EXISTS idx_users_external_identity ON users(source, external_id)`)
+	if handle != db.userWrite || !strings.Contains(query, "ON users(") {
+		t.Fatalf("user index routed to wrong database: handle=%p query=%s", handle, query)
+	}
+	handle, query = db.routeSQL(`CREATE TRIGGER block_user_update BEFORE UPDATE ON users BEGIN SELECT RAISE(FAIL, 'blocked'); END`)
+	if handle != db.userWrite || !strings.Contains(query, "ON users") {
+		t.Fatalf("user trigger routed to wrong database: handle=%p query=%s", handle, query)
+	}
+	handle, query = db.routeSQL(`SELECT 'users' AS literal, user_id FROM profiles WHERE note = 'services'`)
+	if handle != db.userWrite || !strings.Contains(query, `'users' AS literal`) || !strings.Contains(query, `note = 'services'`) {
+		t.Fatalf("routing rewrote a non-table token or chose wrong file: handle=%p query=%s", handle, query)
+	}
+	if handle, query = db.routeSQL(`SELECT p.id FROM profiles p JOIN services s ON s.id = p.id`); handle != nil {
+		t.Fatalf("cross-file query was not rejected: handle=%p query=%s", handle, query)
+	}
+}
+
+func TestSQLServerRoutingPreservesSystemSchemas(t *testing.T) {
+	db := &DB{Driver: "sqlserver", writeDB: &sql.DB{}}
+	query := `SELECT i.name FROM sys.indexes i JOIN information_schema.tables t ON t.table_name = i.name`
+	handle, routed := db.routeSQL(query)
+	if handle != db.writeDB || routed != query {
+		t.Fatalf("SQL Server system schema routing changed query: handle=%p query=%q", handle, routed)
+	}
+}
+
+func TestSQLiteWALConcurrencyHasNoLockedErrors(t *testing.T) {
+	db, err := Connect("sqlite", filepath.Join(t.TempDir(), "concurrency.db"))
+	if err != nil {
+		t.Fatalf("Connect temporary database: %v", err)
+	}
+	setTestPremigrationBackupDir(t, db)
+	t.Cleanup(func() { _ = db.Close() })
+	if err := db.EnsureSchema(); err != nil {
+		t.Fatalf("EnsureSchema: %v", err)
+	}
+	if err := db.SetSetting("concurrency_test", "0"); err != nil {
+		t.Fatalf("SetSetting initial value: %v", err)
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	errCh := make(chan error, 1000)
+	var workers sync.WaitGroup
+	for i := 0; i < 20; i++ {
+		workers.Add(1)
+		go func(id int) {
+			defer workers.Done()
+			for n := 0; ctx.Err() == nil; n++ {
+				writeCtx, stop := context.WithTimeout(ctx, 10*time.Second)
+				err := db.Write(writeCtx, func(tx *sql.Tx) error {
+					_, err := tx.Exec(db.Rebind(`UPDATE settings SET value = ? WHERE key = ?`), fmt.Sprintf("%d:%d", id, n), "concurrency_test")
+					return err
+				})
+				stop()
+				if err != nil {
+					message := strings.ToLower(err.Error())
+					if ctx.Err() != nil && !strings.Contains(message, "database is locked") && !strings.Contains(message, "sqlite_busy") && !strings.Contains(message, "sqlite_locked") {
+						return
+					}
+					select {
+					case errCh <- err:
+					default:
+					}
+					return
+				}
+			}
+		}(i)
+	}
+	for i := 0; i < 20; i++ {
+		workers.Add(1)
+		go func() {
+			defer workers.Done()
+			for ctx.Err() == nil {
+				var value string
+				if err := db.QueryRowR(`SELECT value FROM settings WHERE key = ?`, "concurrency_test").Scan(&value); err != nil {
+					select {
+					case errCh <- err:
+					default:
+					}
+					return
+				}
+			}
+		}()
+	}
+	<-ctx.Done()
+	workers.Wait()
+	close(errCh)
+	for err := range errCh {
+		if strings.Contains(strings.ToLower(err.Error()), "database is locked") || strings.Contains(strings.ToLower(err.Error()), "sqlite_busy") || strings.Contains(strings.ToLower(err.Error()), "sqlite_locked") {
+			t.Errorf("concurrent SQLite operation returned a lock error: %v", err)
+		} else {
+			t.Errorf("concurrent SQLite operation failed: %v", err)
+		}
+	}
+}
+
+func TestStoreDoesNotExposeDatabaseHandles(t *testing.T) {
+	typ := reflect.TypeOf(DB{})
+	for i := 0; i < typ.NumField(); i++ {
+		field := typ.Field(i)
+		if field.IsExported() && field.Type == reflect.TypeOf((*sql.DB)(nil)) {
+			t.Errorf("store exports raw database handle field %q", field.Name)
+		}
+	}
+	for i := 0; i < typ.NumMethod(); i++ {
+		method := typ.Method(i)
+		for result := 0; result < method.Type.NumOut(); result++ {
+			if method.Type.Out(result) == reflect.TypeOf((*sql.DB)(nil)) {
+				t.Errorf("store method %s exposes a raw database handle", method.Name)
+			}
+		}
+	}
+}
+
+func TestCleanupExpiredTokensBatchesAcrossDatabaseOwners(t *testing.T) {
+	db := newTestDB(t)
+	now := time.Now().UTC()
+	expired := now.Add(-time.Hour)
+	future := now.Add(time.Hour)
+	cleanupUser := &User{ID: "cleanup-user", Username: "cleanupuser", Email: "cleanup@example.invalid", PasswordHash: "hash", Role: "user", Status: "active"}
+	if err := db.CreateUser(cleanupUser); err != nil {
+		t.Fatal(err)
+	}
+	for _, token := range []struct {
+		id     string
+		expiry time.Time
+	}{{"expired-api", expired}, {"live-api", future}} {
+		if _, err := db.ExecR(`INSERT INTO tokens (owner_type,owner_id,name,token_hash,token_prefix,scope,expires_at) VALUES ('user',?,?,?,?,'global',?)`, accountTestID(t, db, "user", cleanupUser.ID), token.id, token.id, "prefix", db.BindTime(token.expiry)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, token := range []struct {
+		id     string
+		expiry time.Time
+	}{{"expired-reset", expired}, {"live-reset", future}} {
+		if _, err := db.ExecR(`INSERT INTO password_reset_tokens (token,user_id,expires_at,created_at) VALUES (?,?,?,CURRENT_TIMESTAMP)`, token.id, accountTestID(t, db, "user", cleanupUser.ID), db.BindTime(token.expiry)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, token := range []struct {
+		id, purpose string
+		expiry      time.Time
+	}{{"expired-email", "account", expired}, {"live-email", "notification", future}} {
+		if err := db.SaveUserEmailVerification(cleanupUser.ID, "cleanup@example.invalid", token.purpose, token.id, token.expiry); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, challenge := range []struct {
+		id, answer string
+		expiry     int64
+	}{{"expired-challenge", "answer", now.Add(-time.Minute).Unix()}, {"used-challenge", "", future.Unix()}, {"live-challenge", "answer", future.Unix()}} {
+		if _, err := db.ExecR(`INSERT INTO captcha_challenges (id,answer_hash,expires_at) VALUES (?,?,?)`, challenge.id, challenge.answer, challenge.expiry); err != nil {
+			t.Fatal(err)
+		}
+	}
+	removed, err := db.CleanupExpiredTokens(context.Background(), now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if removed != 5 {
+		t.Fatalf("removed %d expired entries, want 5", removed)
+	}
+	for _, check := range []struct {
+		table, id string
+		want      int
+	}{{"tokens", "expired-api", 0}, {"tokens", "live-api", 1}, {"password_reset_tokens", "expired-reset", 0}, {"password_reset_tokens", "live-reset", 1}, {"email_verifications", "expired-email", 0}, {"email_verifications", "live-email", 1}, {"captcha_challenges", "expired-challenge", 0}, {"captcha_challenges", "used-challenge", 0}, {"captcha_challenges", "live-challenge", 1}} {
+		var count int
+		query := `SELECT COUNT(*) FROM ` + check.table + ` WHERE `
+		switch check.table {
+		case "password_reset_tokens":
+			query += `token = ?`
+		case "captcha_challenges":
+			query += `id = ?`
+		case "tokens":
+			query += `name = ?`
+		default:
+			query += `token_hash = ?`
+		}
+		if err := db.QueryRowR(query, check.id).Scan(&count); err != nil {
+			t.Fatal(err)
+		}
+		if count != check.want {
+			t.Errorf("%s row %q remains %d times, want %d", check.table, check.id, count, check.want)
+		}
+	}
+}
+
+func TestCleanupExpiredTokensContinuesAfter500RowBatch(t *testing.T) {
+	db := newTestDB(t)
+	now := time.Now().UTC()
+	user := &User{ID: "cleanup-batch-user", Username: "cleanupbatch", Email: "cleanupbatch@example.invalid", PasswordHash: "hash", Role: "user", Status: "active"}
+	if err := db.CreateUser(user); err != nil {
+		t.Fatalf("CreateUser: %v", err)
+	}
+	for i := 0; i < 501; i++ {
+		name := fmt.Sprintf("expired-%03d", i)
+		if _, err := db.ExecR(`INSERT INTO tokens (owner_type, owner_id, name, token_hash, token_prefix, scope, expires_at) VALUES ('user', ?, ?, ?, 'prefix', 'global', ?)`, accountTestID(t, db, "user", user.ID), name, hashToken(name), db.BindTime(now.Add(-time.Minute))); err != nil {
+			t.Fatalf("insert expired token %d: %v", i, err)
+		}
+	}
+
+	removed, err := db.CleanupExpiredTokens(context.Background(), now)
+	if err != nil {
+		t.Fatalf("CleanupExpiredTokens: %v", err)
+	}
+	if removed != 501 {
+		t.Fatalf("CleanupExpiredTokens removed %d rows, want 501", removed)
+	}
+	var remaining int
+	if err := db.QueryRowR(`SELECT COUNT(*) FROM tokens WHERE owner_id = ?`, accountTestID(t, db, "user", user.ID)).Scan(&remaining); err != nil {
+		t.Fatalf("count remaining expired tokens: %v", err)
+	}
+	if remaining != 0 {
+		t.Fatalf("remaining expired token rows = %d, want 0", remaining)
 	}
 }
 
 func TestCreateAndGetUser(t *testing.T) {
 	tests := []struct {
-		name     string
-		user     *User
-		wantErr  bool
+		name    string
+		user    *User
+		wantErr bool
 	}{
 		{
 			name: "valid user",
 			user: &User{
 				ID:               "test-user-id-001",
 				Username:         "testuser",
-				Email:            "test@example.com",
+				Email:            "test@cassocial.invalid",
 				PasswordHash:     "$argon2id$v=19$m=65536,t=3,p=4$fakesalt$fakehash",
 				Role:             "user",
 				Status:           "active",
 				EmailVerified:    true,
 				TwoFactorEnabled: false,
-				TwoFactorSecret:  "",
 			},
 			wantErr: false,
 		},
@@ -76,13 +865,12 @@ func TestCreateAndGetUser(t *testing.T) {
 			user: &User{
 				ID:               "test-user-id-002",
 				Username:         "adminuser",
-				Email:            "admin@example.com",
+				Email:            "admin@cassocial.invalid",
 				PasswordHash:     "$argon2id$v=19$m=65536,t=3,p=4$fakesalt$fakehash",
 				Role:             "admin",
 				Status:           "active",
 				EmailVerified:    true,
 				TwoFactorEnabled: false,
-				TwoFactorSecret:  "",
 			},
 			wantErr: false,
 		},
@@ -164,7 +952,7 @@ func TestCreateAndGetProfile(t *testing.T) {
 			user := &User{
 				ID:           tt.profile.UserID,
 				Username:     "owner-" + tt.profile.ID,
-				Email:        tt.profile.ID + "@example.com",
+				Email:        tt.profile.ID + "@cassocial.invalid",
 				PasswordHash: "$argon2id$v=19$m=65536,t=3,p=4$s$h",
 				Role:         "user",
 				Status:       "active",
@@ -172,6 +960,7 @@ func TestCreateAndGetProfile(t *testing.T) {
 			if err := db.CreateUser(user); err != nil {
 				t.Fatalf("CreateUser (prerequisite) returned error: %v", err)
 			}
+			tt.profile.UserID = user.ID
 
 			if err := db.CreateProfile(tt.profile); err != nil {
 				t.Fatalf("CreateProfile returned error: %v", err)
@@ -207,7 +996,7 @@ func TestUpdateProfile(t *testing.T) {
 	user := &User{
 		ID:           "upd-user-001",
 		Username:     "updateowner",
-		Email:        "updateowner@example.com",
+		Email:        "updateowner@cassocial.invalid",
 		PasswordHash: "$argon2id$v=19$m=65536,t=3,p=4$s$h",
 		Role:         "user",
 		Status:       "active",
@@ -218,7 +1007,7 @@ func TestUpdateProfile(t *testing.T) {
 
 	profile := &Profile{
 		ID:          "upd-profile-001",
-		UserID:      "upd-user-001",
+		UserID:      user.ID,
 		Slug:        "update-test",
 		DisplayName: "Original Name",
 		Bio:         "Original bio",
@@ -258,7 +1047,7 @@ func TestDeleteProfile(t *testing.T) {
 	user := &User{
 		ID:           "del-user-001",
 		Username:     "deleteowner",
-		Email:        "deleteowner@example.com",
+		Email:        "deleteowner@cassocial.invalid",
 		PasswordHash: "$argon2id$v=19$m=65536,t=3,p=4$s$h",
 		Role:         "user",
 		Status:       "active",
@@ -269,7 +1058,7 @@ func TestDeleteProfile(t *testing.T) {
 
 	profile := &Profile{
 		ID:     "del-profile-001",
-		UserID: "del-user-001",
+		UserID: user.ID,
 		Slug:   "delete-test",
 	}
 	if err := db.CreateProfile(profile); err != nil {
@@ -286,8 +1075,7 @@ func TestDeleteProfile(t *testing.T) {
 	}
 }
 
-// createMissingTables creates tables that are referenced in the code but absent
-// from the migration files. These tables are needed for testing those code paths.
+// createMissingTables creates supplemental tables needed by these code paths.
 func createMissingTables(t *testing.T, db *DB) {
 	t.Helper()
 
@@ -344,16 +1132,6 @@ func createMissingTables(t *testing.T, db *DB) {
 			country TEXT,
 			timestamp TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 		)`,
-		`CREATE TABLE IF NOT EXISTS cluster_nodes (
-			id TEXT PRIMARY KEY,
-			hostname TEXT NOT NULL,
-			address TEXT NOT NULL,
-			port INTEGER NOT NULL,
-			status TEXT NOT NULL,
-			is_primary BOOLEAN DEFAULT 0,
-			last_heartbeat TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-			created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
-		)`,
 	}
 
 	for _, stmt := range stmts {
@@ -363,7 +1141,7 @@ func createMissingTables(t *testing.T, db *DB) {
 	}
 }
 
-// newFullTestDB returns an in-memory DB with all migrations run and the
+// newFullTestDB returns an in-memory DB with the schema ensured and the
 // supplementary tables (server_admins, sessions, tokens, etc.) also created.
 func newFullTestDB(t *testing.T) *DB {
 	t.Helper()
@@ -389,13 +1167,14 @@ func TestAdaptSQL_PgxReplacements(t *testing.T) {
 	db := &DB{Driver: "pgx"}
 
 	cases := []struct{ in, wantSubstr string }{
-		{"TEXT PRIMARY KEY DEFAULT (lower(hex(randomblob(16))))", "UUID PRIMARY KEY DEFAULT gen_random_uuid()"},
-		{"TEXT PRIMARY KEY", "UUID PRIMARY KEY"},
-		{"TEXT REFERENCES", "UUID REFERENCES"},
-		{"TEXT NOT NULL REFERENCES", "UUID NOT NULL REFERENCES"},
+		{"CREATE TABLE values (created_at INTEGER NOT NULL, id INTEGER PRIMARY KEY AUTOINCREMENT, observed_at TIMESTAMP)", "created_at BIGINT NOT NULL, id BIGSERIAL PRIMARY KEY, observed_at TIMESTAMPTZ"},
+		{"TEXT PRIMARY KEY DEFAULT (lower(hex(randomblob(16))))", "TEXT PRIMARY KEY DEFAULT gen_random_uuid()::text"},
+		{"TEXT PRIMARY KEY", "TEXT PRIMARY KEY"},
+		{"TEXT REFERENCES", "TEXT REFERENCES"},
+		{"TEXT NOT NULL REFERENCES", "TEXT NOT NULL REFERENCES"},
 		{"BOOLEAN DEFAULT 0", "BOOLEAN DEFAULT false"},
 		{"BOOLEAN DEFAULT 1", "BOOLEAN DEFAULT true"},
-		{"INSERT OR IGNORE", "INSERT ON CONFLICT DO NOTHING"},
+		{"INSERT OR IGNORE INTO foo VALUES ('bar')", "INSERT INTO foo VALUES ('bar') ON CONFLICT DO NOTHING"},
 	}
 
 	for _, c := range cases {
@@ -410,8 +1189,10 @@ func TestAdaptSQL_MySQLReplacements(t *testing.T) {
 	db := &DB{Driver: "mysql"}
 
 	cases := []struct{ in, wantSubstr string }{
+		{"CREATE TABLE values (created_at INTEGER NOT NULL, id INTEGER PRIMARY KEY AUTOINCREMENT, observed_at TIMESTAMP)", "created_at BIGINT NOT NULL, id BIGINT PRIMARY KEY AUTO_INCREMENT, observed_at DATETIME"},
+		{"CREATE TABLE origins (observed_at INTEGER NOT NULL DEFAULT (strftime('%s', 'now')))", "observed_at BIGINT NOT NULL)"},
 		{"TEXT PRIMARY KEY DEFAULT (lower(hex(randomblob(16))))", "CHAR(36) PRIMARY KEY DEFAULT (UUID())"},
-		{"TEXT PRIMARY KEY", "CHAR(36) PRIMARY KEY"},
+		{"TEXT PRIMARY KEY", "VARCHAR(255) PRIMARY KEY"},
 		{"BOOLEAN DEFAULT 0", "TINYINT(1) DEFAULT 0"},
 		{"BOOLEAN DEFAULT 1", "TINYINT(1) DEFAULT 1"},
 		{"INSERT OR IGNORE", "INSERT IGNORE"},
@@ -423,6 +1204,42 @@ func TestAdaptSQL_MySQLReplacements(t *testing.T) {
 			t.Errorf("adaptSQL(mysql, %q): want substring %q, got %q", c.in, c.wantSubstr, got)
 		}
 	}
+	if got := db.adaptSQL("CREATE TABLE origins (observed_at INTEGER NOT NULL DEFAULT (strftime('%s', 'now')))"); strings.Contains(got, "UNIX_TIMESTAMP") || strings.Contains(got, "strftime") {
+		t.Errorf("adaptSQL(mysql) retained a 32-bit epoch default: %q", got)
+	}
+}
+
+func TestSQLiteYear2038EpochAndTimestampRoundTrip(t *testing.T) {
+	db, err := Connect("sqlite", ":memory:")
+	if err != nil {
+		t.Fatalf("Connect: %v", err)
+	}
+	defer func() { _ = db.Close() }()
+	if _, err := db.Exec(`CREATE TABLE year_round_trip (epoch BIGINT NOT NULL, observed_at TIMESTAMP NOT NULL)`); err != nil {
+		t.Fatalf("create round-trip table: %v", err)
+	}
+	for _, value := range []time.Time{
+		time.Date(2040, time.January, 1, 0, 0, 0, 0, time.UTC),
+		time.Date(9999, time.December, 31, 23, 59, 59, 0, time.UTC),
+	} {
+		if _, err := db.Exec(`INSERT INTO year_round_trip (epoch, observed_at) VALUES (?, ?)`, value.Unix(), value.UTC().Format(sqliteTimeFmt)); err != nil {
+			t.Fatalf("insert %s: %v", value.Format(time.RFC3339), err)
+		}
+		var epoch int64
+		var timestamp string
+		if err := db.QueryRow(`SELECT epoch, observed_at FROM year_round_trip ORDER BY rowid DESC LIMIT 1`).Scan(&epoch, &timestamp); err != nil {
+			t.Fatalf("read %s: %v", value.Format(time.RFC3339), err)
+		}
+		if epoch != value.Unix() {
+			t.Errorf("epoch round trip = %d, want %d", epoch, value.Unix())
+		}
+		parsed, err := time.Parse(time.RFC3339, timestamp)
+		if err != nil {
+			t.Errorf("parse round-trip timestamp %q: %v", timestamp, err)
+		} else if !parsed.Equal(value) {
+			t.Errorf("timestamp round trip = %s, want %s", parsed.Format(time.RFC3339), value.Format(time.RFC3339))
+		}
+	}
 }
 
 // ---------------------------------------------------------------------------
@@ -430,7 +1247,10 @@ func TestAdaptSQL_MySQLReplacements(t *testing.T) {
 // ---------------------------------------------------------------------------
 
 func TestGetDataDirectory_NonEmpty(t *testing.T) {
-	dir := getDataDirectory()
+	dir, err := getDataDirectory()
+	if err != nil {
+		t.Fatalf("getDataDirectory: %v", err)
+	}
 	if dir == "" {
 		t.Error("getDataDirectory() returned empty string")
 	}
@@ -443,7 +1263,7 @@ func TestGetDataDirectory_NonEmpty(t *testing.T) {
 func TestGetSetting_Default(t *testing.T) {
 	db := newTestDB(t)
 
-	// Migration 002 populates several default settings; verify retrieval works.
+	// The schema bootstrap populates default settings; verify retrieval works.
 	val, err := db.GetSetting("site_name")
 	if err != nil {
 		t.Fatalf("GetSetting(site_name) returned error: %v", err)
@@ -487,12 +1307,15 @@ func TestGetAllSettings(t *testing.T) {
 	if err != nil {
 		t.Fatalf("GetAllSettings returned error: %v", err)
 	}
-	// Migration 002 inserts many default settings.
+	// The schema bootstrap inserts many default settings.
 	if len(settings) == 0 {
 		t.Error("GetAllSettings returned empty map, want default settings")
 	}
 	if _, ok := settings["site_name"]; !ok {
 		t.Error("GetAllSettings: missing expected key 'site_name'")
+	}
+	if _, ok := settings["enable_custom_domains"]; ok {
+		t.Error("GetAllSettings: obsolete custom domain feature toggle is present")
 	}
 }
 
@@ -504,7 +1327,7 @@ func newTestUser(suffix string) *User {
 	return &User{
 		ID:           "user-" + suffix,
 		Username:     "user" + suffix,
-		Email:        "user" + suffix + "@example.com",
+		Email:        "user" + suffix + "@cassocial.invalid",
 		PasswordHash: "$argon2id$v=19$m=65536,t=3,p=4$s$h",
 		Role:         "user",
 		Status:       "active",
@@ -563,7 +1386,7 @@ func TestUpdateUser(t *testing.T) {
 		t.Fatalf("CreateUser: %v", err)
 	}
 
-	u.Email = "updated@example.com"
+	u.Email = "updated@cassocial.invalid"
 	u.Status = "suspended"
 	u.EmailVerified = true
 
@@ -575,8 +1398,8 @@ func TestUpdateUser(t *testing.T) {
 	if err != nil {
 		t.Fatalf("GetUserByID after update: %v", err)
 	}
-	if got.Email != "updated@example.com" {
-		t.Errorf("after update: Email = %q, want updated@example.com", got.Email)
+	if got.Email != "updated@cassocial.invalid" {
+		t.Errorf("after update: Email = %q, want updated@cassocial.invalid", got.Email)
 	}
 	if got.Status != "suspended" {
 		t.Errorf("after update: Status = %q, want suspended", got.Status)
@@ -599,6 +1422,182 @@ func TestDeleteUser(t *testing.T) {
 	_, err := db.GetUserByID(u.ID)
 	if err == nil {
 		t.Error("GetUserByID after delete: expected error, got nil")
+	}
+}
+
+func TestAccountCRUDUsesStoredKeyType(t *testing.T) {
+	fresh := newFullTestDB(t)
+	user := newTestUser("generated-key")
+	requestedUserID := user.ID
+	if err := fresh.CreateUser(user); err != nil {
+		t.Fatalf("CreateUser with fresh integer key: %v", err)
+	}
+	if user.ID == requestedUserID || user.ID == "" {
+		t.Fatalf("fresh user ID = %q, want generated ID distinct from %q", user.ID, requestedUserID)
+	}
+	if _, err := strconv.ParseInt(user.ID, 10, 64); err != nil {
+		t.Errorf("fresh user ID %q is not a decimal key: %v", user.ID, err)
+	}
+	if _, err := fresh.GetUserByID(user.ID); err != nil {
+		t.Errorf("GetUserByID with generated key: %v", err)
+	}
+	user.Email = "generated-key-updated@example.invalid"
+	if err := fresh.UpdateUser(user); err != nil {
+		t.Errorf("UpdateUser with generated key: %v", err)
+	}
+	if err := fresh.DeleteUser(user.ID); err != nil {
+		t.Errorf("DeleteUser with generated key: %v", err)
+	}
+
+	admin := newTestAdmin("generated-key", false)
+	requestedAdminID := admin.ID
+	if err := fresh.CreateServerAdmin(admin); err != nil {
+		t.Fatalf("CreateServerAdmin with fresh integer key: %v", err)
+	}
+	if admin.ID == requestedAdminID || admin.ID == "" {
+		t.Fatalf("fresh admin ID = %q, want generated ID distinct from %q", admin.ID, requestedAdminID)
+	}
+	if _, err := strconv.ParseInt(admin.ID, 10, 64); err != nil {
+		t.Errorf("fresh admin ID %q is not a decimal key: %v", admin.ID, err)
+	}
+	if _, err := fresh.GetServerAdminByID(admin.ID); err != nil {
+		t.Errorf("GetServerAdminByID with generated key: %v", err)
+	}
+	admin.Email = "generated-admin-updated@example.invalid"
+	if err := fresh.UpdateServerAdmin(admin); err != nil {
+		t.Errorf("UpdateServerAdmin with generated key: %v", err)
+	}
+	if err := fresh.DeleteServerAdmin(admin.ID); err != nil {
+		t.Errorf("DeleteServerAdmin with generated key: %v", err)
+	}
+
+	legacy, err := Connect("sqlite", ":memory:")
+	if err != nil {
+		t.Fatalf("Connect legacy database: %v", err)
+	}
+	setTestPremigrationBackupDir(t, legacy)
+	t.Cleanup(func() { _ = legacy.Close() })
+	for _, statement := range []string{
+		`CREATE TABLE users (id TEXT PRIMARY KEY, username TEXT UNIQUE NOT NULL, email TEXT UNIQUE NOT NULL, password_hash TEXT, role TEXT NOT NULL DEFAULT 'user', status TEXT NOT NULL DEFAULT 'active', created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP, updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP)`,
+		`CREATE TABLE admins (id TEXT PRIMARY KEY, username TEXT UNIQUE NOT NULL, email TEXT UNIQUE NOT NULL, password_hash TEXT NOT NULL, is_primary BOOLEAN DEFAULT 0, created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP, updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP, last_login TIMESTAMP)`,
+	} {
+		if _, err := legacy.userWrite.Exec(statement); err != nil {
+			t.Fatalf("create legacy account table: %v", err)
+		}
+	}
+	if err := legacy.EnsureSchema(); err != nil {
+		t.Fatalf("EnsureSchema legacy database: %v", err)
+	}
+	legacyUser := newTestUser("legacy-opaque")
+	legacyUser.ID = "legacy-opaque-user"
+	if err := legacy.CreateUser(legacyUser); err != nil {
+		t.Fatalf("CreateUser with legacy text key: %v", err)
+	}
+	if legacyUser.ID != "legacy-opaque-user" {
+		t.Errorf("legacy user ID = %q, want preserved opaque ID", legacyUser.ID)
+	}
+	if _, err := legacy.GetUserByID(legacyUser.ID); err != nil {
+		t.Errorf("GetUserByID with legacy text key: %v", err)
+	}
+	legacyFlowUser := newTestUser("legacy-numeric-flow")
+	legacyFlowUser.ID = "001"
+	if err := legacy.CreateUser(legacyFlowUser); err != nil {
+		t.Fatalf("CreateUser with legacy numeric-looking key: %v", err)
+	}
+	profile := &Profile{ID: "legacy-numeric-profile", UserID: legacyFlowUser.ID, Slug: "legacy-numeric-profile", IsPublic: true}
+	if err := legacy.CreateProfile(profile); err != nil {
+		t.Fatalf("CreateProfile with legacy numeric-looking user key: %v", err)
+	}
+	profiles, err := legacy.GetProfilesByUserID(legacyFlowUser.ID)
+	if err != nil || len(profiles) != 1 || profiles[0].ID != profile.ID {
+		t.Fatalf("GetProfilesByUserID with legacy numeric-looking key = %#v, %v", profiles, err)
+	}
+	if err := legacy.AppendUserConsents(context.Background(), legacyFlowUser.ID, "1", "account_update", map[string]bool{"analytics": true}, time.Now().UTC()); err != nil {
+		t.Fatalf("AppendUserConsents with legacy numeric-looking key: %v", err)
+	}
+	consents, err := legacy.GetUserConsents(legacyFlowUser.ID)
+	if err != nil || !consents.Latest["analytics"].Granted {
+		t.Fatalf("GetUserConsents with legacy numeric-looking key = %#v, %v", consents, err)
+	}
+	if err := legacy.RecordUserActivity(legacyFlowUser.ID, "login", "success", time.Now().UTC()); err != nil {
+		t.Fatalf("RecordUserActivity with legacy numeric-looking key: %v", err)
+	}
+	activity, err := legacy.ListUserLoginActivity(legacyFlowUser.ID, 20)
+	if err != nil || len(activity) != 1 {
+		t.Fatalf("ListUserLoginActivity with legacy numeric-looking key = %#v, %v", activity, err)
+	}
+	if err := legacy.SaveUserEmailVerification(legacyFlowUser.ID, "pending-legacy@example.invalid", "account", strings.Repeat("a", 64), time.Now().Add(time.Hour)); err != nil {
+		t.Fatalf("SaveUserEmailVerification with legacy numeric-looking key: %v", err)
+	}
+	emailSettings, err := legacy.GetUserEmailSettings(legacyFlowUser.ID)
+	if err != nil || emailSettings.PendingAccountEmail != "pending-legacy@example.invalid" {
+		t.Fatalf("GetUserEmailSettings with legacy numeric-looking key = %#v, %v", emailSettings, err)
+	}
+	apiToken := &UserAPIToken{Name: "legacy-numeric-api", TokenPrefix: "csa_", TokenLast4: "0001", Scope: "read"}
+	if err := legacy.CreateUserAPIToken(apiToken, strings.Repeat("b", 64), legacyFlowUser.ID); err != nil {
+		t.Fatalf("CreateUserAPIToken with legacy numeric-looking key: %v", err)
+	}
+	storedToken, err := legacy.GetUserAPIToken(legacyFlowUser.ID, apiToken.ID)
+	if err != nil || storedToken.Name != apiToken.Name {
+		t.Fatalf("GetUserAPIToken with legacy numeric-looking key = %#v, %v", storedToken, err)
+	}
+	resetNow := time.Now().UTC()
+	if err := legacy.CreatePasswordResetRecord("legacy-numeric-reset-token", legacyFlowUser.ID, resetNow, resetNow.Add(time.Hour)); err != nil {
+		t.Fatalf("CreatePasswordResetRecord with legacy numeric-looking key: %v", err)
+	}
+	reset, err := legacy.GetPasswordResetRecord("legacy-numeric-reset-token", resetNow)
+	if err != nil || reset.UserID != legacyFlowUser.ID {
+		t.Fatalf("GetPasswordResetRecord with legacy numeric-looking key = %#v, %v", reset, err)
+	}
+	legacyUser.Email = "legacy-user-updated@example.invalid"
+	if err := legacy.UpdateUser(legacyUser); err != nil {
+		t.Errorf("UpdateUser with legacy text key: %v", err)
+	}
+	if err := legacy.DeleteUser(legacyUser.ID); err != nil {
+		t.Errorf("DeleteUser with legacy text key: %v", err)
+	}
+
+	legacyAdmin := newTestAdmin("legacy-opaque", false)
+	legacyAdmin.ID = "admin-001"
+	if err := legacy.CreateServerAdmin(legacyAdmin); err != nil {
+		t.Fatalf("CreateServerAdmin with legacy text key: %v", err)
+	}
+	if legacyAdmin.ID != "admin-001" {
+		t.Errorf("legacy admin ID = %q, want preserved opaque ID", legacyAdmin.ID)
+	}
+	if _, err := legacy.GetServerAdminByID(legacyAdmin.ID); err != nil {
+		t.Errorf("GetServerAdminByID with legacy text key: %v", err)
+	}
+	if _, err := legacy.GetAdminPreferences(legacyAdmin.ID); err != nil {
+		t.Errorf("GetAdminPreferences with legacy text key: %v", err)
+	}
+	for _, subjectType := range []string{"admin", "user"} {
+		subjectID := legacyAdmin.ID
+		if subjectType == "user" {
+			subjectID = legacyFlowUser.ID
+		}
+		session := &WebSession{ID: "legacy-" + subjectType + "-session", Token: "legacy-" + subjectType + "-cookie-token", SubjectID: subjectID, SubjectType: subjectType, Username: "legacy-session", Role: subjectType, AuthMethod: "password", CreatedAt: time.Now().UTC(), ExpiresAt: time.Now().UTC().Add(time.Hour), LastActivity: time.Now().UTC()}
+		if err := legacy.CreateWebSession(session); err != nil {
+			t.Fatalf("CreateWebSession with legacy %s key: %v", subjectType, err)
+		}
+		storedSession, err := legacy.GetWebSession(session.Token, subjectType)
+		if err != nil || storedSession.SubjectID != subjectID {
+			t.Fatalf("GetWebSession with legacy %s key = %#v, %v", subjectType, storedSession, err)
+		}
+	}
+	adminEmailTokenHash := strings.Repeat("c", 64)
+	if err := legacy.SaveAdminEmailVerification(legacyAdmin.ID, "pending-admin@example.invalid", "account", adminEmailTokenHash, time.Now().Add(time.Hour)); err != nil {
+		t.Errorf("SaveAdminEmailVerification with legacy text key: %v", err)
+	}
+	if err := legacy.DeleteAdminEmailVerification(adminEmailTokenHash); err != nil {
+		t.Errorf("DeleteAdminEmailVerification with legacy text key: %v", err)
+	}
+	legacyAdmin.Email = "legacy-admin-updated@example.invalid"
+	if err := legacy.UpdateServerAdmin(legacyAdmin); err != nil {
+		t.Errorf("UpdateServerAdmin with legacy text key: %v", err)
+	}
+	if err := legacy.DeleteServerAdmin(legacyAdmin.ID); err != nil {
+		t.Errorf("DeleteServerAdmin with legacy text key: %v", err)
 	}
 }
 
@@ -660,9 +1659,40 @@ func newTestAdmin(suffix string, isPrimary bool) *ServerAdmin {
 	return &ServerAdmin{
 		ID:           "admin-" + suffix,
 		Username:     "admin" + suffix,
-		Email:        "admin" + suffix + "@example.com",
+		Email:        "admin" + suffix + "@cassocial.invalid",
 		PasswordHash: "$argon2id$v=19$m=65536,t=3,p=4$s$h",
 		IsPrimary:    isPrimary,
+	}
+}
+
+func TestAdminPreferencesDefaultsAndPersistence(t *testing.T) {
+	db := newFullTestDB(t)
+	admin := newTestAdmin("prefs01", false)
+	if err := db.CreateServerAdmin(admin); err != nil {
+		t.Fatal(err)
+	}
+	prefs, err := db.GetAdminPreferences(admin.ID)
+	if err != nil {
+		t.Fatalf("GetAdminPreferences: %v", err)
+	}
+	if prefs.Theme != "dark" || prefs.FontSize != "medium" || prefs.DateFormat != "auto" || prefs.TimeFormat != "auto" || prefs.Notifications != "{}" {
+		t.Fatalf("default preferences = %+v", prefs)
+	}
+	prefs.Theme = "light"
+	prefs.FontSize = "large"
+	prefs.ReduceMotion = true
+	prefs.DateFormat = "DD/MM/YYYY"
+	prefs.TimeFormat = "12h"
+	prefs.Notifications = `{"notifications":{"webui":{"backup_failed":true}}}`
+	if err := db.SaveAdminPreferences(prefs); err != nil {
+		t.Fatalf("SaveAdminPreferences: %v", err)
+	}
+	got, err := db.GetAdminPreferences(admin.ID)
+	if err != nil {
+		t.Fatalf("GetAdminPreferences after save: %v", err)
+	}
+	if *got != *prefs {
+		t.Fatalf("persisted preferences = %+v, want %+v", got, prefs)
 	}
 }
 
@@ -737,9 +1767,12 @@ func TestUpdateServerAdmin(t *testing.T) {
 	if err := db.CreateServerAdmin(admin); err != nil {
 		t.Fatalf("CreateServerAdmin: %v", err)
 	}
+	key := []byte(strings.Repeat("k", 32))
+	if _, err := db.StoreTOTPSecret("admin", admin.ID, "JBSWY3DPEHPK3PXP", "active", nil, key, time.Now().UTC()); err != nil {
+		t.Fatalf("store canonical admin TOTP: %v", err)
+	}
 
-	admin.Email = "updated-admin@example.com"
-	admin.TwoFactorEnabled = true
+	admin.Email = "updated-admin@cassocial.invalid"
 
 	if err := db.UpdateServerAdmin(admin); err != nil {
 		t.Fatalf("UpdateServerAdmin: %v", err)
@@ -749,8 +1782,8 @@ func TestUpdateServerAdmin(t *testing.T) {
 	if err != nil {
 		t.Fatalf("GetServerAdminByID after update: %v", err)
 	}
-	if got.Email != "updated-admin@example.com" {
-		t.Errorf("after update Email = %q, want updated-admin@example.com", got.Email)
+	if got.Email != "updated-admin@cassocial.invalid" {
+		t.Errorf("after update Email = %q, want updated-admin@cassocial.invalid", got.Email)
 	}
 	if !got.TwoFactorEnabled {
 		t.Error("after update TwoFactorEnabled should be true")
@@ -872,6 +1905,32 @@ func TestCreateAndGetSession(t *testing.T) {
 	}
 }
 
+func TestListActiveAdminSessionUsernamesOnlyReturnsUnexpiredNames(t *testing.T) {
+	db := newFullTestDB(t)
+	if err := db.EnsureWebSessionSchema(); err != nil {
+		t.Fatalf("EnsureWebSessionSchema: %v", err)
+	}
+	now := time.Now().UTC()
+	for _, session := range []*WebSession{
+		{ID: "admin-active-row-a", Token: "admin-active-a", SubjectID: "admin-a", SubjectType: "admin", Username: "zeta", Role: "admin", CreatedAt: now, ExpiresAt: now.Add(time.Hour), LastActivity: now},
+		{ID: "admin-active-row-b", Token: "admin-active-b", SubjectID: "admin-b", SubjectType: "admin", Username: "alpha", Role: "admin", CreatedAt: now, ExpiresAt: now.Add(time.Hour), LastActivity: now},
+		{ID: "admin-active-row-c", Token: "admin-active-c", SubjectID: "admin-c", SubjectType: "admin", Username: "zeta", Role: "admin", CreatedAt: now, ExpiresAt: now.Add(time.Hour), LastActivity: now},
+		{ID: "admin-expired-row", Token: "admin-expired", SubjectID: "admin-old", SubjectType: "admin", Username: "expired", Role: "admin", CreatedAt: now.Add(-2 * time.Hour), ExpiresAt: now.Add(-time.Hour), LastActivity: now.Add(-2 * time.Hour)},
+	} {
+		if err := db.CreateWebSession(session); err != nil {
+			t.Fatalf("CreateWebSession(%s): %v", session.ID, err)
+		}
+	}
+
+	got, err := db.ListActiveAdminSessionUsernames(now)
+	if err != nil {
+		t.Fatalf("ListActiveAdminSessionUsernames: %v", err)
+	}
+	if strings.Join(got, ",") != "alpha,zeta" {
+		t.Fatalf("active admin usernames = %v, want [alpha zeta]", got)
+	}
+}
+
 func TestGetSession_NotFound(t *testing.T) {
 	db := newFullTestDB(t)
 	_, err := db.GetSession("no-such-session-id")
@@ -899,7 +1958,11 @@ func TestDeleteSession(t *testing.T) {
 func TestDeleteSessionsByUserID(t *testing.T) {
 	db := newFullTestDB(t)
 
-	userID := "shared-user-42"
+	user := &User{ID: "shared-user-42", Username: "shareduser", Email: "shareduser@example.invalid", PasswordHash: "hash", Role: "user", Status: "active"}
+	if err := db.CreateUser(user); err != nil {
+		t.Fatal(err)
+	}
+	userID := user.ID
 	for i := 0; i < 3; i++ {
 		sess := &Session{
 			ID:        "multi-sess-" + string(rune('a'+i)),
@@ -974,6 +2037,15 @@ func TestCleanupExpiredSessions(t *testing.T) {
 // Email Verification Tokens
 // ---------------------------------------------------------------------------
 
+func createTokenTestUser(t *testing.T, db *DB, id string) string {
+	t.Helper()
+	user := &User{ID: id, Username: id, Email: id + "@example.invalid", PasswordHash: "hash", Role: "user", Status: "active"}
+	if err := db.CreateUser(user); err != nil {
+		t.Fatalf("create token owner %s: %v", id, err)
+	}
+	return user.ID
+}
+
 func TestCreateAndGetEmailVerificationToken(t *testing.T) {
 	db := newFullTestDB(t)
 
@@ -983,6 +2055,7 @@ func TestCreateAndGetEmailVerificationToken(t *testing.T) {
 		UserID:    "user-ev-001",
 		ExpiresAt: time.Now().Add(24 * time.Hour),
 	}
+	tok.UserID = createTokenTestUser(t, db, tok.UserID)
 	if err := db.CreateEmailVerificationToken(tok); err != nil {
 		t.Fatalf("CreateEmailVerificationToken: %v", err)
 	}
@@ -1013,6 +2086,7 @@ func TestDeleteEmailVerificationToken(t *testing.T) {
 		UserID:    "user-ev-del",
 		ExpiresAt: time.Now().Add(time.Hour),
 	}
+	tok.UserID = createTokenTestUser(t, db, tok.UserID)
 	if err := db.CreateEmailVerificationToken(tok); err != nil {
 		t.Fatalf("CreateEmailVerificationToken: %v", err)
 	}
@@ -1033,6 +2107,7 @@ func TestDeleteExpiredEmailVerificationTokens(t *testing.T) {
 		UserID:    "user-ev-exp",
 		ExpiresAt: time.Now().Add(-time.Hour),
 	}
+	expired.UserID = createTokenTestUser(t, db, expired.UserID)
 	if err := db.CreateEmailVerificationToken(expired); err != nil {
 		t.Fatalf("CreateEmailVerificationToken(expired): %v", err)
 	}
@@ -1042,6 +2117,7 @@ func TestDeleteExpiredEmailVerificationTokens(t *testing.T) {
 		UserID:    "user-ev-val",
 		ExpiresAt: time.Now().Add(time.Hour),
 	}
+	valid.UserID = createTokenTestUser(t, db, valid.UserID)
 	if err := db.CreateEmailVerificationToken(valid); err != nil {
 		t.Fatalf("CreateEmailVerificationToken(valid): %v", err)
 	}
@@ -1072,6 +2148,7 @@ func TestCreateAndGetPasswordResetToken(t *testing.T) {
 		UserID:    "user-pr-001",
 		ExpiresAt: time.Now().Add(time.Hour),
 	}
+	tok.UserID = createTokenTestUser(t, db, tok.UserID)
 	if err := db.CreatePasswordResetToken(tok); err != nil {
 		t.Fatalf("CreatePasswordResetToken: %v", err)
 	}
@@ -1101,6 +2178,7 @@ func TestDeletePasswordResetToken(t *testing.T) {
 		UserID:    "user-pr-del",
 		ExpiresAt: time.Now().Add(time.Hour),
 	}
+	tok.UserID = createTokenTestUser(t, db, tok.UserID)
 	if err := db.CreatePasswordResetToken(tok); err != nil {
 		t.Fatalf("CreatePasswordResetToken: %v", err)
 	}
@@ -1119,8 +2197,10 @@ func TestDeleteExpiredPasswordResetTokens(t *testing.T) {
 	expired := &PasswordResetToken{
 		Token:     "expired-pr-token",
 		UserID:    "user-pr-exp",
+		CreatedAt: time.Now().Add(-2 * time.Hour),
 		ExpiresAt: time.Now().Add(-time.Hour),
 	}
+	expired.UserID = createTokenTestUser(t, db, expired.UserID)
 	if err := db.CreatePasswordResetToken(expired); err != nil {
 		t.Fatalf("CreatePasswordResetToken(expired): %v", err)
 	}
@@ -1130,6 +2210,7 @@ func TestDeleteExpiredPasswordResetTokens(t *testing.T) {
 		UserID:    "user-pr-val",
 		ExpiresAt: time.Now().Add(time.Hour),
 	}
+	valid.UserID = createTokenTestUser(t, db, valid.UserID)
 	if err := db.CreatePasswordResetToken(valid); err != nil {
 		t.Fatalf("CreatePasswordResetToken(valid): %v", err)
 	}
@@ -1159,7 +2240,7 @@ func createProfileWithUser(t *testing.T, db *DB, userSuffix, profileSuffix, slug
 	u := &User{
 		ID:           "pu-" + userSuffix,
 		Username:     "puser" + userSuffix,
-		Email:        "puser" + userSuffix + "@example.com",
+		Email:        "puser" + userSuffix + "@cassocial.invalid",
 		PasswordHash: "$argon2id$v=19$m=65536,t=3,p=4$s$h",
 		Role:         "user",
 		Status:       "active",
@@ -1244,7 +2325,7 @@ func TestGetProfilesByUserID(t *testing.T) {
 	u := &User{
 		ID:           "multi-profile-user",
 		Username:     "multiprofileuser",
-		Email:        "multiprofile@example.com",
+		Email:        "multiprofile@cassocial.invalid",
 		PasswordHash: "$argon2id$v=19$m=65536,t=3,p=4$s$h",
 		Role:         "user",
 		Status:       "active",
@@ -1274,7 +2355,7 @@ func TestGetProfilesByUserID(t *testing.T) {
 	}
 
 	// Non-existent user returns empty slice (no error).
-	empty, err := db.GetProfilesByUserID("no-such-user-id")
+	empty, err := db.GetProfilesByUserID("9223372036854775807")
 	if err != nil {
 		t.Fatalf("GetProfilesByUserID(nonexistent user): %v", err)
 	}
@@ -1293,7 +2374,7 @@ func TestCountProfilesByUserID(t *testing.T) {
 	u := &User{
 		ID:           "cnt-prof-user",
 		Username:     "cntprofuser",
-		Email:        "cntprofuser@example.com",
+		Email:        "cntprofuser@cassocial.invalid",
 		PasswordHash: "$argon2id$v=19$m=65536,t=3,p=4$s$h",
 		Role:         "user",
 		Status:       "active",
@@ -1509,9 +2590,9 @@ func newTestService(suffix string) *Service {
 		ID:                "svc-" + suffix,
 		Name:              "Service " + suffix,
 		Category:          "social",
-		IconURL:           "https://example.com/icon.png",
+		IconURL:           "https://cassocial.invalid/icon.png",
 		IconSVG:           "<svg/>",
-		URLPattern:        "https://example.com/{username}",
+		URLPattern:        "https://cassocial.invalid/{username}",
 		BackgroundColor:   "#1da1f2",
 		TextColor:         "#ffffff",
 		Popularity:        100,
@@ -1695,7 +2776,7 @@ func createTestLink(t *testing.T, db *DB, id, profileID string, position int) *L
 		ID:        id,
 		ProfileID: profileID,
 		Title:     "Link " + id,
-		URL:       "https://example.com/" + id,
+		URL:       "https://cassocial.invalid/" + id,
 		Position:  position,
 		IsActive:  true,
 	}
@@ -1735,7 +2816,7 @@ func TestLinkCRUD(t *testing.T) {
 
 	// UpdateLink.
 	link.Title = "Updated Title"
-	link.URL = "https://updated.example.com"
+	link.URL = "https://updated.cassocial.invalid"
 	link.Position = 5
 	if err := db.UpdateLink(link); err != nil {
 		t.Fatalf("UpdateLink: %v", err)
@@ -1747,7 +2828,7 @@ func TestLinkCRUD(t *testing.T) {
 	if updated.Title != "Updated Title" {
 		t.Errorf("after update Title = %q, want Updated Title", updated.Title)
 	}
-	if updated.URL != "https://updated.example.com" {
+	if updated.URL != "https://updated.cassocial.invalid" {
 		t.Errorf("after update URL = %q, want updated URL", updated.URL)
 	}
 
@@ -1994,7 +3075,7 @@ func TestShortlinkCRUD(t *testing.T) {
 	sl := &Shortlink{
 		ID:        "sl-001",
 		ShortCode: "abc123",
-		TargetURL: "https://very-long-url.example.com/path",
+		TargetURL: "https://very-long-url.cassocial.invalid/path",
 		ProfileID: p.ID,
 		Title:     "My Shortlink",
 	}
@@ -2037,7 +3118,7 @@ func TestShortlinkCRUD(t *testing.T) {
 	sl2 := &Shortlink{
 		ID:        "sl-002",
 		ShortCode: "def456",
-		TargetURL: "https://another.example.com",
+		TargetURL: "https://another.cassocial.invalid",
 		ProfileID: p.ID,
 		Title:     "Second Shortlink",
 	}
@@ -2053,7 +3134,7 @@ func TestShortlinkCRUD(t *testing.T) {
 	}
 
 	// UpdateShortlink.
-	sl.TargetURL = "https://updated.example.com"
+	sl.TargetURL = "https://updated.cassocial.invalid"
 	sl.Title = "Updated Shortlink"
 	if err := db.UpdateShortlink(sl); err != nil {
 		t.Fatalf("UpdateShortlink: %v", err)
@@ -2062,7 +3143,7 @@ func TestShortlinkCRUD(t *testing.T) {
 	if err != nil {
 		t.Fatalf("GetShortlinkByID after update: %v", err)
 	}
-	if updated.TargetURL != "https://updated.example.com" {
+	if updated.TargetURL != "https://updated.cassocial.invalid" {
 		t.Errorf("after update TargetURL = %q", updated.TargetURL)
 	}
 	if updated.Title != "Updated Shortlink" {
@@ -2105,7 +3186,7 @@ func TestDeleteExpiredShortlinks(t *testing.T) {
 	expired := &Shortlink{
 		ID:        "sl-expired",
 		ShortCode: "expXX",
-		TargetURL: "https://expired.example.com",
+		TargetURL: "https://expired.cassocial.invalid",
 		ProfileID: p.ID,
 		ExpiresAt: &past,
 	}
@@ -2116,7 +3197,7 @@ func TestDeleteExpiredShortlinks(t *testing.T) {
 	valid := &Shortlink{
 		ID:        "sl-valid",
 		ShortCode: "valXX",
-		TargetURL: "https://valid.example.com",
+		TargetURL: "https://valid.cassocial.invalid",
 		ProfileID: p.ID,
 		ExpiresAt: &future,
 	}
@@ -2127,7 +3208,7 @@ func TestDeleteExpiredShortlinks(t *testing.T) {
 	noExpiry := &Shortlink{
 		ID:        "sl-noexpiry",
 		ShortCode: "nevXX",
-		TargetURL: "https://noexpiry.example.com",
+		TargetURL: "https://noexpiry.cassocial.invalid",
 		ProfileID: p.ID,
 	}
 	if err := db.CreateShortlink(noExpiry); err != nil {
@@ -2296,8 +3377,109 @@ func newTestClusterNode(suffix string, isPrimary bool) *ClusterNode {
 	}
 }
 
+func createLegacyClusterTables(t *testing.T, db *DB) {
+	t.Helper()
+	if _, err := db.Exec(`CREATE TABLE IF NOT EXISTS cluster_nodes (
+		id TEXT PRIMARY KEY, hostname TEXT NOT NULL, address TEXT NOT NULL, port INTEGER NOT NULL,
+		status TEXT NOT NULL, is_primary BOOLEAN DEFAULT 0,
+		last_heartbeat TIMESTAMP DEFAULT CURRENT_TIMESTAMP, created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+	)`); err != nil {
+		t.Fatalf("create legacy cluster_nodes fixture: %v", err)
+	}
+	if _, err := db.Exec(`CREATE TABLE IF NOT EXISTS srv_cluster_state (
+		key VARCHAR(255) NOT NULL, node_id VARCHAR(255) NOT NULL DEFAULT '',
+		value TEXT NOT NULL, updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+		PRIMARY KEY (key, node_id)
+	)`); err != nil {
+		t.Fatalf("create remote cluster state fixture: %v", err)
+	}
+}
+
+func TestSQLiteSchemaOmitsRemoteClusterTables(t *testing.T) {
+	db := newTestDB(t)
+	for _, table := range []string{"cluster_nodes", "nodes", "cluster_join_tokens", "srv_cluster_state", "outbox", "replica_acks", "srv_config", "srv_config_meta", "srv_secrets"} {
+		var count int
+		if err := db.QueryRow(`SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = ?`, table).Scan(&count); err != nil {
+			t.Fatalf("inspect %s: %v", table, err)
+		}
+		if count != 0 {
+			t.Errorf("SQLite schema created cluster table %q", table)
+		}
+	}
+}
+
+func TestClusterSchemaUsesRemotePrefixesAndSkipsSingleInstanceDrivers(t *testing.T) {
+	physicalTables := map[string]string{
+		"nodes":               "srv_nodes",
+		"cluster_join_tokens": "srv_cluster_join_tokens",
+		"srv_cluster_state":   "srv_cluster_state",
+		"outbox":              "srv_outbox",
+		"replica_acks":        "srv_replica_acks",
+		"config":              "srv_config",
+		"config_meta":         "srv_config_meta",
+		"srv_secrets":         "srv_secrets",
+	}
+	for table, expected := range physicalTables {
+		_, query := (&DB{Driver: "pgx"}).routeSQL("CREATE TABLE IF NOT EXISTS " + table + " (id TEXT)")
+		if !strings.Contains(query, "CREATE TABLE IF NOT EXISTS "+expected+" ") {
+			t.Errorf("remote table %q mapped to %q, want %q", table, query, expected)
+		}
+	}
+	for remoteName, requiredColumns := range map[string][]string{
+		"srv_config":      {"key VARCHAR(255) PRIMARY KEY", "revision BIGINT", "updated_by VARCHAR(255)", "updated_at TIMESTAMP"},
+		"srv_config_meta": {"id INTEGER PRIMARY KEY CHECK (id = 1)", "version BIGINT", "updated_at TIMESTAMP"},
+		"srv_secrets":     {"key VARCHAR(255) PRIMARY KEY", "value_enc TEXT NOT NULL", "version BIGINT", "updated_by VARCHAR(255) NOT NULL"},
+	} {
+		found := false
+		for _, statement := range schemaStatements {
+			if statement.name != "cluster remote schema" {
+				continue
+			}
+			_, query := (&DB{Driver: "pgx"}).routeSQL(statement.sql)
+			if !strings.Contains(query, "CREATE TABLE IF NOT EXISTS "+remoteName+" ") {
+				continue
+			}
+			found = true
+			for _, column := range requiredColumns {
+				if !strings.Contains(query, column) {
+					t.Errorf("remote schema %s is missing %q: %s", remoteName, column, query)
+				}
+			}
+		}
+		if !found {
+			t.Errorf("no remote schema statement creates %s", remoteName)
+		}
+	}
+	for _, driver := range []string{"pgx", "mysql"} {
+		db := &DB{Driver: driver}
+		for _, statement := range schemaStatements {
+			if statement.name != "cluster remote schema" {
+				continue
+			}
+			_, query := db.routeSQL(db.adaptSQL(statement.sql))
+			for _, table := range []string{"nodes", "cluster_join_tokens", "config", "config_meta"} {
+				if strings.Contains(query, "CREATE TABLE IF NOT EXISTS "+table+" ") {
+					t.Errorf("%s cluster schema retained an unprefixed table: %s", driver, query)
+				}
+			}
+		}
+	}
+	for _, driver := range []string{"sqlite", "libsql"} {
+		db := &DB{Driver: driver}
+		for _, statement := range schemaStatements {
+			if statement.name != "cluster remote schema" {
+				continue
+			}
+			if err := db.applySchemaStatement(statement); err != nil {
+				t.Errorf("%s applied %s schema: %v", driver, statement.name, err)
+			}
+		}
+	}
+}
+
 func TestClusterNodeCRUD(t *testing.T) {
 	db := newFullTestDB(t)
+	createLegacyClusterTables(t, db)
 
 	node := newTestClusterNode("001", false)
 	if err := db.CreateClusterNode(node); err != nil {
@@ -2377,8 +3559,44 @@ func TestClusterNodeCRUD(t *testing.T) {
 	}
 }
 
+func TestClusterStateUsesPortableCompositeKey(t *testing.T) {
+	db := newFullTestDB(t)
+	createLegacyClusterTables(t, db)
+	ctx := context.Background()
+	global := ClusterState{Key: "cluster.name", Value: []byte(`"Production"`)}
+	if err := db.SetClusterState(ctx, global); err != nil {
+		t.Fatalf("SetClusterState(global): %v", err)
+	}
+	global.Value = []byte(`"Staging"`)
+	if err := db.SetClusterState(ctx, global); err != nil {
+		t.Fatalf("update global state: %v", err)
+	}
+	local := ClusterState{Key: "node.status", NodeID: "node-a", Value: []byte(`{"status":"healthy"}`)}
+	if err := db.SetClusterState(ctx, local); err != nil {
+		t.Fatalf("SetClusterState(node): %v", err)
+	}
+	gotGlobal, err := db.GetClusterState(global.Key, "")
+	if err != nil || string(gotGlobal.Value) != `"Staging"` {
+		t.Fatalf("global state = %#v, %v", gotGlobal, err)
+	}
+	gotLocal, err := db.GetClusterState(local.Key, local.NodeID)
+	if err != nil || string(gotLocal.Value) != `{"status":"healthy"}` {
+		t.Fatalf("node state = %#v, %v", gotLocal, err)
+	}
+	if _, err := db.GetClusterState(global.Key, local.NodeID); !errors.Is(err, sql.ErrNoRows) {
+		t.Fatalf("node-scoped lookup error = %v, want sql.ErrNoRows", err)
+	}
+	if _, err := db.ListClusterState(local.NodeID); err != nil {
+		t.Fatalf("ListClusterState: %v", err)
+	}
+	if err := db.SetClusterState(ctx, ClusterState{Key: "invalid", Value: []byte("not-json")}); err == nil {
+		t.Fatal("SetClusterState accepted invalid JSON")
+	}
+}
+
 func TestListClusterNodes(t *testing.T) {
 	db := newFullTestDB(t)
+	createLegacyClusterTables(t, db)
 
 	primary := newTestClusterNode("p01", true)
 	secondary1 := newTestClusterNode("s01", false)
@@ -2408,6 +3626,7 @@ func TestListClusterNodes(t *testing.T) {
 
 func TestGetPrimaryNode(t *testing.T) {
 	db := newFullTestDB(t)
+	createLegacyClusterTables(t, db)
 
 	primary := newTestClusterNode("pn01", true)
 	if err := db.CreateClusterNode(primary); err != nil {
@@ -2599,9 +3818,149 @@ func TestConnect_SQLiteFileInTmpDir(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Connect(sqlite, file path) returned error: %v", err)
 	}
-	defer db.Close()
+	defer func() { _ = db.Close() }()
 	if db.Driver != "sqlite" {
 		t.Errorf("Driver = %q, want sqlite", db.Driver)
+	}
+}
+
+func TestResolveSQLitePath(t *testing.T) {
+	dbDir := t.TempDir()
+	want := filepath.Join(dbDir, "nested", "server db.sqlite")
+	tests := []struct {
+		name    string
+		input   string
+		want    string
+		wantErr bool
+	}{
+		{name: "relative under database directory", input: "nested/server db.sqlite", want: want},
+		{name: "file URL decodes escaped path", input: "file://" + strings.ReplaceAll(want, " ", "%20"), want: want},
+		{name: "query refused", input: "file:///tmp/server.db?mode=ro", wantErr: true},
+		{name: "empty query refused", input: "file:///tmp/server.db?", wantErr: true},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			got, err := resolveSQLitePath(test.input, dbDir)
+			if test.wantErr {
+				if err == nil || !strings.Contains(err.Error(), "database.url") {
+					t.Fatalf("resolveSQLitePath error = %v, want database.url query error", err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("resolveSQLitePath: %v", err)
+			}
+			if got != test.want {
+				t.Fatalf("resolved path = %q, want %q", got, test.want)
+			}
+		})
+	}
+}
+
+func TestConnect_SQLiteFileURLAndAbsolutePathShareDatabase(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "server db.sqlite")
+	urlPath := "file://" + strings.ReplaceAll(path, " ", "%20")
+	first, err := ConnectWithDBDir("sqlite", urlPath, dir, "", filepath.Join(dir, "backup"))
+	if err != nil {
+		t.Fatalf("connect with file URL: %v", err)
+	}
+	if err := first.EnsureSchema(); err != nil {
+		t.Fatalf("ensure schema: %v", err)
+	}
+	if err := first.SetSetting("sqlite_path_equivalence", "shared"); err != nil {
+		t.Fatalf("write through file URL: %v", err)
+	}
+	if err := first.Close(); err != nil {
+		t.Fatalf("close URL database: %v", err)
+	}
+	second, err := ConnectWithDBDir("sqlite", path, dir)
+	if err != nil {
+		t.Fatalf("connect with absolute path: %v", err)
+	}
+	defer func() { _ = second.Close() }()
+	value, err := second.GetSetting("sqlite_path_equivalence")
+	if err != nil {
+		t.Fatalf("read through absolute path: %v", err)
+	}
+	if value != "shared" {
+		t.Fatalf("setting = %q, want shared", value)
+	}
+}
+
+func TestSQLiteWriteFailureLeavesConnectionReusable(t *testing.T) {
+	db := newTestDB(t)
+	ctx := context.Background()
+	if err := db.Write(ctx, func(*sql.Tx) error { return errors.New("callback failure") }); err == nil {
+		t.Fatal("Write callback error = nil, want failure")
+	}
+	if err := db.Write(ctx, func(tx *sql.Tx) error {
+		if _, err := tx.Exec(`CREATE TABLE IF NOT EXISTS tx_parent (id INTEGER PRIMARY KEY)`); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(`CREATE TABLE IF NOT EXISTS tx_child (parent_id INTEGER, FOREIGN KEY(parent_id) REFERENCES tx_parent(id) DEFERRABLE INITIALLY DEFERRED)`); err != nil {
+			return err
+		}
+		_, err := tx.Exec(`INSERT INTO tx_child(parent_id) VALUES (99)`)
+		return err
+	}); err == nil {
+		t.Fatal("Write with deferred foreign-key violation committed")
+	}
+	panicked := false
+	var panicWriteErr error
+	func() {
+		defer func() { panicked = recover() != nil }()
+		panicWriteErr = db.Write(ctx, func(*sql.Tx) error { panic("callback panic") })
+	}()
+	if !panicked {
+		t.Fatalf("Write callback did not propagate panic; error = %v", panicWriteErr)
+	}
+	if err := db.Write(ctx, func(tx *sql.Tx) error {
+		_, err := tx.Exec(`INSERT INTO settings(key, value) VALUES (?, ?)`, "transaction_recovered", "yes")
+		return err
+	}); err != nil {
+		t.Fatalf("next write after failures: %v", err)
+	}
+}
+
+func TestAdoptLegacySQLiteDatabasePreservesOriginalAndCopiesRows(t *testing.T) {
+	dir := t.TempDir()
+	legacyPath := filepath.Join(dir, "cassocial.db")
+	legacy, err := sql.Open("sqlite", legacyPath)
+	if err != nil {
+		t.Fatalf("open legacy database: %v", err)
+	}
+	if _, err := legacy.Exec("CREATE TABLE preserved (value TEXT NOT NULL)"); err != nil {
+		t.Fatalf("create legacy table: %v", err)
+	}
+	if _, err := legacy.Exec("INSERT INTO preserved (value) VALUES (?)", "kept"); err != nil {
+		t.Fatalf("insert legacy row: %v", err)
+	}
+	if err := legacy.Close(); err != nil {
+		t.Fatalf("close legacy database: %v", err)
+	}
+
+	serverPath := filepath.Join(dir, "server.db")
+	if err := adoptLegacySQLiteDatabase(serverPath); err != nil {
+		t.Fatalf("adopt legacy database: %v", err)
+	}
+	if _, err := os.Stat(legacyPath); err != nil {
+		t.Fatalf("legacy recovery copy was not preserved: %v", err)
+	}
+	serverDB, err := sql.Open("sqlite", serverPath)
+	if err != nil {
+		t.Fatalf("open adopted database: %v", err)
+	}
+	defer func() { _ = serverDB.Close() }()
+	var value string
+	if err := serverDB.QueryRow("SELECT value FROM preserved").Scan(&value); err != nil {
+		t.Fatalf("read adopted row: %v", err)
+	}
+	if value != "kept" {
+		t.Fatalf("adopted value = %q, want kept", value)
+	}
+	if err := adoptLegacySQLiteDatabase(serverPath); err != nil {
+		t.Fatalf("second adoption should be a no-op: %v", err)
 	}
 }
 
@@ -2623,27 +3982,54 @@ func TestConnect_SQLiteMkdirAllError(t *testing.T) {
 }
 
 // ---------------------------------------------------------------------------
-// RunMigrations – idempotency
+// EnsureSchema – idempotency
 // ---------------------------------------------------------------------------
 
-func TestRunMigrations_Idempotent(t *testing.T) {
+func TestEnsureSchema_Idempotent(t *testing.T) {
 	db, err := Connect("sqlite", ":memory:")
 	if err != nil {
 		t.Fatalf("Connect: %v", err)
 	}
-	defer db.Close()
+	setTestPremigrationBackupDir(t, db)
+	defer func() { _ = db.Close() }()
 
 	// First run.
-	if err := db.RunMigrations(); err != nil {
-		t.Fatalf("RunMigrations (first): %v", err)
+	if err := db.EnsureSchema(); err != nil {
+		t.Fatalf("EnsureSchema (first): %v", err)
 	}
-	// Second run – "already applied" log path; must not return an error.
-	if err := db.RunMigrations(); err != nil {
-		t.Fatalf("RunMigrations (second/idempotent): %v", err)
+	// Repeated startup schema initialization must remain safe.
+	if err := db.EnsureSchema(); err != nil {
+		t.Fatalf("EnsureSchema (second/idempotent): %v", err)
 	}
 }
 
-func TestRunMigrations_AdaptSQL_Pgx(t *testing.T) {
+func TestEnsureSchemaPreservesExistingRows(t *testing.T) {
+	db, err := Connect("sqlite", ":memory:")
+	if err != nil {
+		t.Fatalf("Connect: %v", err)
+	}
+	setTestPremigrationBackupDir(t, db)
+	defer func() { _ = db.Close() }()
+	if err := db.EnsureSchema(); err != nil {
+		t.Fatalf("EnsureSchema: %v", err)
+	}
+	preserved := &User{Username: "preserved", Email: "preserved@cassocial.invalid", PasswordHash: "hash", Role: "user", Status: "active"}
+	if err := db.CreateUser(preserved); err != nil {
+		t.Fatalf("create fixture user: %v", err)
+	}
+	if err := db.EnsureSchema(); err != nil {
+		t.Fatalf("EnsureSchema second run: %v", err)
+	}
+	user, err := db.GetUserByID(preserved.ID)
+	if err != nil {
+		t.Fatalf("GetUserByID after second schema run: %v", err)
+	}
+	if user.Username != "preserved" || user.Email != "preserved@cassocial.invalid" {
+		t.Fatalf("existing user changed after schema run: %#v", user)
+	}
+}
+
+func TestEnsureSchema_AdaptSQL_Pgx(t *testing.T) {
 	// Exercise adaptSQL pgx branch: use a sqlite connection but pgx driver label.
 	// The SQL after pgx substitution won't be valid SQLite, so Exec will fail,
 	// but all adaptSQL pgx-path lines will be covered.
@@ -2651,25 +4037,44 @@ func TestRunMigrations_AdaptSQL_Pgx(t *testing.T) {
 	if err != nil {
 		t.Fatalf("sql.Open: %v", err)
 	}
-	defer raw.Close()
-	db := &DB{DB: raw, Driver: "pgx"}
-	// RunMigrations reads the embedded FS (always succeeds), adapts SQL for pgx,
-	// then exec fails gracefully (logged, no error returned).
-	if err := db.RunMigrations(); err != nil {
-		t.Fatalf("RunMigrations pgx: unexpected error: %v", err)
+	defer func() { _ = raw.Close() }()
+	db := &DB{writeDB: raw, Driver: "pgx"}
+	// The PostgreSQL adaptations cannot run against a SQLite connection.
+	if err := db.EnsureSchema(); err != nil {
+		t.Logf("EnsureSchema pgx correctly rejected a mismatched driver: %v", err)
+	} else {
+		t.Fatal("EnsureSchema pgx accepted a SQLite connection")
 	}
 }
 
-func TestRunMigrations_AdaptSQL_MySQL(t *testing.T) {
+func TestEnsureSchema_AdaptSQL_MySQL(t *testing.T) {
 	// Exercise adaptSQL mysql branch: same approach as pgx above.
 	raw, err := sql.Open("sqlite", ":memory:")
 	if err != nil {
 		t.Fatalf("sql.Open: %v", err)
 	}
-	defer raw.Close()
-	db := &DB{DB: raw, Driver: "mysql"}
-	if err := db.RunMigrations(); err != nil {
-		t.Fatalf("RunMigrations mysql: unexpected error: %v", err)
+	defer func() { _ = raw.Close() }()
+	db := &DB{writeDB: raw, Driver: "mysql"}
+	if err := db.EnsureSchema(); err != nil {
+		t.Logf("EnsureSchema mysql correctly rejected a mismatched driver: %v", err)
+	} else {
+		t.Fatal("EnsureSchema mysql accepted a SQLite connection")
+	}
+}
+
+func TestAdaptSQLKeepsDefaultInsertsIdempotent(t *testing.T) {
+	postgres := (&DB{Driver: "pgx"}).adaptSQL(`-- Default settings
+INSERT OR IGNORE INTO settings (key, value) VALUES ('site_name', 'Cassocial')`)
+	if !strings.HasSuffix(postgres, "ON CONFLICT DO NOTHING") || strings.Contains(postgres, "INSERT ON CONFLICT") {
+		t.Fatalf("PostgreSQL default insert = %q, want INSERT ... ON CONFLICT DO NOTHING", postgres)
+	}
+	postgresAlter := (&DB{Driver: "pgx"}).adaptSQL("ALTER TABLE users ADD COLUMN status TEXT")
+	if !strings.Contains(postgresAlter, "ADD COLUMN IF NOT EXISTS") {
+		t.Fatalf("PostgreSQL schema update = %q, want idempotent ADD COLUMN", postgresAlter)
+	}
+	mysqlIndex := (&DB{Driver: "mysql"}).adaptSQL("CREATE INDEX IF NOT EXISTS idx_users_email ON users(email)")
+	if strings.Contains(mysqlIndex, "IF NOT EXISTS") {
+		t.Fatalf("MySQL index statement = %q, want existence check outside SQL", mysqlIndex)
 	}
 }
 
@@ -2695,7 +4100,10 @@ func TestGetDataDirectory_PortableMode(t *testing.T) {
 		t.Fatalf("Mkdir data: %v", err)
 	}
 
-	got := getDataDirectory()
+	got, err := getDataDirectory()
+	if err != nil {
+		t.Fatalf("getDataDirectory: %v", err)
+	}
 	if got != "./data" {
 		t.Errorf("getDataDirectory() in portable mode = %q, want ./data", got)
 	}
@@ -2714,9 +4122,9 @@ func TestSetSetting_PgxPlaceholder(t *testing.T) {
 	if err != nil {
 		t.Fatalf("sql.Open: %v", err)
 	}
-	defer raw.Close()
+	defer func() { _ = raw.Close() }()
 
-	db := &DB{DB: raw, Driver: "pgx"}
+	db := &DB{writeDB: raw, Driver: "pgx"}
 
 	// Create the settings table manually so we can attempt the exec.
 	if _, err := db.Exec(`CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT, updated_at TEXT)`); err != nil {
@@ -2738,9 +4146,9 @@ func TestSetSetting_MySQLDriver(t *testing.T) {
 	if err != nil {
 		t.Fatalf("sql.Open: %v", err)
 	}
-	defer raw.Close()
+	defer func() { _ = raw.Close() }()
 
-	db := &DB{DB: raw, Driver: "mysql"}
+	db := &DB{writeDB: raw, Driver: "mysql"}
 
 	if _, err := db.Exec(`CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT, updated_at TEXT)`); err != nil {
 		t.Fatalf("CREATE TABLE settings: %v", err)
@@ -2761,9 +4169,9 @@ func TestGetAllSettings_QueryError(t *testing.T) {
 	if err != nil {
 		t.Fatalf("sql.Open: %v", err)
 	}
-	db := &DB{DB: raw, Driver: "sqlite"}
+	db := &DB{writeDB: raw, Driver: "sqlite"}
 	// Close the underlying connection before querying.
-	raw.Close()
+	_ = raw.Close()
 
 	_, err = db.GetAllSettings()
 	if err == nil {
@@ -2777,8 +4185,8 @@ func TestGetAllSettings_ScanError(t *testing.T) {
 	if err != nil {
 		t.Fatalf("sql.Open: %v", err)
 	}
-	defer raw.Close()
-	db := &DB{DB: raw, Driver: "sqlite"}
+	defer func() { _ = raw.Close() }()
+	db := &DB{writeDB: raw, Driver: "sqlite"}
 
 	if _, err := db.Exec(`CREATE TABLE settings (key TEXT)`); err != nil {
 		t.Fatalf("CREATE TABLE: %v", err)
@@ -2802,8 +4210,8 @@ func TestListUsers_QueryError(t *testing.T) {
 	if err != nil {
 		t.Fatalf("sql.Open: %v", err)
 	}
-	db := &DB{DB: raw, Driver: "sqlite"}
-	raw.Close()
+	db := &DB{writeDB: raw, Driver: "sqlite"}
+	_ = raw.Close()
 
 	_, err = db.ListUsers(10, 0)
 	if err == nil {
@@ -2818,8 +4226,8 @@ func TestListUsers_ScanError(t *testing.T) {
 	if err != nil {
 		t.Fatalf("sql.Open: %v", err)
 	}
-	defer raw.Close()
-	db := &DB{DB: raw, Driver: "sqlite"}
+	defer func() { _ = raw.Close() }()
+	db := &DB{writeDB: raw, Driver: "sqlite"}
 
 	// Full schema matching the SELECT column list in ListUsers.
 	if _, err := db.Exec(`CREATE TABLE users (
@@ -2882,8 +4290,8 @@ func TestListServerAdmins_QueryError(t *testing.T) {
 	if err != nil {
 		t.Fatalf("sql.Open: %v", err)
 	}
-	db := &DB{DB: raw, Driver: "sqlite"}
-	raw.Close()
+	db := &DB{writeDB: raw, Driver: "sqlite"}
+	_ = raw.Close()
 
 	_, err = db.ListServerAdmins()
 	if err == nil {
@@ -2896,8 +4304,8 @@ func TestListServerAdmins_ScanError(t *testing.T) {
 	if err != nil {
 		t.Fatalf("sql.Open: %v", err)
 	}
-	defer raw.Close()
-	db := &DB{DB: raw, Driver: "sqlite"}
+	defer func() { _ = raw.Close() }()
+	db := &DB{writeDB: raw, Driver: "sqlite"}
 
 	// Full schema matching the SELECT in ListServerAdmins.
 	if _, err := db.Exec(`CREATE TABLE server_admins (
@@ -2927,8 +4335,8 @@ func TestGetProfilesByUserID_QueryError(t *testing.T) {
 	if err != nil {
 		t.Fatalf("sql.Open: %v", err)
 	}
-	db := &DB{DB: raw, Driver: "sqlite"}
-	raw.Close()
+	db := &DB{writeDB: raw, Driver: "sqlite"}
+	_ = raw.Close()
 
 	_, err = db.GetProfilesByUserID("any-user")
 	if err == nil {
@@ -2941,22 +4349,21 @@ func TestGetProfilesByUserID_ScanError(t *testing.T) {
 	if err != nil {
 		t.Fatalf("sql.Open: %v", err)
 	}
-	defer raw.Close()
-	db := &DB{DB: raw, Driver: "sqlite"}
+	defer func() { _ = raw.Close() }()
+	db := &DB{writeDB: raw, Driver: "sqlite"}
 
 	// Full schema matching the SELECT in GetProfilesByUserID.
 	if _, err := db.Exec(`CREATE TABLE profiles (
 		id TEXT, user_id TEXT, slug TEXT, display_name TEXT, bio TEXT,
 		avatar_url TEXT, header_image_url TEXT, theme_id TEXT, custom_css TEXT,
-		show_usernames INTEGER, is_public INTEGER, password_protected INTEGER,
-		protection_password TEXT, custom_domain TEXT, domain_verified INTEGER,
+		show_usernames INTEGER, is_public INTEGER, custom_domain TEXT, domain_verified INTEGER,
 		analytics_enabled INTEGER, meta_title TEXT, meta_description TEXT,
 		og_image_url TEXT, view_count INTEGER, qr_code_enabled INTEGER,
 		created_at TEXT, updated_at TEXT
 	)`); err != nil {
 		t.Fatalf("CREATE TABLE: %v", err)
 	}
-	if _, err := db.Exec(`INSERT INTO profiles VALUES ('p1','u1','slug','','','','','','',0,1,0,'','',0,0,'','','',0,0,'NOT_A_DATE','NOT_A_DATE')`); err != nil {
+	if _, err := db.Exec(`INSERT INTO profiles VALUES ('p1','u1','slug','','','','','','',0,1,'',0,0,'','','',0,0,'NOT_A_DATE','NOT_A_DATE')`); err != nil {
 		t.Fatalf("INSERT: %v", err)
 	}
 
@@ -2971,8 +4378,8 @@ func TestListServices_QueryError(t *testing.T) {
 	if err != nil {
 		t.Fatalf("sql.Open: %v", err)
 	}
-	db := &DB{DB: raw, Driver: "sqlite"}
-	raw.Close()
+	db := &DB{writeDB: raw, Driver: "sqlite"}
+	_ = raw.Close()
 
 	_, err = db.ListServices("", 10, 0)
 	if err == nil {
@@ -2983,8 +4390,8 @@ func TestListServices_QueryError(t *testing.T) {
 	if err2 != nil {
 		t.Fatalf("sql.Open: %v", err2)
 	}
-	db2 := &DB{DB: raw2, Driver: "sqlite"}
-	raw2.Close()
+	db2 := &DB{writeDB: raw2, Driver: "sqlite"}
+	_ = raw2.Close()
 
 	_, err = db2.ListServices("social", 10, 0)
 	if err == nil {
@@ -2997,8 +4404,8 @@ func TestListServices_ScanError(t *testing.T) {
 	if err != nil {
 		t.Fatalf("sql.Open: %v", err)
 	}
-	defer raw.Close()
-	db := &DB{DB: raw, Driver: "sqlite"}
+	defer func() { _ = raw.Close() }()
+	db := &DB{writeDB: raw, Driver: "sqlite"}
 
 	// Full schema matching the SELECT in ListServices.
 	if _, err := db.Exec(`CREATE TABLE services (
@@ -3025,8 +4432,8 @@ func TestSearchServices_QueryError(t *testing.T) {
 	if err != nil {
 		t.Fatalf("sql.Open: %v", err)
 	}
-	db := &DB{DB: raw, Driver: "sqlite"}
-	raw.Close()
+	db := &DB{writeDB: raw, Driver: "sqlite"}
+	_ = raw.Close()
 
 	_, err = db.SearchServices("twitter", 10)
 	if err == nil {
@@ -3039,8 +4446,8 @@ func TestSearchServices_ScanError(t *testing.T) {
 	if err != nil {
 		t.Fatalf("sql.Open: %v", err)
 	}
-	defer raw.Close()
-	db := &DB{DB: raw, Driver: "sqlite"}
+	defer func() { _ = raw.Close() }()
+	db := &DB{writeDB: raw, Driver: "sqlite"}
 
 	if _, err := db.Exec(`CREATE TABLE services (
 		id TEXT, name TEXT, category TEXT, icon_url TEXT, icon_svg TEXT,
@@ -3066,8 +4473,8 @@ func TestGetLinksByProfileID_QueryError(t *testing.T) {
 	if err != nil {
 		t.Fatalf("sql.Open: %v", err)
 	}
-	db := &DB{DB: raw, Driver: "sqlite"}
-	raw.Close()
+	db := &DB{writeDB: raw, Driver: "sqlite"}
+	_ = raw.Close()
 
 	_, err = db.GetLinksByProfileID("any-profile")
 	if err == nil {
@@ -3080,8 +4487,8 @@ func TestGetLinksByProfileID_ScanError(t *testing.T) {
 	if err != nil {
 		t.Fatalf("sql.Open: %v", err)
 	}
-	defer raw.Close()
-	db := &DB{DB: raw, Driver: "sqlite"}
+	defer func() { _ = raw.Close() }()
+	db := &DB{writeDB: raw, Driver: "sqlite"}
 
 	if _, err := db.Exec(`CREATE TABLE links (
 		id TEXT, profile_id TEXT, service_id TEXT, title TEXT, username TEXT,
@@ -3106,8 +4513,8 @@ func TestReorderLinks_TxBeginError(t *testing.T) {
 	if err != nil {
 		t.Fatalf("sql.Open: %v", err)
 	}
-	db := &DB{DB: raw, Driver: "sqlite"}
-	raw.Close()
+	db := &DB{writeDB: raw, Driver: "sqlite"}
+	_ = raw.Close()
 
 	err = db.ReorderLinks("any-profile", []string{"link-1", "link-2"})
 	if err == nil {
@@ -3121,8 +4528,8 @@ func TestReorderLinks_ExecError(t *testing.T) {
 	if err != nil {
 		t.Fatalf("sql.Open: %v", err)
 	}
-	defer raw.Close()
-	db := &DB{DB: raw, Driver: "sqlite"}
+	defer func() { _ = raw.Close() }()
+	db := &DB{writeDB: raw, Driver: "sqlite"}
 	// Do NOT create a links table, so the UPDATE inside the transaction fails.
 
 	err = db.ReorderLinks("any-profile", []string{"link-1"})
@@ -3136,8 +4543,8 @@ func TestGetFooterItemsByProfileID_QueryError(t *testing.T) {
 	if err != nil {
 		t.Fatalf("sql.Open: %v", err)
 	}
-	db := &DB{DB: raw, Driver: "sqlite"}
-	raw.Close()
+	db := &DB{writeDB: raw, Driver: "sqlite"}
+	_ = raw.Close()
 
 	_, err = db.GetFooterItemsByProfileID("any-profile")
 	if err == nil {
@@ -3150,8 +4557,8 @@ func TestGetFooterItemsByProfileID_ScanError(t *testing.T) {
 	if err != nil {
 		t.Fatalf("sql.Open: %v", err)
 	}
-	defer raw.Close()
-	db := &DB{DB: raw, Driver: "sqlite"}
+	defer func() { _ = raw.Close() }()
+	db := &DB{writeDB: raw, Driver: "sqlite"}
 
 	if _, err := db.Exec(`CREATE TABLE footer_items (
 		id TEXT, profile_id TEXT, item_type TEXT, content TEXT,
@@ -3174,8 +4581,8 @@ func TestGetShortlinksByProfileID_QueryError(t *testing.T) {
 	if err != nil {
 		t.Fatalf("sql.Open: %v", err)
 	}
-	db := &DB{DB: raw, Driver: "sqlite"}
-	raw.Close()
+	db := &DB{writeDB: raw, Driver: "sqlite"}
+	_ = raw.Close()
 
 	_, err = db.GetShortlinksByProfileID("any-profile")
 	if err == nil {
@@ -3188,8 +4595,8 @@ func TestGetShortlinksByProfileID_ScanError(t *testing.T) {
 	if err != nil {
 		t.Fatalf("sql.Open: %v", err)
 	}
-	defer raw.Close()
-	db := &DB{DB: raw, Driver: "sqlite"}
+	defer func() { _ = raw.Close() }()
+	db := &DB{writeDB: raw, Driver: "sqlite"}
 
 	// GetShortlinksByProfileID scans: id, short_code, target_url, profile_id,
 	// title, click_count, expires_at (*time.Time), created_at (time.Time).
@@ -3214,8 +4621,8 @@ func TestGetProfileAnalytics_QueryError(t *testing.T) {
 	if err != nil {
 		t.Fatalf("sql.Open: %v", err)
 	}
-	db := &DB{DB: raw, Driver: "sqlite"}
-	raw.Close()
+	db := &DB{writeDB: raw, Driver: "sqlite"}
+	_ = raw.Close()
 
 	_, err = db.GetProfileAnalytics("any-profile", 30)
 	if err == nil {
@@ -3230,8 +4637,8 @@ func TestGetProfileAnalytics_SecondQueryError(t *testing.T) {
 	if err != nil {
 		t.Fatalf("sql.Open: %v", err)
 	}
-	defer raw.Close()
-	db := &DB{DB: raw, Driver: "sqlite"}
+	defer func() { _ = raw.Close() }()
+	db := &DB{writeDB: raw, Driver: "sqlite"}
 
 	if _, err := db.Exec(`CREATE TABLE profile_views (profile_id TEXT, viewer_ip TEXT, timestamp TEXT)`); err != nil {
 		t.Fatalf("CREATE TABLE profile_views: %v", err)
@@ -3249,8 +4656,8 @@ func TestGetTopLinks_QueryError(t *testing.T) {
 	if err != nil {
 		t.Fatalf("sql.Open: %v", err)
 	}
-	db := &DB{DB: raw, Driver: "sqlite"}
-	raw.Close()
+	db := &DB{writeDB: raw, Driver: "sqlite"}
+	_ = raw.Close()
 
 	_, err = db.GetTopLinks("any-profile", 10)
 	if err == nil {
@@ -3265,8 +4672,8 @@ func TestGetTopLinks_ScanError(t *testing.T) {
 	if err != nil {
 		t.Fatalf("sql.Open: %v", err)
 	}
-	defer raw.Close()
-	db := &DB{DB: raw, Driver: "sqlite"}
+	defer func() { _ = raw.Close() }()
+	db := &DB{writeDB: raw, Driver: "sqlite"}
 
 	if _, err := db.Exec(`CREATE TABLE links (id TEXT, profile_id TEXT)`); err != nil {
 		t.Fatalf("CREATE TABLE links: %v", err)
@@ -3293,8 +4700,8 @@ func TestGetTopReferrers_QueryError(t *testing.T) {
 	if err != nil {
 		t.Fatalf("sql.Open: %v", err)
 	}
-	db := &DB{DB: raw, Driver: "sqlite"}
-	raw.Close()
+	db := &DB{writeDB: raw, Driver: "sqlite"}
+	_ = raw.Close()
 
 	_, err = db.GetTopReferrers("any-profile", 10)
 	if err == nil {
@@ -3307,8 +4714,8 @@ func TestGetTopReferrers_ScanError(t *testing.T) {
 	if err != nil {
 		t.Fatalf("sql.Open: %v", err)
 	}
-	defer raw.Close()
-	db := &DB{DB: raw, Driver: "sqlite"}
+	defer func() { _ = raw.Close() }()
+	db := &DB{writeDB: raw, Driver: "sqlite"}
 
 	// profile_views with only profile_id, referrer columns (missing count → scan expects 2)
 	if _, err := db.Exec(`CREATE TABLE profile_views (profile_id TEXT, referrer TEXT)`); err != nil {
@@ -3329,8 +4736,8 @@ func TestListClusterNodes_QueryError(t *testing.T) {
 	if err != nil {
 		t.Fatalf("sql.Open: %v", err)
 	}
-	db := &DB{DB: raw, Driver: "sqlite"}
-	raw.Close()
+	db := &DB{writeDB: raw, Driver: "sqlite"}
+	_ = raw.Close()
 
 	_, err = db.ListClusterNodes()
 	if err == nil {
@@ -3343,8 +4750,8 @@ func TestListClusterNodes_ScanError(t *testing.T) {
 	if err != nil {
 		t.Fatalf("sql.Open: %v", err)
 	}
-	defer raw.Close()
-	db := &DB{DB: raw, Driver: "sqlite"}
+	defer func() { _ = raw.Close() }()
+	db := &DB{writeDB: raw, Driver: "sqlite"}
 
 	// Full schema — matching the SELECT columns — but with invalid timestamps so
 	// Scan into *time.Time returns an error inside rows.Next().
@@ -3366,6 +4773,7 @@ func TestListClusterNodes_ScanError(t *testing.T) {
 
 func TestGetPrimaryNode_NoneExists(t *testing.T) {
 	db := newFullTestDB(t)
+	createLegacyClusterTables(t, db)
 
 	// No cluster nodes inserted; GetPrimaryNode should return an error.
 	_, err := db.GetPrimaryNode()
@@ -3379,8 +4787,8 @@ func TestGetProfileTags_QueryError(t *testing.T) {
 	if err != nil {
 		t.Fatalf("sql.Open: %v", err)
 	}
-	db := &DB{DB: raw, Driver: "sqlite"}
-	raw.Close()
+	db := &DB{writeDB: raw, Driver: "sqlite"}
+	_ = raw.Close()
 
 	_, err = db.GetProfileTags("any-profile")
 	if err == nil {
@@ -3395,8 +4803,8 @@ func TestGetProfileTags_ScanError(t *testing.T) {
 	if err != nil {
 		t.Fatalf("sql.Open: %v", err)
 	}
-	defer raw.Close()
-	db := &DB{DB: raw, Driver: "sqlite"}
+	defer func() { _ = raw.Close() }()
+	db := &DB{writeDB: raw, Driver: "sqlite"}
 
 	// Create profile_tags with two columns; we insert a BLOB so scan into
 	// *string may fail depending on driver.  Use a column type mismatch approach:
@@ -3425,8 +4833,8 @@ func TestSearchProfilesByTag_QueryError(t *testing.T) {
 	if err != nil {
 		t.Fatalf("sql.Open: %v", err)
 	}
-	db := &DB{DB: raw, Driver: "sqlite"}
-	raw.Close()
+	db := &DB{writeDB: raw, Driver: "sqlite"}
+	_ = raw.Close()
 
 	_, err = db.SearchProfilesByTag("golang", 10, 0)
 	if err == nil {
@@ -3439,16 +4847,15 @@ func TestSearchProfilesByTag_ScanError(t *testing.T) {
 	if err != nil {
 		t.Fatalf("sql.Open: %v", err)
 	}
-	defer raw.Close()
-	db := &DB{DB: raw, Driver: "sqlite"}
+	defer func() { _ = raw.Close() }()
+	db := &DB{writeDB: raw, Driver: "sqlite"}
 
-	// Full profiles schema matching the SELECT (23 columns), but with invalid
+	// Full profiles schema matching the SELECT, but with invalid
 	// timestamps so Scan into *time.Time fails inside rows.Next().
 	if _, err := db.Exec(`CREATE TABLE profiles (
 		id TEXT, user_id TEXT, slug TEXT, display_name TEXT, bio TEXT,
 		avatar_url TEXT, header_image_url TEXT, theme_id TEXT, custom_css TEXT,
-		show_usernames INTEGER, is_public INTEGER, password_protected INTEGER,
-		protection_password TEXT, custom_domain TEXT, domain_verified INTEGER,
+		show_usernames INTEGER, is_public INTEGER, custom_domain TEXT, domain_verified INTEGER,
 		analytics_enabled INTEGER, meta_title TEXT, meta_description TEXT,
 		og_image_url TEXT, view_count INTEGER, qr_code_enabled INTEGER,
 		created_at TEXT, updated_at TEXT
@@ -3459,7 +4866,7 @@ func TestSearchProfilesByTag_ScanError(t *testing.T) {
 		t.Fatalf("CREATE TABLE profile_tags: %v", err)
 	}
 	if _, err := db.Exec(`INSERT INTO profiles VALUES (
-		'p1','u1','slug1','Name','Bio','','','','',0,1,0,'','',0,0,'','','',0,0,'NOT_A_DATE','NOT_A_DATE'
+		'p1','u1','slug1','Name','Bio','','','','',0,1,'',0,0,'','','',0,0,'NOT_A_DATE','NOT_A_DATE'
 	)`); err != nil {
 		t.Fatalf("INSERT profiles: %v", err)
 	}
@@ -3482,8 +4889,8 @@ func TestGetLinkAnalytics_QueryError(t *testing.T) {
 	if err != nil {
 		t.Fatalf("sql.Open: %v", err)
 	}
-	db := &DB{DB: raw, Driver: "sqlite"}
-	raw.Close()
+	db := &DB{writeDB: raw, Driver: "sqlite"}
+	_ = raw.Close()
 
 	_, err = db.GetLinkAnalytics("any-link", 30)
 	if err == nil {
@@ -3507,7 +4914,10 @@ func TestGetDataDirectory_NonRoot(t *testing.T) {
 	tmpHome := t.TempDir()
 	t.Setenv("HOME", tmpHome)
 
-	dir := getDataDirectory()
+	dir, err := getDataDirectory()
+	if err != nil {
+		t.Fatalf("getDataDirectory: %v", err)
+	}
 	if dir == "" {
 		t.Error("getDataDirectory() returned empty string for non-root user")
 	}
@@ -3534,129 +4944,29 @@ func TestGetDataDirectory_Root(t *testing.T) {
 	}
 	t.Cleanup(func() { os.Chdir(origWD) }) //nolint:errcheck
 
-	dir := getDataDirectory()
+	dir, err := getDataDirectory()
+	if err != nil {
+		t.Fatalf("getDataDirectory: %v", err)
+	}
 	if dir != "/var/lib/cassocial" {
 		t.Errorf("getDataDirectory() root = %q, want /var/lib/cassocial", dir)
 	}
 }
 
 // ---------------------------------------------------------------------------
-// RunMigrations — closed-DB exec error path
+// EnsureSchema returns a database error instead of reporting false success.
 // ---------------------------------------------------------------------------
 
-// TestRunMigrations_ExecError confirms RunMigrations logs (does not return) when
-// Exec fails, because the implementation treats SQL errors as "already applied".
-func TestRunMigrations_ExecError(t *testing.T) {
+func TestEnsureSchema_ExecError(t *testing.T) {
 	raw, err := sql.Open("sqlite", ":memory:")
 	if err != nil {
 		t.Fatalf("sql.Open: %v", err)
 	}
-	db := &DB{DB: raw, Driver: "sqlite"}
-	raw.Close()
+	db := &DB{writeDB: raw, Driver: "sqlite"}
+	_ = raw.Close()
 
-	// With the connection closed every Exec will fail; RunMigrations logs the
-	// error and continues — it must not return an error itself.
-	if err := db.RunMigrations(); err != nil {
-		t.Errorf("RunMigrations on closed DB should not return error (errors are logged), got: %v", err)
+	// A closed database cannot initialize its schema.
+	if err := db.EnsureSchema(); err == nil {
+		t.Error("EnsureSchema on closed DB succeeded")
 	}
 }
-
-// ---------------------------------------------------------------------------
-// RunMigrations — injectable variable paths (non-.sql skip and ReadFile error)
-// ---------------------------------------------------------------------------
-
-// fakeDirEntry is a minimal fs.DirEntry for testing RunMigrations.
-type fakeDirEntry struct {
-	name  string
-	isDir bool
-}
-
-func (f fakeDirEntry) Name() string               { return f.name }
-func (f fakeDirEntry) IsDir() bool                { return f.isDir }
-func (f fakeDirEntry) Type() fs.FileMode          { return 0 }
-func (f fakeDirEntry) Info() (fs.FileInfo, error) { return nil, errors.New("not implemented") }
-
-// TestRunMigrations_NonSQLFileSkipped exercises the continue branch for non-.sql files
-// by injecting a ReadDir that returns a mix of .sql and non-.sql entries.
-func TestRunMigrations_NonSQLFileSkipped(t *testing.T) {
-	origDir := migrationsReadDir
-	origFile := migrationsReadFile
-	t.Cleanup(func() {
-		migrationsReadDir = origDir
-		migrationsReadFile = origFile
-	})
-
-	// Inject a ReadDir that includes a non-.sql file first, then a valid .sql file.
-	migrationsReadDir = func(_ string) ([]fs.DirEntry, error) {
-		return []fs.DirEntry{
-			fakeDirEntry{name: "README.txt"},
-			fakeDirEntry{name: "001_init.sql"},
-		}, nil
-	}
-	// The .sql file returns a no-op statement.
-	migrationsReadFile = func(name string) ([]byte, error) {
-		return []byte("SELECT 1;"), nil
-	}
-
-	db, err := Connect("sqlite", ":memory:")
-	if err != nil {
-		t.Fatalf("Connect: %v", err)
-	}
-	defer db.Close()
-
-	if err := db.RunMigrations(); err != nil {
-		t.Errorf("RunMigrations with mixed file types returned error: %v", err)
-	}
-}
-
-// TestRunMigrations_ReadFileError exercises the ReadFile error return path
-// by injecting a ReadFile that fails on the first .sql file.
-func TestRunMigrations_ReadFileError(t *testing.T) {
-	origDir := migrationsReadDir
-	origFile := migrationsReadFile
-	t.Cleanup(func() {
-		migrationsReadDir = origDir
-		migrationsReadFile = origFile
-	})
-
-	migrationsReadDir = func(_ string) ([]fs.DirEntry, error) {
-		return []fs.DirEntry{fakeDirEntry{name: "001_init.sql"}}, nil
-	}
-	migrationsReadFile = func(name string) ([]byte, error) {
-		return nil, errors.New("read error injected")
-	}
-
-	db, err := Connect("sqlite", ":memory:")
-	if err != nil {
-		t.Fatalf("Connect: %v", err)
-	}
-	defer db.Close()
-
-	err = db.RunMigrations()
-	if err == nil {
-		t.Error("RunMigrations should return error when ReadFile fails")
-	}
-}
-
-// TestRunMigrations_ReadDirError exercises the ReadDir error return path.
-func TestRunMigrations_ReadDirError(t *testing.T) {
-	origDir := migrationsReadDir
-	t.Cleanup(func() { migrationsReadDir = origDir })
-
-	migrationsReadDir = func(_ string) ([]fs.DirEntry, error) {
-		return nil, errors.New("readdir error injected")
-	}
-
-	db, err := Connect("sqlite", ":memory:")
-	if err != nil {
-		t.Fatalf("Connect: %v", err)
-	}
-	defer db.Close()
-
-	// ReadDir error is logged but not returned — RunMigrations returns nil.
-	if err := db.RunMigrations(); err != nil {
-		t.Errorf("RunMigrations ReadDir error should return nil (logged only), got: %v", err)
-	}
-}
-
-

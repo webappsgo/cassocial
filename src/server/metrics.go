@@ -93,49 +93,49 @@ func (m *Metrics) ServeMetrics(w http.ResponseWriter, r *http.Request) {
 	// Write Prometheus format
 	w.Header().Set("Content-Type", "text/plain; version=0.0.4")
 
-	fmt.Fprintf(w, "# HELP cassocial_uptime_seconds Application uptime in seconds\n")
-	fmt.Fprintf(w, "# TYPE cassocial_uptime_seconds gauge\n")
-	fmt.Fprintf(w, "cassocial_uptime_seconds %.2f\n\n", uptime)
+	_, _ = fmt.Fprintf(w, "# HELP cassocial_uptime_seconds Application uptime in seconds\n")
+	_, _ = fmt.Fprintf(w, "# TYPE cassocial_uptime_seconds gauge\n")
+	_, _ = fmt.Fprintf(w, "cassocial_uptime_seconds %.2f\n\n", uptime)
 
-	fmt.Fprintf(w, "# HELP cassocial_requests_total Total number of HTTP requests\n")
-	fmt.Fprintf(w, "# TYPE cassocial_requests_total counter\n")
-	fmt.Fprintf(w, "cassocial_requests_total %d\n\n", m.requestCount)
+	_, _ = fmt.Fprintf(w, "# HELP cassocial_requests_total Total number of HTTP requests\n")
+	_, _ = fmt.Fprintf(w, "# TYPE cassocial_requests_total counter\n")
+	_, _ = fmt.Fprintf(w, "cassocial_requests_total %d\n\n", m.requestCount)
 
-	fmt.Fprintf(w, "# HELP cassocial_errors_total Total number of errors\n")
-	fmt.Fprintf(w, "# TYPE cassocial_errors_total counter\n")
-	fmt.Fprintf(w, "cassocial_errors_total %d\n\n", m.errorCount)
+	_, _ = fmt.Fprintf(w, "# HELP cassocial_errors_total Total number of errors\n")
+	_, _ = fmt.Fprintf(w, "# TYPE cassocial_errors_total counter\n")
+	_, _ = fmt.Fprintf(w, "cassocial_errors_total %d\n\n", m.errorCount)
 
-	fmt.Fprintf(w, "# HELP cassocial_error_rate Error rate percentage\n")
-	fmt.Fprintf(w, "# TYPE cassocial_error_rate gauge\n")
-	fmt.Fprintf(w, "cassocial_error_rate %.2f\n\n", errorRate)
+	_, _ = fmt.Fprintf(w, "# HELP cassocial_error_rate Error rate percentage\n")
+	_, _ = fmt.Fprintf(w, "# TYPE cassocial_error_rate gauge\n")
+	_, _ = fmt.Fprintf(w, "cassocial_error_rate %.2f\n\n", errorRate)
 
-	fmt.Fprintf(w, "# HELP cassocial_request_duration_ms Average request duration in milliseconds\n")
-	fmt.Fprintf(w, "# TYPE cassocial_request_duration_ms gauge\n")
-	fmt.Fprintf(w, "cassocial_request_duration_ms %.2f\n\n", avgRequestDuration)
+	_, _ = fmt.Fprintf(w, "# HELP cassocial_request_duration_ms Average request duration in milliseconds\n")
+	_, _ = fmt.Fprintf(w, "# TYPE cassocial_request_duration_ms gauge\n")
+	_, _ = fmt.Fprintf(w, "cassocial_request_duration_ms %.2f\n\n", avgRequestDuration)
 
-	fmt.Fprintf(w, "# HELP cassocial_db_queries_total Total number of database queries\n")
-	fmt.Fprintf(w, "# TYPE cassocial_db_queries_total counter\n")
-	fmt.Fprintf(w, "cassocial_db_queries_total %d\n\n", m.dbQueryCount)
+	_, _ = fmt.Fprintf(w, "# HELP cassocial_db_queries_total Total number of database queries\n")
+	_, _ = fmt.Fprintf(w, "# TYPE cassocial_db_queries_total counter\n")
+	_, _ = fmt.Fprintf(w, "cassocial_db_queries_total %d\n\n", m.dbQueryCount)
 
-	fmt.Fprintf(w, "# HELP cassocial_db_query_duration_ms Average DB query duration in milliseconds\n")
-	fmt.Fprintf(w, "# TYPE cassocial_db_query_duration_ms gauge\n")
-	fmt.Fprintf(w, "cassocial_db_query_duration_ms %.2f\n\n", avgDBQueryDuration)
+	_, _ = fmt.Fprintf(w, "# HELP cassocial_db_query_duration_ms Average DB query duration in milliseconds\n")
+	_, _ = fmt.Fprintf(w, "# TYPE cassocial_db_query_duration_ms gauge\n")
+	_, _ = fmt.Fprintf(w, "cassocial_db_query_duration_ms %.2f\n\n", avgDBQueryDuration)
 
-	fmt.Fprintf(w, "# HELP cassocial_active_connections Current active connections\n")
-	fmt.Fprintf(w, "# TYPE cassocial_active_connections gauge\n")
-	fmt.Fprintf(w, "cassocial_active_connections %d\n\n", m.activeConnections)
+	_, _ = fmt.Fprintf(w, "# HELP cassocial_active_connections Current active connections\n")
+	_, _ = fmt.Fprintf(w, "# TYPE cassocial_active_connections gauge\n")
+	_, _ = fmt.Fprintf(w, "cassocial_active_connections %d\n\n", m.activeConnections)
 
-	fmt.Fprintf(w, "# HELP cassocial_goroutines Current number of goroutines\n")
-	fmt.Fprintf(w, "# TYPE cassocial_goroutines gauge\n")
-	fmt.Fprintf(w, "cassocial_goroutines %d\n\n", runtime.NumGoroutine())
+	_, _ = fmt.Fprintf(w, "# HELP cassocial_goroutines Current number of goroutines\n")
+	_, _ = fmt.Fprintf(w, "# TYPE cassocial_goroutines gauge\n")
+	_, _ = fmt.Fprintf(w, "cassocial_goroutines %d\n\n", runtime.NumGoroutine())
 
-	fmt.Fprintf(w, "# HELP cassocial_memory_alloc_bytes Memory allocated in bytes\n")
-	fmt.Fprintf(w, "# TYPE cassocial_memory_alloc_bytes gauge\n")
-	fmt.Fprintf(w, "cassocial_memory_alloc_bytes %d\n\n", memStats.Alloc)
+	_, _ = fmt.Fprintf(w, "# HELP cassocial_memory_alloc_bytes Memory allocated in bytes\n")
+	_, _ = fmt.Fprintf(w, "# TYPE cassocial_memory_alloc_bytes gauge\n")
+	_, _ = fmt.Fprintf(w, "cassocial_memory_alloc_bytes %d\n\n", memStats.Alloc)
 
-	fmt.Fprintf(w, "# HELP cassocial_memory_sys_bytes Total memory obtained from OS in bytes\n")
-	fmt.Fprintf(w, "# TYPE cassocial_memory_sys_bytes gauge\n")
-	fmt.Fprintf(w, "cassocial_memory_sys_bytes %d\n\n", memStats.Sys)
+	_, _ = fmt.Fprintf(w, "# HELP cassocial_memory_sys_bytes Total memory obtained from OS in bytes\n")
+	_, _ = fmt.Fprintf(w, "# TYPE cassocial_memory_sys_bytes gauge\n")
+	_, _ = fmt.Fprintf(w, "cassocial_memory_sys_bytes %d\n\n", memStats.Sys)
 }
 
 // GetStats returns current metrics as a map
@@ -149,14 +149,14 @@ func (m *Metrics) GetStats() map[string]interface{} {
 	runtime.ReadMemStats(&memStats)
 
 	return map[string]interface{}{
-		"uptime_seconds":       uptime.Seconds(),
-		"request_count":        m.requestCount,
-		"error_count":          m.errorCount,
-		"db_query_count":       m.dbQueryCount,
-		"active_connections":   m.activeConnections,
-		"goroutines":           runtime.NumGoroutine(),
-		"memory_alloc_bytes":   memStats.Alloc,
-		"memory_sys_bytes":     memStats.Sys,
-		"cpu_count":            runtime.NumCPU(),
+		"uptime_seconds":     uptime.Seconds(),
+		"request_count":      m.requestCount,
+		"error_count":        m.errorCount,
+		"db_query_count":     m.dbQueryCount,
+		"active_connections": m.activeConnections,
+		"goroutines":         runtime.NumGoroutine(),
+		"memory_alloc_bytes": memStats.Alloc,
+		"memory_sys_bytes":   memStats.Sys,
+		"cpu_count":          runtime.NumCPU(),
 	}
 }

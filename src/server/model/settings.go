@@ -6,7 +6,7 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/casapps/cassocial/src/config"
+	"github.com/webappsgo/cassocial/src/config"
 )
 
 // Setting represents a key-value configuration setting
@@ -84,20 +84,16 @@ func (s *Setting) SetJSON(v interface{}) error {
 // Common setting keys as constants
 const (
 	// System Configuration
-	SettingSiteName              = "site_name"
-	SettingSiteURL               = "site_url"
-	SettingInitialized           = "initialized"
-	SettingSetupCompleted        = "setup_completed"
-	SettingMaintenanceMode       = "maintenance_mode"
-	SettingMaintenanceMessage    = "maintenance_message"
-	SettingMaintenanceBypassIPs  = "maintenance_bypass_ips"
+	SettingSiteName             = "site_name"
+	SettingInitialized          = "initialized"
+	SettingSetupCompleted       = "setup_completed"
+	SettingMaintenanceMode      = "maintenance_mode"
+	SettingMaintenanceMessage   = "maintenance_message"
+	SettingMaintenanceBypassIPs = "maintenance_bypass_ips"
 
 	// Registration & Authentication
-	SettingRegistrationEnabled          = "registration_enabled"
-	SettingRegistrationRequiresApproval = "registration_requires_approval"
-	SettingEmailVerificationRequired    = "email_verification_required"
-	SettingSessionTimeoutMinutes        = "session_timeout_minutes"
-	SettingTwoFactorEnabled             = "two_factor_enabled"
+	SettingSessionTimeoutMinutes = "session_timeout_minutes"
+	SettingTwoFactorEnabled      = "two_factor_enabled"
 
 	// Password Requirements
 	SettingPasswordMinLength        = "password_min_length"
@@ -106,20 +102,15 @@ const (
 	SettingPasswordRequireSpecial   = "password_require_special"
 
 	// Limits
-	SettingMaxLinksPerProfile   = "max_links_per_profile"
-	SettingMaxProfilesPerUser   = "max_profiles_per_user"
-	SettingUploadMaxSizeMB      = "upload_max_size_mb"
-	SettingAllowedImageTypes    = "allowed_image_types"
+	SettingMaxLinksPerProfile = "max_links_per_profile"
+	SettingMaxProfilesPerUser = "max_profiles_per_user"
+	SettingUploadMaxSizeMB    = "upload_max_size_mb"
+	SettingAllowedImageTypes  = "allowed_image_types"
 
 	// Performance
-	SettingCacheTTLSeconds          = "cache_ttl_seconds"
-	SettingRateLimitRequests        = "rate_limit_requests"
-	SettingRateLimitWindowSeconds   = "rate_limit_window_seconds"
-
-	// Backups
-	SettingBackupEnabled        = "backup_enabled"
-	SettingBackupRetentionDays  = "backup_retention_days"
-	SettingBackupTime           = "backup_time"
+	SettingCacheTTLSeconds        = "cache_ttl_seconds"
+	SettingRateLimitRequests      = "rate_limit_requests"
+	SettingRateLimitWindowSeconds = "rate_limit_window_seconds"
 
 	// Analytics
 	SettingAnalyticsRetentionDays = "analytics_retention_days"
@@ -127,28 +118,27 @@ const (
 	SettingAnalyticsSamplingRate  = "analytics_sampling_rate"
 
 	// Features
-	SettingDefaultThemeID         = "default_theme_id"
-	SettingEnableCustomCSS        = "enable_custom_css"
-	SettingEnableCustomDomains    = "enable_custom_domains"
-	SettingQRCodeSize             = "qr_code_size"
+	SettingDefaultThemeID  = "default_theme_id"
+	SettingEnableCustomCSS = "enable_custom_css"
+	SettingQRCodeSize      = "qr_code_size"
 
 	// SSL
-	SettingSSLAutoRenew        = "ssl_auto_renew"
-	SettingSSLRenewDaysBefore  = "ssl_renew_days_before"
+	SettingSSLAutoRenew       = "ssl_auto_renew"
+	SettingSSLRenewDaysBefore = "ssl_renew_days_before"
 
 	// SMTP Configuration
-	SettingSMTPProvider      = "smtp_provider"
-	SettingSMTPHost          = "smtp_host"
-	SettingSMTPPort          = "smtp_port"
-	SettingSMTPSecurity      = "smtp_security"
-	SettingSMTPUser          = "smtp_user"
-	SettingSMTPPassword      = "smtp_password"
-	SettingSMTPFromName      = "smtp_from_name"
-	SettingSMTPFromAddress   = "smtp_from_address"
-	SettingAdminEmail        = "admin_email"
-	SettingSMTPEnabled       = "smtp_enabled"
-	SettingSMTPRetryCount    = "smtp_retry_count"
-	SettingSMTPRetryDelay    = "smtp_retry_delay"
+	SettingSMTPProvider    = "smtp_provider"
+	SettingSMTPHost        = "smtp_host"
+	SettingSMTPPort        = "smtp_port"
+	SettingSMTPSecurity    = "smtp_security"
+	SettingSMTPUser        = "smtp_user"
+	SettingSMTPPassword    = "smtp_password"
+	SettingSMTPFromName    = "smtp_from_name"
+	SettingSMTPFromAddress = "smtp_from_address"
+	SettingAdminEmail      = "admin_email"
+	SettingSMTPEnabled     = "smtp_enabled"
+	SettingSMTPRetryCount  = "smtp_retry_count"
+	SettingSMTPRetryDelay  = "smtp_retry_delay"
 
 	// Notifications
 	SettingNotifyEmergency          = "notify_emergency"
@@ -161,12 +151,13 @@ const (
 	SettingNotificationBatchDelay   = "notification_batch_delay"
 
 	// Footer & Gradients
-	SettingDefaultFooter    = "default_footer"
-	SettingGradientPresets  = "gradient_presets"
+	SettingDefaultFooter   = "default_footer"
+	SettingGradientPresets = "gradient_presets"
 )
 
 // SMTPConfig represents SMTP configuration
 type SMTPConfig struct {
+	FQDN        string `json:"fqdn"`
 	Provider    string `json:"provider"`
 	Host        string `json:"host"`
 	Port        int    `json:"port"`

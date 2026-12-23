@@ -1,92 +1,93 @@
-<!DOCTYPE html>
-<html lang="en" data-theme="dark">
-<head>
-  <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>First-Run Setup | {{.SiteName}}</title>
-  <meta name="robots" content="noindex, nofollow">
-  <link rel="stylesheet" href="/static/css/main.css">
-  <link rel="stylesheet" href="/static/css/themes.css">
-  <link rel="icon" href="/static/images/logo.svg" type="image/svg+xml">
-  <script src="/static/js/theme-init.js"></script>
-</head>
-<body>
-  <a href="#main-content" class="skip-link">Skip to main content</a>
+{{template "base" .}}
 
-  <main id="main-content">
-    <div class="container">
-      <div class="card card-setup">
-        <div class="card-header text-center">
-          <img src="/static/images/logo.svg" alt="{{.SiteName}}" class="logo mb-2" width="160" height="48">
-          <h1 class="card-title">Welcome to {{.SiteName}}</h1>
-          <p class="text-secondary">Step {{.Step}} of {{.TotalSteps}}: {{.StepTitle}}</p>
-        </div>
-        <div class="card-body">
-          {{if .FlashError}}
-          <div class="alert alert-danger" role="alert">
-            <span>{{.FlashError}}</span>
-          </div>
-          {{end}}
-
-          <form method="POST" action="/setup/complete" novalidate>
-            <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
-
-            <div class="form-group">
-              <label for="admin_username">Admin Username</label>
-              <input type="text"
-                     id="admin_username"
-                     name="admin_username"
-                     autocomplete="username"
-                     minlength="3"
-                     maxlength="30"
-                     required
-                     aria-required="true"
-                     aria-describedby="admin-username-help">
-              <span id="admin-username-help" class="form-help">This will be your administrator login name.</span>
-            </div>
-
-            <div class="form-group">
-              <label for="admin_email">Admin Email</label>
-              <input type="email"
-                     id="admin_email"
-                     name="admin_email"
-                     autocomplete="email"
-                     required
-                     aria-required="true">
-            </div>
-
-            <div class="form-group">
-              <label for="admin_password">Admin Password</label>
-              <input type="password"
-                     id="admin_password"
-                     name="admin_password"
-                     autocomplete="new-password"
-                     minlength="8"
-                     required
-                     aria-required="true"
-                     aria-describedby="admin-password-help">
-              <span id="admin-password-help" class="form-help">Minimum 8 characters. Choose a strong password.</span>
-            </div>
-
-            <div class="form-group">
-              <label for="admin_password_confirm">Confirm Password</label>
-              <input type="password"
-                     id="admin_password_confirm"
-                     name="admin_password_confirm"
-                     autocomplete="new-password"
-                     required
-                     aria-required="true">
-            </div>
-
-            <button type="submit" class="btn btn-primary btn-rounded w-full btn-lg">
-              Complete Setup
-            </button>
-          </form>
-        </div>
-      </div>
+{{define "content"}}
+<div class="container container-sm">
+  <section class="section-card container-sm" aria-labelledby="setup-title">
+    <div class="page-header text-center">
+      <img src="{{asset "images/logo.svg"}}" alt="{{.SiteName}}" class="mb-2" width="160" height="48">
+      <h1 id="setup-title" class="page-title">{{t "setup.title_prefix"}} {{.SiteName}}</h1>
+      <p class="text-muted">{{t "setup.step_prefix"}} {{.Step}} {{t "setup.step_of"}} {{.TotalSteps}}: {{.StepTitle}}</p>
     </div>
-  </main>
+    <div class="stack">
+      {{if .FlashError}}
+      <div class="alert alert-error" role="alert">
+        <span>{{.FlashError}}</span>
+      </div>
+      {{end}}
 
-  <script src="/static/js/main.js"></script>
-</body>
-</html>
+      {{if not .SetupVerified}}
+      <form method="POST" action="/server/{{.AdminPath}}/setup">
+        <div class="form-group">
+          <label for="setup_token">{{t "setup.token.label"}}</label>
+          <input class="input" type="password" id="setup_token" name="setup_token" autocomplete="one-time-code" minlength="32" maxlength="32" required aria-required="true">
+          <span class="form-group-help">{{t "setup.token.help"}}</span>
+        </div>
+        <button type="submit" class="btn btn-primary btn--block btn-lg">{{t "setup.token.verify"}}</button>
+      </form>
+      {{else}}
+      {{if eq .Step 1}}
+      <form method="POST" action="/server/{{.AdminPath}}/setup/account">
+        <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+        <input type="hidden" name="setup_token" value="{{.SetupToken}}">
+        <div class="form-group"><label for="admin_username">{{t "setup.admin.username"}}</label><input class="input" id="admin_username" name="admin_username" value="steward" autocomplete="username" minlength="3" maxlength="30" required></div>
+        <div class="form-group"><label for="admin_email">{{t "setup.admin.email"}}</label><input class="input" id="admin_email" name="admin_email" type="email" autocomplete="email" required></div>
+        <p>{{t "setup.admin.account_help"}}</p>
+        <div class="copy-value api-token long-string" tabindex="0" aria-label="{{t "setup.admin.password_aria"}}">{{.SetupGeneratedPassword}}</div>
+        <button type="button" class="btn btn-secondary copy-btn" data-js-copy data-copied-label="{{t "copied"}}" data-copy-failed="{{t "action.copy_failed"}}"><span class="copy-icon" aria-hidden="true">📋</span><span class="copy-text" aria-live="polite">{{t "action.copy"}}</span></button><span class="visually-hidden" aria-live="polite" data-copy-feedback></span>
+        <div class="form-group"><label for="admin_password">{{t "setup.admin.password_custom"}}</label><input class="input" id="admin_password" name="admin_password" type="password" autocomplete="new-password" minlength="8"></div>
+        <div class="form-group"><label for="admin_password_confirm">{{t "setup.admin.password_confirm_custom"}}</label><input class="input" id="admin_password_confirm" name="admin_password_confirm" type="password" autocomplete="new-password"></div>
+        <button type="submit" class="btn btn-primary btn--block">{{t "setup.admin.create"}}</button>
+      </form>
+      {{else if eq .Step 2}}
+        <p>{{t "setup.token.description"}}</p>
+        <form method="POST" action="/server/{{.AdminPath}}/setup/token"><input type="hidden" name="csrf_token" value="{{.CSRFToken}}"><input type="hidden" name="setup_token" value="{{.SetupToken}}"><button type="submit" class="btn btn-primary">{{t "setup.token.generate"}}</button></form>
+      {{else if eq .Step 3}}
+      <form method="POST" action="/server/{{.AdminPath}}/setup/config">
+        <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+        <input type="hidden" name="setup_token" value="{{.SetupToken}}">
+        {{if .SetupAPIToken}}
+        <p>{{t "setup.token.one_time_help"}}</p>
+        <div class="copy-value api-token long-string" tabindex="0" aria-label="{{t "setup.token.one_time_help"}}">{{.SetupAPIToken}}</div>
+        <button type="button" class="btn btn-secondary copy-btn" data-js-copy data-copied-label="{{t "copied"}}" data-copy-failed="{{t "action.copy_failed"}}"><span class="copy-icon" aria-hidden="true">📋</span><span class="copy-text" aria-live="polite">{{t "action.copy"}}</span></button><span class="visually-hidden" aria-live="polite" data-copy-feedback></span>
+        <label><input class="check-box" type="checkbox" name="token_ack" value="true" required> {{t "setup.token.ack"}}</label>
+        {{end}}
+        <div class="form-group"><label for="site_name">{{t "setup.config.app_name"}}</label><input class="input" id="site_name" name="site_name" value="{{.SiteName}}" maxlength="100" required></div>
+        <div class="form-group"><label for="site_description">{{t "setup.config.description"}}</label><textarea class="input" id="site_description" name="site_description" maxlength="500" rows="3">{{.SiteDescription}}</textarea></div>
+        <div class="form-group"><label for="fqdn">{{t "setup.config.domain"}}</label><input class="input" id="fqdn" name="fqdn" value="{{.FQDN}}" autocomplete="url"></div>
+        <div class="form-group"><label for="mode">{{t "admin.info.mode"}}</label><select class="input" id="mode" name="mode"><option value="production" {{if eq .Mode "production"}}selected{{end}}>{{t "health.mode.production"}}</option><option value="development" {{if eq .Mode "development"}}selected{{end}}>{{t "health.mode.development"}}</option><option value="debug" {{if eq .Mode "debug"}}selected{{end}}>{{t "health.mode.debug"}}</option></select></div>
+        <div class="form-group"><label for="timezone">{{t "setup.config.timezone"}}</label><input class="input" id="timezone" value="{{index .Settings "server_timezone"}}" readonly></div>
+        <button type="submit" class="btn btn-primary">{{t "setup.config.save"}}</button>
+      </form>
+      {{else if eq .Step 4}}
+      {{if .SetupRecoveryCodes}}<section aria-labelledby="recovery-title"><h2 id="recovery-title">{{t "setup.security.recovery_title"}}</h2><p>{{t "setup.security.recovery_help"}}</p><ul class="long-string">{{range .SetupRecoveryCodes}}<li>{{.}}</li>{{end}}</ul><form method="POST" action="/server/{{.AdminPath}}/setup/totp/recovery-keys/ack"><input type="hidden" name="csrf_token" value="{{.CSRFToken}}"><input type="hidden" name="setup_token" value="{{.SetupToken}}"><input type="hidden" name="acknowledgement_id" value="{{.SetupAcknowledgementID}}"><label><input class="check-box" type="checkbox" name="acknowledged" value="true" required> {{t "users.passkeys.acknowledge"}}</label><button type="submit" class="btn btn-primary">{{t "setup.security.enable_2fa"}}</button></form></section>
+      {{else if .SetupTOTPSecret}}<p>{{t "setup.security.totp_help"}}</p><img src="{{.SetupTOTPQRCode}}" alt="{{t "setup.security.totp_help"}}" width="256" height="256"><p>{{t "users.security.secret"}}: <span class="long-string">{{.SetupTOTPSecret}}</span></p><form method="POST" action="/server/{{.AdminPath}}/setup/totp/verify"><input type="hidden" name="csrf_token" value="{{.CSRFToken}}"><input type="hidden" name="setup_token" value="{{.SetupToken}}"><div class="form-group"><label for="totp_code">{{t "setup.security.totp_code"}}</label><input class="input" id="totp_code" name="code" inputmode="numeric" pattern="[0-9]{6}" autocomplete="one-time-code" required></div><button type="submit" class="btn btn-primary">{{t "users.security.verify"}}</button></form>
+      {{else}}<form method="POST" action="/server/{{.AdminPath}}/setup/totp/setup"><input type="hidden" name="csrf_token" value="{{.CSRFToken}}"><input type="hidden" name="setup_token" value="{{.SetupToken}}"><button type="submit" class="btn btn-secondary">{{t "setup.security.enable_2fa"}}</button></form>{{end}}
+      <form method="POST" action="/server/{{.AdminPath}}/setup/security">
+        <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+        <input type="hidden" name="setup_token" value="{{.SetupToken}}">
+        <div class="form-group"><label for="backup_password">{{t "setup.security.backup_password"}}</label><input class="input" id="backup_password" name="backup_password" type="password" autocomplete="new-password"></div>
+        <div class="form-group"><label for="backup_password_confirm">{{t "setup.security.backup_confirm"}}</label><input class="input" id="backup_password_confirm" name="backup_password_confirm" type="password" autocomplete="new-password"></div>
+        <button type="submit" class="btn btn-primary">{{t "setup.security.save"}}</button>
+      </form>
+      {{else if eq .Step 5}}
+        {{if .SetupRecoveryCodes}}<section aria-labelledby="recovery-title"><h2 id="recovery-title">{{t "setup.security.recovery_title"}}</h2><p>{{t "setup.security.recovery_help"}}</p><ul class="long-string">{{range .SetupRecoveryCodes}}<li>{{.}}</li>{{end}}</ul></section>{{end}}
+      <form method="POST" action="/server/{{.AdminPath}}/setup/services">
+        <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+        <input type="hidden" name="setup_token" value="{{.SetupToken}}">
+        <label><input class="check-box" type="checkbox" name="enable_multi_user" value="true"> {{t "setup.services.enable_users"}}</label>
+        <div class="form-group"><label><input class="check-box" type="checkbox" name="enable_https" value="true"> {{t "setup.services.enable_https"}}</label></div>
+        <div class="form-group"><label><input class="check-box" type="checkbox" name="letsencrypt" value="true"> {{t "setup.services.letsencrypt"}}</label></div>
+        <div class="form-group"><label for="https_domain">{{t "setup.services.domain"}}</label><input class="input" id="https_domain" name="domain"></div>
+        <div class="form-group"><label for="cert_file">{{t "setup.services.certificate_file"}}</label><input class="input" id="cert_file" name="cert_file"></div>
+        <div class="form-group"><label for="key_file">{{t "setup.services.private_key_file"}}</label><input class="input" id="key_file" name="key_file" type="password" autocomplete="off"></div>
+        <button type="submit" class="btn btn-primary">{{t "setup.services.save"}}</button>
+      </form>
+      {{else}}
+      <p>{{t "setup.complete.ready"}}</p>
+      <form method="POST" action="/server/{{.AdminPath}}/setup/complete"><input type="hidden" name="csrf_token" value="{{.CSRFToken}}"><input type="hidden" name="setup_token" value="{{.SetupToken}}"><button type="submit" class="btn btn-primary btn--block">{{t "setup.complete.submit"}}</button></form>
+      {{end}}
+      {{end}}
+    </div>
+  </section>
+</div>
+{{end}}

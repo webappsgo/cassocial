@@ -1,0 +1,47 @@
+{{template "admin" .}}
+
+{{define "content"}}
+<div class="page-header">
+  <h1 class="page-title">{{t "admin.i2p.title"}}</h1>
+  <p class="text-muted">{{t "admin.i2p.description"}}</p>
+</div>
+<section class="section-card" aria-labelledby="i2p-status-heading">
+  <h2 id="i2p-status-heading">{{t "admin.i2p.status"}}</h2>
+  <dl>
+    <dt>{{t "admin.i2p.state"}}</dt><dd>{{index .Status "state"}}</dd>
+    <dt>{{t "admin.i2p.provider"}}</dt><dd>{{index .Status "provider"}}</dd>
+    <dt>{{t "admin.i2p.address"}}</dt><dd class="long-string">{{index .Status "eepsite_address"}}</dd>
+    <dt>{{t "admin.i2p.sam_bridge"}}</dt><dd class="long-string">{{index .Status "sam_address"}}</dd>
+    <dt>{{t "admin.i2p.managed_binary"}}</dt><dd class="long-string">{{index .Status "binary_path"}}</dd>
+    <dt>{{t "admin.i2p.uptime"}}</dt><dd>{{index .Status "uptime_seconds"}}</dd>
+  </dl>
+</section>
+<section class="section-card" aria-labelledby="i2p-settings-heading">
+<h2 id="i2p-settings-heading">{{t "page.configuration"}}</h2>
+<form method="post" action="{{.AdminBase}}/network/i2p">
+  <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+  <fieldset>
+    <legend>{{t "admin.i2p.provider"}}</legend>
+    <div class="form-group"><label><input class="check-box" type="checkbox" name="enabled"{{if .Config.Enabled}} checked{{end}}> {{t "admin.i2p.enable"}}</label></div>
+    <div class="form-group"><label><input class="check-box" type="checkbox" name="expose"{{if .Config.Expose}} checked{{end}}> {{t "admin.i2p.expose"}}</label></div>
+    <div class="form-group"><label for="i2p-binary">{{t "admin.i2p.binary_path"}}</label><input class="input" id="i2p-binary" name="binary" value="{{.Config.Binary}}"></div>
+    <div class="form-group"><label for="i2p-sam-address">{{t "admin.i2p.external_sam"}}</label><input class="input" id="i2p-sam-address" name="sam_address" value="{{.Config.SAMAddress}}" required></div>
+    <div class="form-group"><label for="i2p-virtual-port">{{t "admin.i2p.virtual_port"}}</label><input class="input" id="i2p-virtual-port" name="virtual_port" type="number" min="1" max="65535" value="{{.Config.VirtualPort}}" required></div>
+  </fieldset>
+  <fieldset>
+    <legend>{{t "admin.i2p.tunnel_settings"}}</legend>
+    <div class="form-group"><label for="i2p-inbound-length">{{t "admin.i2p.inbound_hops"}}</label><input class="input" id="i2p-inbound-length" name="inbound_length" type="number" min="0" max="7" value="{{.Config.InboundLength}}" required></div>
+    <div class="form-group"><label for="i2p-outbound-length">{{t "admin.i2p.outbound_hops"}}</label><input class="input" id="i2p-outbound-length" name="outbound_length" type="number" min="0" max="7" value="{{.Config.OutboundLength}}" required></div>
+    <div class="form-group"><label for="i2p-inbound-quantity">{{t "admin.i2p.inbound_tunnels"}}</label><input class="input" id="i2p-inbound-quantity" name="inbound_quantity" type="number" min="1" max="16" value="{{.Config.InboundQuantity}}" required></div>
+    <div class="form-group"><label for="i2p-outbound-quantity">{{t "admin.i2p.outbound_tunnels"}}</label><input class="input" id="i2p-outbound-quantity" name="outbound_quantity" type="number" min="1" max="16" value="{{.Config.OutboundQuantity}}" required></div>
+    <div class="form-group"><label for="i2p-signature-type">{{t "admin.i2p.signature_type"}}</label><select class="input" id="i2p-signature-type" name="signature_type"><option value="7"{{if eq .Config.SignatureType 7}} selected{{end}}>{{t "admin.i2p.signature_eddsa"}}</option><option value="0"{{if eq .Config.SignatureType 0}} selected{{end}}>{{t "admin.i2p.signature_dsa"}}</option></select></div>
+    <div class="form-group"><label for="i2p-bootstrap-timeout">{{t "admin.i2p.bootstrap_timeout"}}</label><input class="input" id="i2p-bootstrap-timeout" name="bootstrap_timeout" type="number" min="30" max="600" value="{{.Config.BootstrapTimeout}}" required></div>
+  </fieldset>
+  <button class="btn btn-primary" type="submit">{{t "button.save"}}</button>
+</form>
+<div class="form-actions">
+  <form method="post" action="{{.AdminBase}}/network/i2p/restart"><input type="hidden" name="csrf_token" value="{{.CSRFToken}}"><button class="btn btn-secondary" type="submit">{{t "admin.i2p.restart"}}</button></form>
+  <form method="post" action="{{.AdminBase}}/network/i2p/regenerate"><input type="hidden" name="csrf_token" value="{{.CSRFToken}}"><details><summary class="btn btn-danger">{{t "admin.i2p.regenerate"}}</summary><button class="btn btn-danger" type="submit">{{t "admin.i2p.regenerate_confirm"}}</button></details></form>
+</div>
+</section>
+{{end}}

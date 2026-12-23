@@ -1,0 +1,6 @@
+@layer pages {
+  .page-public { --stack-gap: var(--space-4); --grid-min: var(--container-sm); }
+  @media (display-mode: standalone) {
+    [id="install"] { display: none; }
+  }
+}

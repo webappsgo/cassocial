@@ -9,8 +9,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/casapps/cassocial/src/server/model"
-	"github.com/casapps/cassocial/src/server/store"
+	"github.com/webappsgo/cassocial/src/server/model"
+	"github.com/webappsgo/cassocial/src/server/store"
 )
 
 var (
@@ -79,7 +79,9 @@ func (s *ImportService) ImportData(userID, source string, data []byte) (string, 
 
 	// Update job with result
 	if importErr != nil {
-		s.updateJobStatus(jobID, "failed", map[string]interface{}{"error": importErr.Error()})
+		if err := s.updateJobStatus(jobID, "failed", map[string]interface{}{"error": importErr.Error()}); err != nil {
+			return jobID, fmt.Errorf("%w (also failed to record import status: %v)", importErr, err)
+		}
 		return jobID, importErr
 	}
 
@@ -116,7 +118,9 @@ func (s *ImportService) GetImportJob(jobID string) (map[string]interface{}, erro
 	// Parse result JSON
 	var result map[string]interface{}
 	if job.Result != "" {
-		json.Unmarshal([]byte(job.Result), &result)
+		if err := json.Unmarshal([]byte(job.Result), &result); err != nil {
+			return nil, fmt.Errorf("decode import result: %w", err)
+		}
 	}
 
 	return map[string]interface{}{
@@ -180,9 +184,9 @@ func (s *ImportService) importFromLinktree(userID string, data []byte) (map[stri
 	}
 
 	return map[string]interface{}{
-		"profile_id":    profile.ID,
+		"profile_id":     profile.ID,
 		"links_imported": imported,
-		"total_links":   len(linktreeData.Links),
+		"total_links":    len(linktreeData.Links),
 	}, nil
 }
 
@@ -235,9 +239,9 @@ func (s *ImportService) importFromLinkstack(userID string, data []byte) (map[str
 	}
 
 	return map[string]interface{}{
-		"profile_id":    profile.ID,
+		"profile_id":     profile.ID,
 		"links_imported": imported,
-		"total_links":   len(linkstackData.Links),
+		"total_links":    len(linkstackData.Links),
 	}, nil
 }
 
@@ -377,9 +381,9 @@ func (s *ImportService) importFromAboutMe(userID string, data []byte) (map[strin
 	}
 
 	return map[string]interface{}{
-		"profile_id":    profile.ID,
+		"profile_id":     profile.ID,
 		"links_imported": imported,
-		"total_links":   len(aboutMeData.Links),
+		"total_links":    len(aboutMeData.Links),
 	}, nil
 }
 
@@ -445,7 +449,7 @@ func (s *ImportService) importFromCSV(userID string, data []byte) (map[string]in
 	}
 
 	return map[string]interface{}{
-		"profile_id":    profile.ID,
+		"profile_id":     profile.ID,
 		"links_imported": imported,
 	}, nil
 }
@@ -504,9 +508,9 @@ func (s *ImportService) importFromJSON(userID string, data []byte) (map[string]i
 	}
 
 	return map[string]interface{}{
-		"profile_id":    profile.ID,
+		"profile_id":     profile.ID,
 		"links_imported": imported,
-		"total_links":   len(jsonData.Links),
+		"total_links":    len(jsonData.Links),
 	}, nil
 }
 

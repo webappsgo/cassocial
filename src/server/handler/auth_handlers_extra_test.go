@@ -12,12 +12,15 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"sort"
+	"strings"
 	"testing"
+	"time"
 
-	"github.com/casapps/cassocial/src/server"
-	"github.com/casapps/cassocial/src/server/model"
-	"github.com/casapps/cassocial/src/server/store"
-	"github.com/casapps/cassocial/src/service"
+	"github.com/webappsgo/cassocial/src/server"
+	"github.com/webappsgo/cassocial/src/server/model"
+	"github.com/webappsgo/cassocial/src/server/store"
+	"github.com/webappsgo/cassocial/src/service"
 )
 
 // newTestMailer returns a disabled Mailer suitable for tests that don't
@@ -60,10 +63,38 @@ func hashTestToken(raw string) string {
 	return hex.EncodeToString(h[:])
 }
 
+func TestAuthHandlersRequestPublicURLUsesRequestResolver(t *testing.T) {
+	h := newTestAuthHandlers(t)
+	req := httptest.NewRequest(http.MethodPost, "/server/auth/forgot-password", nil)
+	h.publicURL = func(got *http.Request, route string) string {
+		if got != req {
+			t.Fatal("request URL resolver did not receive the current request")
+		}
+		if route != "/server/auth/password/reset" {
+			t.Fatalf("request URL resolver received route %q", route)
+		}
+		return "https://public.example" + route
+	}
+
+	if got, want := h.requestPublicURL(req, "/server/auth/password/reset"), "https://public.example/server/auth/password/reset"; got != want {
+		t.Fatalf("requestPublicURL() = %q, want %q", got, want)
+	}
+}
+
+func TestAuthHandlersRequestPublicURLDoesNotUseStartupFallback(t *testing.T) {
+	h := newTestAuthHandlers(t)
+	h.siteURL = "https://startup.example"
+
+	if got := h.requestPublicURL(httptest.NewRequest(http.MethodPost, "/", nil), "/verify"); got != "" {
+		t.Fatalf("requestPublicURL() = %q, want empty when no request resolver exists", got)
+	}
+}
+
 // ---- RefreshToken ----
 
 func TestRefreshToken_MissingHeader(t *testing.T) {
 	h := newTestAuthHandlers(t)
+	attachTestSessionManager(t, h)
 
 	req := httptest.NewRequest(http.MethodPost, "/api/auth/refresh", nil)
 	rr := httptest.NewRecorder()
@@ -84,9 +115,9 @@ func TestRefreshToken_TooShortHeader(t *testing.T) {
 	rr := httptest.NewRecorder()
 	h.RefreshToken(rr, req)
 
-	if rr.Code != http.StatusUnauthorized {
+	if rr.Code != http.StatusBadRequest {
 		t.Errorf("RefreshToken with short Authorization header returned %d, want %d; body: %s",
-			rr.Code, http.StatusUnauthorized, rr.Body.String())
+			rr.Code, http.StatusBadRequest, rr.Body.String())
 	}
 }
 
@@ -98,24 +129,22 @@ func TestRefreshToken_InvalidToken(t *testing.T) {
 	rr := httptest.NewRecorder()
 	h.RefreshToken(rr, req)
 
-	if rr.Code != http.StatusUnauthorized {
-		t.Errorf("RefreshToken with invalid JWT returned %d, want %d; body: %s",
-			rr.Code, http.StatusUnauthorized, rr.Body.String())
+	if rr.Code != http.StatusBadRequest {
+		t.Errorf("RefreshToken with bearer token returned %d, want %d; body: %s",
+			rr.Code, http.StatusBadRequest, rr.Body.String())
 	}
 }
 
-func TestRefreshToken_ValidToken(t *testing.T) {
+func TestRefreshToken_ValidBearerTokenRejected(t *testing.T) {
 	h := newTestAuthHandlers(t)
 
 	// Disable email verification so login works.
-	if _, err := h.db.Exec(`UPDATE settings SET value = 'false' WHERE key = 'email_verification_required'`); err != nil {
-		t.Fatalf("disabling email verification: %v", err)
-	}
+	h.auth.SetEmailVerificationRequired(false)
 
 	// Register and login to get a real token.
 	rr := postJSON(t, h.Register, "/api/auth/register", map[string]string{
 		"username": "refreshuser",
-		"email":    "refreshuser@example.com",
+		"email":    "refreshuser@cassocial.invalid",
 		"password": "ValidPass1",
 	})
 	if rr.Code != http.StatusCreated {
@@ -144,9 +173,9 @@ func TestRefreshToken_ValidToken(t *testing.T) {
 	rr = httptest.NewRecorder()
 	h.RefreshToken(rr, req)
 
-	if rr.Code != http.StatusOK {
-		t.Errorf("RefreshToken with valid token returned %d, want %d; body: %s",
-			rr.Code, http.StatusOK, rr.Body.String())
+	if rr.Code != http.StatusBadRequest {
+		t.Errorf("RefreshToken with valid bearer token returned %d, want %d; body: %s",
+			rr.Code, http.StatusBadRequest, rr.Body.String())
 	}
 }
 
@@ -186,7 +215,7 @@ func TestForgotPassword_KnownEmail(t *testing.T) {
 	// Register a user so the email is known.
 	rr := postJSON(t, h.Register, "/api/auth/register", map[string]string{
 		"username": "forgotuser",
-		"email":    "forgot@example.com",
+		"email":    "forgot@cassocial.invalid",
 		"password": "ValidPass1",
 	})
 	if rr.Code != http.StatusCreated {
@@ -194,13 +223,89 @@ func TestForgotPassword_KnownEmail(t *testing.T) {
 	}
 
 	rr = postJSON(t, h.ForgotPassword, "/api/auth/forgot-password", map[string]string{
-		"email": "forgot@example.com",
+		"email": "forgot@cassocial.invalid",
 	})
 
 	// Whether email exists or not, the status must be 200 (no enumeration).
 	if rr.Code != http.StatusOK {
 		t.Errorf("ForgotPassword known email returned %d, want %d; body: %s",
 			rr.Code, http.StatusOK, rr.Body.String())
+	}
+}
+
+func TestForgotUsernameReturnsSameAcceptedResponse(t *testing.T) {
+	h := newTestAuthHandlers(t)
+	user, err := h.auth.Register("reminduser", "verified@cassocial.invalid", "Strong-password-123!")
+	if err != nil {
+		t.Fatalf("register reminder test user: %v", err)
+	}
+	if _, err := h.db.ExecR(`UPDATE users SET email_verified = 1 WHERE id = ?`, user.ID); err != nil {
+		t.Fatalf("verify reminder test user: %v", err)
+	}
+	request := func(email string) *httptest.ResponseRecorder {
+		t.Helper()
+		started := time.Now()
+		rr := postJSON(t, withResponseTimeFloor(http.HandlerFunc(h.ForgotUsername)).ServeHTTP, "/api/v1/server/auth/username/forgot", map[string]string{"email": email})
+		if rr.Code != http.StatusAccepted {
+			t.Fatalf("ForgotUsername(%q) status = %d, want 202", email, rr.Code)
+		}
+		if elapsed := time.Since(started); elapsed < 100*time.Millisecond {
+			t.Fatalf("ForgotUsername(%q) completed in %s, want response floor", email, elapsed)
+		}
+		return rr
+	}
+	known := request("verified@cassocial.invalid")
+	unknown := request("missing@cassocial.invalid")
+	if known.Body.String() != unknown.Body.String() {
+		t.Fatalf("responses reveal whether email exists: known=%q unknown=%q", known.Body.String(), unknown.Body.String())
+	}
+}
+
+func TestForgotUsernameResponseTimeFloorParity(t *testing.T) {
+	h := newTestAuthHandlers(t)
+	user, err := h.auth.Register("timinguser", "timing@cassocial.invalid", "Strong-password-123!")
+	if err != nil {
+		t.Fatalf("register timing test user: %v", err)
+	}
+	if _, err := h.db.ExecR(`UPDATE users SET email_verified = 1 WHERE id = ?`, user.ID); err != nil {
+		t.Fatalf("verify timing test user: %v", err)
+	}
+	type outcome struct {
+		name      string
+		email     string
+		latencies []time.Duration
+	}
+	outcomes := []outcome{
+		{name: "known account", email: "timing@cassocial.invalid", latencies: make([]time.Duration, 0, 200)},
+		{name: "unknown account", email: "missing-timing@cassocial.invalid", latencies: make([]time.Duration, 0, 200)},
+	}
+	for i := 0; i < 200; i++ {
+		for index := range outcomes {
+			started := time.Now()
+			response := postJSON(t, withResponseTimeFloor(http.HandlerFunc(h.ForgotUsername)).ServeHTTP,
+				"/api/v1/server/auth/username/forgot", map[string]string{"email": outcomes[index].email})
+			outcomes[index].latencies = append(outcomes[index].latencies, time.Since(started))
+			if response.Code != http.StatusAccepted {
+				t.Fatalf("%s username recovery status = %d, want %d", outcomes[index].name, response.Code, http.StatusAccepted)
+			}
+		}
+	}
+	medians := make([]time.Duration, len(outcomes))
+	for index := range outcomes {
+		sort.Slice(outcomes[index].latencies, func(left, right int) bool {
+			return outcomes[index].latencies[left] < outcomes[index].latencies[right]
+		})
+		medians[index] = (outcomes[index].latencies[99] + outcomes[index].latencies[100]) / 2
+		if medians[index] < responseTimeFloor {
+			t.Errorf("%s median latency = %s, want at least %s", outcomes[index].name, medians[index], responseTimeFloor)
+		}
+	}
+	difference := medians[0] - medians[1]
+	if difference < 0 {
+		difference = -difference
+	}
+	if difference > 25*time.Millisecond {
+		t.Errorf("username recovery outcome medians differ by %s, want at most 25ms (known=%s, unknown=%s)", difference, medians[0], medians[1])
 	}
 }
 
@@ -254,8 +359,8 @@ func TestResetPassword_WeakPassword(t *testing.T) {
 func TestVerifyEmail_MissingToken(t *testing.T) {
 	h := newTestAuthHandlers(t)
 
-	req := httptest.NewRequest(http.MethodGet, "/api/auth/verify-email/", nil)
-	// PathValue("token") returns "" when path value is absent.
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/server/auth/verify", bytes.NewBufferString(`{}`))
+	req.Header.Set("Content-Type", "application/json")
 	rr := httptest.NewRecorder()
 	h.VerifyEmail(rr, req)
 
@@ -268,14 +373,17 @@ func TestVerifyEmail_MissingToken(t *testing.T) {
 func TestVerifyEmail_InvalidToken(t *testing.T) {
 	h := newTestAuthHandlers(t)
 
-	req := httptest.NewRequest(http.MethodGet, "/api/auth/verify-email/bogus", nil)
-	req.SetPathValue("token", "bogus-invalid-token")
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/server/auth/verify", bytes.NewBufferString(`{"token":"bogus-invalid-token"}`))
+	req.Header.Set("Content-Type", "application/json")
 	rr := httptest.NewRecorder()
 	h.VerifyEmail(rr, req)
 
 	if rr.Code != http.StatusBadRequest {
 		t.Errorf("VerifyEmail with invalid token returned %d, want %d; body: %s",
 			rr.Code, http.StatusBadRequest, rr.Body.String())
+	}
+	if !bytes.Contains(rr.Body.Bytes(), []byte(`"error":"INVALID_VERIFICATION_TOKEN"`)) {
+		t.Errorf("VerifyEmail invalid token returned a non-canonical error: %s", rr.Body.String())
 	}
 }
 
@@ -312,15 +420,8 @@ func TestEnable2FA_AlreadyEnabled(t *testing.T) {
 	h := newTestAuthHandlers(t)
 
 	// Create a user with 2FA already enabled.
-	userID := generateUUID()
-	_, err := h.db.Exec(
-		`INSERT INTO users (id, username, email, password_hash, role, status, email_verified, two_factor_enabled, two_factor_secret, created_at, updated_at)
-		 VALUES (?, ?, ?, ?, 'user', 'active', 1, 1, 'SOMESECRET', datetime('now'), datetime('now'))`,
-		userID, "twofa_already", "twofa_already@example.com", "argon2id-placeholder",
-	)
-	if err != nil {
-		t.Fatalf("insert user with 2FA enabled: %v", err)
-	}
+	userID := createTestStoreUser(t, h.db, "twofa_already", "twofa_already@cassocial.invalid", "argon2id-placeholder", "active", true)
+	storeActiveTestTOTP(t, h, userID, "SOMESECRET")
 
 	req := httptest.NewRequest(http.MethodPost, "/api/auth/2fa/enable", nil)
 	req = req.WithContext(context.WithValue(req.Context(), server.ContextKeyUserID, userID))
@@ -336,15 +437,7 @@ func TestEnable2FA_AlreadyEnabled(t *testing.T) {
 func TestEnable2FA_Success(t *testing.T) {
 	h := newTestAuthHandlers(t)
 
-	userID := generateUUID()
-	_, err := h.db.Exec(
-		`INSERT INTO users (id, username, email, password_hash, role, status, email_verified, two_factor_enabled, created_at, updated_at)
-		 VALUES (?, ?, ?, ?, 'user', 'active', 1, 0, datetime('now'), datetime('now'))`,
-		userID, "twofa_new", "twofa_new@example.com", "argon2id-placeholder",
-	)
-	if err != nil {
-		t.Fatalf("insert user: %v", err)
-	}
+	userID := createTestStoreUser(t, h.db, "twofa_new", "twofa_new@cassocial.invalid", "argon2id-placeholder", "active", true)
 
 	req := httptest.NewRequest(http.MethodPost, "/api/auth/2fa/enable", nil)
 	req = req.WithContext(context.WithValue(req.Context(), server.ContextKeyUserID, userID))
@@ -375,12 +468,7 @@ func TestVerify2FA_Unauthenticated(t *testing.T) {
 func TestVerify2FA_InvalidBody(t *testing.T) {
 	h := newTestAuthHandlers(t)
 
-	userID := generateUUID()
-	_, _ = h.db.Exec(
-		`INSERT INTO users (id, username, email, password_hash, role, status, email_verified, two_factor_enabled, created_at, updated_at)
-		 VALUES (?, ?, ?, ?, 'user', 'active', 1, 0, datetime('now'), datetime('now'))`,
-		userID, "v2fa_badjson", "v2fa_badjson@example.com", "argon2id-placeholder",
-	)
+	userID := createTestStoreUser(t, h.db, "v2fa_badjson", "v2fa_badjson@cassocial.invalid", "argon2id-placeholder", "active", true)
 
 	req := httptest.NewRequest(http.MethodPost, "/api/auth/2fa/verify", bytes.NewBufferString("not json"))
 	req.Header.Set("Content-Type", "application/json")
@@ -397,12 +485,7 @@ func TestVerify2FA_InvalidBody(t *testing.T) {
 func TestVerify2FA_InvalidCode(t *testing.T) {
 	h := newTestAuthHandlers(t)
 
-	userID := generateUUID()
-	_, _ = h.db.Exec(
-		`INSERT INTO users (id, username, email, password_hash, role, status, email_verified, two_factor_enabled, created_at, updated_at)
-		 VALUES (?, ?, ?, ?, 'user', 'active', 1, 0, datetime('now'), datetime('now'))`,
-		userID, "v2fa_badcode", "v2fa_badcode@example.com", "argon2id-placeholder",
-	)
+	userID := createTestStoreUser(t, h.db, "v2fa_badcode", "v2fa_badcode@cassocial.invalid", "argon2id-placeholder", "active", true)
 
 	rr := postJSON(t, func(w http.ResponseWriter, r *http.Request) {
 		r = r.WithContext(context.WithValue(r.Context(), server.ContextKeyUserID, userID))
@@ -438,9 +521,9 @@ func TestDisable2FA_InvalidBody(t *testing.T) {
 
 	userID := generateUUID()
 	_, _ = h.db.Exec(
-		`INSERT INTO users (id, username, email, password_hash, role, status, email_verified, two_factor_enabled, created_at, updated_at)
-		 VALUES (?, ?, ?, ?, 'user', 'active', 1, 0, datetime('now'), datetime('now'))`,
-		userID, "d2fa_badjson", "d2fa_badjson@example.com", "argon2id-placeholder",
+		`INSERT INTO users (id, username, email, password_hash, role, status, email_verified, created_at, updated_at)
+		 VALUES (?, ?, ?, ?, 'user', 'active', 1, datetime('now'), datetime('now'))`,
+		userID, "d2fa_badjson", "d2fa_badjson@cassocial.invalid", "argon2id-placeholder",
 	)
 
 	req := httptest.NewRequest(http.MethodPost, "/api/auth/2fa/disable", bytes.NewBufferString("not json"))
@@ -475,15 +558,8 @@ func TestDisable2FA_InvalidCode(t *testing.T) {
 	h := newTestAuthHandlers(t)
 
 	// Insert a user with 2FA enabled so the handler reaches Verify2FACode.
-	userID := generateUUID()
-	_, err := h.db.Exec(
-		`INSERT INTO users (id, username, email, password_hash, role, status, email_verified, two_factor_enabled, two_factor_secret, created_at, updated_at)
-		 VALUES (?, ?, ?, ?, 'user', 'active', 1, 1, 'INVALIDSECRET', datetime('now'), datetime('now'))`,
-		userID, "d2fa_badcode", "d2fa_badcode@example.com", "argon2id-placeholder",
-	)
-	if err != nil {
-		t.Fatalf("insert user: %v", err)
-	}
+	userID := createTestStoreUser(t, h.db, "d2fa_badcode", "d2fa_badcode@cassocial.invalid", "argon2id-placeholder", "active", true)
+	storeActiveTestTOTP(t, h, userID, "INVALIDSECRET")
 
 	rr := postJSON(t, func(w http.ResponseWriter, r *http.Request) {
 		r = r.WithContext(context.WithValue(r.Context(), server.ContextKeyUserID, userID))
@@ -503,19 +579,17 @@ func TestDisable2FA_InvalidCode(t *testing.T) {
 func TestRegister_RegistrationDisabled(t *testing.T) {
 	h := newTestAuthHandlers(t)
 
-	if _, err := h.db.Exec(`UPDATE settings SET value = 'false' WHERE key = 'registration_enabled'`); err != nil {
-		t.Fatalf("disabling registration: %v", err)
-	}
+	h.ConfigureUserAccounts(true, "private")
 
 	rr := postJSON(t, h.Register, "/api/auth/register", map[string]string{
 		"username": "shouldnotexist",
-		"email":    "shouldnotexist@example.com",
+		"email":    "shouldnotexist@cassocial.invalid",
 		"password": "ValidPass1",
 	})
 
-	if rr.Code != http.StatusForbidden {
-		t.Errorf("Register with registration disabled returned %d, want %d; body: %s",
-			rr.Code, http.StatusForbidden, rr.Body.String())
+	if rr.Code != http.StatusNotFound {
+		t.Errorf("Register with private registration returned %d, want %d; body: %s",
+			rr.Code, http.StatusNotFound, rr.Body.String())
 	}
 }
 
@@ -524,7 +598,7 @@ func TestRegister_DuplicateUsername(t *testing.T) {
 
 	rr := postJSON(t, h.Register, "/api/auth/register", map[string]string{
 		"username": "dupuser",
-		"email":    "dupuser1@example.com",
+		"email":    "dupuser1@cassocial.invalid",
 		"password": "ValidPass1",
 	})
 	if rr.Code != http.StatusCreated {
@@ -533,7 +607,7 @@ func TestRegister_DuplicateUsername(t *testing.T) {
 
 	rr = postJSON(t, h.Register, "/api/auth/register", map[string]string{
 		"username": "dupuser",
-		"email":    "dupuser2@example.com",
+		"email":    "dupuser2@cassocial.invalid",
 		"password": "ValidPass1",
 	})
 	if rr.Code != http.StatusConflict {
@@ -547,7 +621,7 @@ func TestRegister_DuplicateEmail(t *testing.T) {
 
 	rr := postJSON(t, h.Register, "/api/auth/register", map[string]string{
 		"username": "dupemailuser1",
-		"email":    "dupemail@example.com",
+		"email":    "dupemail@cassocial.invalid",
 		"password": "ValidPass1",
 	})
 	if rr.Code != http.StatusCreated {
@@ -556,7 +630,7 @@ func TestRegister_DuplicateEmail(t *testing.T) {
 
 	rr = postJSON(t, h.Register, "/api/auth/register", map[string]string{
 		"username": "dupemailuser2",
-		"email":    "dupemail@example.com",
+		"email":    "dupemail@cassocial.invalid",
 		"password": "ValidPass1",
 	})
 	if rr.Code != http.StatusConflict {
@@ -571,13 +645,11 @@ func TestLogin_Success(t *testing.T) {
 	h := newTestAuthHandlers(t)
 
 	// Disable email verification so login works.
-	if _, err := h.db.Exec(`UPDATE settings SET value = 'false' WHERE key = 'email_verification_required'`); err != nil {
-		t.Fatalf("disabling email verification: %v", err)
-	}
+	h.auth.SetEmailVerificationRequired(false)
 
 	rr := postJSON(t, h.Register, "/api/auth/register", map[string]string{
 		"username": "loginuser",
-		"email":    "loginuser@example.com",
+		"email":    "loginuser@cassocial.invalid",
 		"password": "ValidPass1",
 	})
 	if rr.Code != http.StatusCreated {
@@ -596,8 +668,80 @@ func TestLogin_Success(t *testing.T) {
 	if err := jsonDecode(rr.Body.Bytes(), &resp); err != nil {
 		t.Fatalf("decode login response: %v", err)
 	}
-	if token, _ := resp["token"].(string); token == "" {
+	token, _ := resp["token"].(string)
+	if token == "" {
 		t.Error("Login response missing token field")
+	}
+	if len(token) != len("usr_")+32 || token[:4] != "usr_" {
+		t.Fatalf("Login returned token with unexpected format: %q", token)
+	}
+	user, err := h.auth.GetUserByUsernameOrEmail("loginuser")
+	if err != nil {
+		t.Fatalf("find logged-in user: %v", err)
+	}
+	tokens, err := h.db.ListUserAPITokens(user.ID)
+	if err != nil {
+		t.Fatalf("list login tokens: %v", err)
+	}
+	if len(tokens) != 1 {
+		t.Fatalf("stored %d login tokens, want 1", len(tokens))
+	}
+	if len(tokens[0].Name) != len("login-")+8 || tokens[0].Name[:6] != "login-" {
+		t.Errorf("stored login token name %q does not match login-{8 hex}", tokens[0].Name)
+	} else if _, err := hex.DecodeString(tokens[0].Name[6:]); err != nil {
+		t.Errorf("stored login token suffix is not hexadecimal: %q", tokens[0].Name)
+	}
+	if tokens[0].Scope != "global" {
+		t.Errorf("login token scope = %q, want global", tokens[0].Scope)
+	}
+	if tokens[0].ExpiresAt == nil {
+		t.Error("login token expiry is missing")
+	} else if remaining := time.Until(*tokens[0].ExpiresAt); remaining < 23*time.Hour || remaining > 25*time.Hour {
+		t.Errorf("login token expiry has unexpected remaining lifetime: %v", remaining)
+	}
+	if tokens[0].TokenPrefix != token[:8] || tokens[0].TokenLast4 != token[len(token)-4:] {
+		t.Errorf("stored login token metadata does not match issued token")
+	}
+}
+
+func TestLogin_Success_ServerAdminIssuesAdminToken(t *testing.T) {
+	h := newTestAuthHandlers(t)
+	h.auth.SetEmailVerificationRequired(false)
+	passwordHash, err := server.HashPassword("ValidPass1")
+	if err != nil {
+		t.Fatalf("hash password: %v", err)
+	}
+	admin := &store.ServerAdmin{
+		ID:           "api-login-admin",
+		Username:     "apiloginadmin",
+		Email:        "apiloginadmin@cassocial.invalid",
+		PasswordHash: passwordHash,
+		IsPrimary:    true,
+	}
+	if err := h.db.CreateServerAdmin(admin); err != nil {
+		t.Fatalf("create admin: %v", err)
+	}
+	response := postJSON(t, h.Login, "/api/v1/server/auth/login", map[string]string{
+		"username": admin.Username,
+		"password": "ValidPass1",
+	})
+	if response.Code != http.StatusOK {
+		t.Fatalf("admin login returned %d: %s", response.Code, response.Body.String())
+	}
+	var body map[string]any
+	if err := jsonDecode(response.Body.Bytes(), &body); err != nil {
+		t.Fatalf("decode login response: %v", err)
+	}
+	token, _ := body["token"].(string)
+	if len(token) != len("adm_")+32 || !strings.HasPrefix(token, "adm_") {
+		t.Fatalf("admin login token = %q, want adm_ plus 32 characters", token)
+	}
+	tokens, err := h.db.ListAdminAPITokens(admin.ID)
+	if err != nil || len(tokens) != 1 {
+		t.Fatalf("admin login token inventory count=%d err=%v", len(tokens), err)
+	}
+	if len(tokens[0].Name) != len("login-")+8 || !strings.HasPrefix(tokens[0].Name, "login-") || tokens[0].TokenPrefix != token[:8] {
+		t.Fatalf("admin login token metadata does not match issued token: %+v", tokens[0])
 	}
 }
 
@@ -605,15 +749,7 @@ func TestLogin_UserNotActive(t *testing.T) {
 	h := newTestAuthHandlers(t)
 
 	// Insert a suspended user directly.
-	userID := generateUUID()
-	_, err := h.db.Exec(
-		`INSERT INTO users (id, username, email, password_hash, role, status, email_verified, two_factor_enabled, created_at, updated_at)
-		 VALUES (?, ?, ?, ?, 'user', 'suspended', 1, 0, datetime('now'), datetime('now'))`,
-		userID, "suspendeduser", "suspended@example.com", "argon2id-placeholder",
-	)
-	if err != nil {
-		t.Fatalf("insert suspended user: %v", err)
-	}
+	createTestStoreUser(t, h.db, "suspendeduser", "suspended@cassocial.invalid", "argon2id-placeholder", "suspended", true)
 
 	rr := postJSON(t, h.Login, "/api/auth/login", map[string]string{
 		"username": "suspendeduser",
@@ -629,14 +765,12 @@ func TestLogin_EmailNotVerified(t *testing.T) {
 	h := newTestAuthHandlers(t)
 
 	// Enable email verification requirement.
-	if _, err := h.db.Exec(`UPDATE settings SET value = 'true' WHERE key = 'email_verification_required'`); err != nil {
-		t.Fatalf("enabling email verification: %v", err)
-	}
+	h.auth.SetEmailVerificationRequired(true)
 
 	// Register a user (email_verified defaults to 0 when verification required).
 	rr := postJSON(t, h.Register, "/api/auth/register", map[string]string{
 		"username": "unverifuser",
-		"email":    "unverif@example.com",
+		"email":    "unverif@cassocial.invalid",
 		"password": "ValidPass1",
 	})
 	if rr.Code != http.StatusCreated {
@@ -662,34 +796,18 @@ func TestLogin_2FARequired(t *testing.T) {
 	h := newTestAuthHandlers(t)
 
 	// Disable email verification.
-	if _, err := h.db.Exec(`UPDATE settings SET value = 'false' WHERE key = 'email_verification_required'`); err != nil {
-		t.Fatalf("disabling email verification: %v", err)
-	}
-
-	// Insert a user with 2FA enabled.
-	userID := generateUUID()
-	_, err := h.db.Exec(
-		`INSERT INTO users (id, username, email, password_hash, role, status, email_verified, two_factor_enabled, two_factor_secret, created_at, updated_at)
-		 VALUES (?, ?, ?, ?, 'user', 'active', 1, 1, 'AAAAAAAAAAAAAAAA', datetime('now'), datetime('now'))`,
-		userID, "twofauser", "twofa@example.com", "placeholder",
-	)
-	if err != nil {
-		t.Fatalf("insert 2FA user: %v", err)
-	}
+	h.auth.SetEmailVerificationRequired(false)
 
 	// We can't verify the password with a placeholder hash, so test the
 	// 2FA-required path via direct DB setup with a real hashed password instead.
 	// Register the user properly then enable 2FA.
-	user, err := h.auth.Register("twofaloginuser", "twofalogin@example.com", "ValidPass1")
+	user, err := h.auth.Register("twofaloginuser", "twofalogin@cassocial.invalid", "ValidPass1")
 	if err != nil {
 		t.Fatalf("Register: %v", err)
 	}
-	_, err = h.db.Exec(
-		`UPDATE users SET two_factor_enabled = 1, two_factor_secret = 'AAAAAAAAAAAAAAAA', email_verified = 1 WHERE id = ?`,
-		user.ID,
-	)
-	if err != nil {
-		t.Fatalf("enable 2FA: %v", err)
+	storeActiveTestTOTP(t, h, user.ID, "AAAAAAAAAAAAAAAA")
+	if _, err := h.db.Exec(`UPDATE users SET email_verified = 1 WHERE id = ?`, user.ID); err != nil {
+		t.Fatalf("verify 2FA test account: %v", err)
 	}
 
 	// Disable email verification so the unverified check is bypassed.
@@ -719,7 +837,7 @@ func TestResetPassword_Success(t *testing.T) {
 	// Register a user.
 	rr := postJSON(t, h.Register, "/api/auth/register", map[string]string{
 		"username": "resetsuccessuser",
-		"email":    "resetsuccess@example.com",
+		"email":    "resetsuccess@cassocial.invalid",
 		"password": "ValidPass1",
 	})
 	if rr.Code != http.StatusCreated {
@@ -727,7 +845,7 @@ func TestResetPassword_Success(t *testing.T) {
 	}
 
 	// Obtain a real reset token via the auth service.
-	token, err := h.auth.RequestPasswordReset("resetsuccess@example.com")
+	token, err := h.auth.RequestPasswordReset("resetsuccess@cassocial.invalid")
 	if err != nil {
 		t.Fatalf("RequestPasswordReset: %v", err)
 	}
@@ -753,14 +871,14 @@ func TestVerifyEmail_Success(t *testing.T) {
 	// Register a user.
 	rr := postJSON(t, h.Register, "/api/auth/register", map[string]string{
 		"username": "verifyemailuser",
-		"email":    "verifyemail@example.com",
+		"email":    "verifyemail@cassocial.invalid",
 		"password": "ValidPass1",
 	})
 	if rr.Code != http.StatusCreated {
 		t.Fatalf("Register returned %d; body: %s", rr.Code, rr.Body.String())
 	}
 
-	// Inject a verification token directly into the email_verification_tokens table.
+	// Inject a verification token directly into the canonical email_verifications table.
 	// Store the SHA-256 hash — never the raw token.
 	rawToken := "testverifytoken123"
 	tokenHash := hashTestToken(rawToken)
@@ -772,14 +890,14 @@ func TestVerifyEmail_Success(t *testing.T) {
 		t.Fatalf("get user id: %v", err)
 	}
 	if _, err := h.db.Exec(
-		`INSERT INTO email_verification_tokens (user_id, token_hash, expires_at) VALUES (?, ?, ?)`,
-		userID, tokenHash, expiry,
+		`INSERT INTO email_verifications (id, user_type, user_id, email, purpose, token_hash, created_at, expires_at) VALUES (?, 'user', ?, ?, 'account', ?, ?, ?)`,
+		store.NewUUID(), userID, "verifyemail@cassocial.invalid", tokenHash, time.Now(), expiry,
 	); err != nil {
 		t.Fatalf("inject verification token: %v", err)
 	}
 
-	req := httptest.NewRequest(http.MethodGet, "/api/auth/verify-email/"+rawToken, nil)
-	req.SetPathValue("token", rawToken)
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/server/auth/verify", bytes.NewBufferString(`{"token":"`+rawToken+`"}`))
+	req.Header.Set("Content-Type", "application/json")
 	rr = httptest.NewRecorder()
 	h.VerifyEmail(rr, req)
 
@@ -798,6 +916,49 @@ func TestVerifyEmail_Success(t *testing.T) {
 	}
 }
 
+func TestVerifyEmailWebGetShowsConfirmationWithoutConsumingToken(t *testing.T) {
+	h := newTestAuthHandlers(t)
+	user, err := h.auth.Register("verifywebuser", "verifyweb@cassocial.invalid", "ValidPass1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	token, err := h.auth.GenerateEmailVerificationToken(user.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := initTemplates(); err != nil {
+		t.Fatal(err)
+	}
+	h.templateData = func(*http.Request) BaseTemplateData {
+		return BaseTemplateData{SiteName: "Cassocial", AuthBase: "/server/auth", CSRFToken: "csrf-test", T: func(key string) string { return key }}
+	}
+	request := httptest.NewRequest(http.MethodGet, "/server/auth/verify/"+token, nil)
+	request.SetPathValue("code", token)
+	response := httptest.NewRecorder()
+	h.VerifyEmail(response, request)
+	if response.Code != http.StatusOK {
+		t.Fatalf("confirmation page returned %d: %s", response.Code, response.Body.String())
+	}
+	if !bytes.Contains(response.Body.Bytes(), []byte(`action="/server/auth/verify/`+token+`"`)) ||
+		!bytes.Contains(response.Body.Bytes(), []byte(`name="csrf_token"`)) || bytes.Contains(response.Body.Bytes(), []byte(`name="token"`)) {
+		t.Fatalf("confirmation page does not keep the one-shot token in the action path: %s", response.Body.String())
+	}
+	if response.Header().Get("Cache-Control") != "no-store, private" || response.Header().Get("Referrer-Policy") != "no-referrer" {
+		t.Fatalf("confirmation page security headers missing: %v", response.Header())
+	}
+	valid, err := h.auth.EmailVerificationTokenValid(token)
+	if err != nil || !valid {
+		t.Fatalf("GET consumed the verification token: valid=%v err=%v", valid, err)
+	}
+	invalidRequest := httptest.NewRequest(http.MethodGet, "/server/auth/verify/not-a-valid-token", nil)
+	invalidRequest.SetPathValue("code", "not-a-valid-token")
+	invalidResponse := httptest.NewRecorder()
+	h.VerifyEmail(invalidResponse, invalidRequest)
+	if invalidResponse.Code != http.StatusNotFound {
+		t.Fatalf("invalid verification link returned %d, want 404", invalidResponse.Code)
+	}
+}
+
 // TestForgotPassword_DBError verifies that when RequestPasswordReset returns a non-ErrUserNotFound
 // error (triggered here by closing the DB), ForgotPassword returns 200 with a safe message
 // (no enumeration) rather than exposing the error.
@@ -806,17 +967,17 @@ func TestForgotPassword_DBError(t *testing.T) {
 	if err != nil {
 		t.Fatalf("store.Connect: %v", err)
 	}
-	if err := db.RunMigrations(); err != nil {
-		db.Close()
-		t.Fatalf("RunMigrations: %v", err)
+	if err := db.EnsureSchema(); err != nil {
+		_ = db.Close()
+		t.Fatalf("EnsureSchema: %v", err)
 	}
 
 	authSvc := server.NewAuth(db, "test-jwt-secret-for-tests")
 
 	// Insert a user so GetUserByEmail finds it (before we close the DB).
-	user, err := authSvc.Register("dberroruser", "dberror@example.com", "ValidPass1")
+	user, err := authSvc.Register("dberroruser", "dberror@cassocial.invalid", "ValidPass1")
 	if err != nil {
-		db.Close()
+		_ = db.Close()
 		t.Fatalf("Register: %v", err)
 	}
 	_ = user
@@ -825,10 +986,10 @@ func TestForgotPassword_DBError(t *testing.T) {
 
 	// Close the DB — GetUserByEmail will now return a DB error (not ErrUserNotFound),
 	// causing RequestPasswordReset to propagate a non-nil error.
-	db.Close()
+	_ = db.Close()
 
 	rr := postJSON(t, h.ForgotPassword, "/api/auth/forgot-password", map[string]string{
-		"email": "dberror@example.com",
+		"email": "dberror@cassocial.invalid",
 	})
 
 	// The handler must return 200 regardless (no enumeration).
@@ -845,28 +1006,28 @@ func TestResetPassword_DBError(t *testing.T) {
 	if err != nil {
 		t.Fatalf("store.Connect: %v", err)
 	}
-	if err := db.RunMigrations(); err != nil {
-		db.Close()
-		t.Fatalf("RunMigrations: %v", err)
+	if err := db.EnsureSchema(); err != nil {
+		_ = db.Close()
+		t.Fatalf("EnsureSchema: %v", err)
 	}
 
 	authSvc := server.NewAuth(db, "test-jwt-secret-for-tests")
 
 	// Register a user and get a valid reset token.
-	if _, err := authSvc.Register("resetdberroruser", "resetdberror@example.com", "ValidPass1"); err != nil {
-		db.Close()
+	if _, err := authSvc.Register("resetdberroruser", "resetdberror@cassocial.invalid", "ValidPass1"); err != nil {
+		_ = db.Close()
 		t.Fatalf("Register: %v", err)
 	}
-	token, err := authSvc.RequestPasswordReset("resetdberror@example.com")
+	token, err := authSvc.RequestPasswordReset("resetdberror@cassocial.invalid")
 	if err != nil || token == "" {
-		db.Close()
+		_ = db.Close()
 		t.Fatalf("RequestPasswordReset: err=%v token=%q", err, token)
 	}
 
 	h := NewAuthHandlers(authSvc, db, newTestMailer(t), "https://test.example")
 
 	// Close the DB so that the UPDATE inside auth.ResetPassword fails.
-	db.Close()
+	_ = db.Close()
 
 	rr := postJSON(t, h.ResetPassword, "/api/auth/reset-password", map[string]string{
 		"token":    token,

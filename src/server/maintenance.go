@@ -8,7 +8,8 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/casapps/cassocial/src/server/store"
+	"github.com/webappsgo/cassocial/src/config"
+	"github.com/webappsgo/cassocial/src/server/store"
 )
 
 // MaintenanceMode handles maintenance mode operations
@@ -29,7 +30,7 @@ func (m *MaintenanceMode) IsEnabled() bool {
 	if err != nil {
 		return false
 	}
-	return enabled == "true"
+	return config.IsTruthy(enabled)
 }
 
 // Enable enables maintenance mode
@@ -126,12 +127,12 @@ func MaintenanceMiddleware(mm *MaintenanceMode) func(http.Handler) http.Handler 
 
 			// API requests get JSON response
 			if r.Header.Get("Accept") == "application/json" ||
-			   len(r.URL.Path) > 4 && r.URL.Path[:5] == "/api/" {
+				len(r.URL.Path) > 4 && r.URL.Path[:5] == "/api/" {
 				w.Header().Set("Content-Type", "application/json")
 				w.WriteHeader(http.StatusServiceUnavailable)
-				json.NewEncoder(w).Encode(map[string]interface{}{
-					"error":   "Service temporarily unavailable",
-					"message": message,
+				_ = json.NewEncoder(w).Encode(map[string]interface{}{
+					"error":       "Service temporarily unavailable",
+					"message":     message,
 					"retry_after": 3600,
 				})
 				return
@@ -141,7 +142,7 @@ func MaintenanceMiddleware(mm *MaintenanceMode) func(http.Handler) http.Handler 
 			html := generateMaintenanceHTML(message)
 			w.Header().Set("Content-Type", "text/html")
 			w.WriteHeader(http.StatusServiceUnavailable)
-			w.Write([]byte(html))
+			_, _ = w.Write([]byte(html))
 		})
 	}
 }

@@ -1,0 +1,13 @@
+{{template "base" .}}
+
+{{define "content"}}
+<div class="container container-sm">
+  <header class="page-header"><h1 id="page-title" class="page-title">Security report status</h1></header>
+  <section class="section-card" aria-labelledby="status-heading">
+    <h2 id="status-heading">{{t "page.status"}}</h2>
+    <p>{{.StatusLabel}}</p>
+    {{if .Comment}}<h3 id="maintainer-update-heading">{{t "page.maintainer_update"}}</h3><p>{{.Comment}}</p>{{end}}
+    {{if .DisclosureDate}}<p>{{t "page.expected_disclosure_date"}}: {{.DisclosureDate}}</p>{{end}}
+  </section>
+</div>
+{{end}}

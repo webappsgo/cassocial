@@ -1,6 +1,7 @@
 package ssl
 
 import (
+	"context"
 	"crypto/tls"
 	"crypto/x509"
 	"fmt"
@@ -26,6 +27,107 @@ type Config struct {
 // Manager handles SSL/TLS certificates
 type Manager struct {
 	config *Config
+}
+
+// ResolveCertificatePaths selects a certificate using the configured manual
+// override, then system-managed, app-managed, and local certificate locations.
+func ResolveCertificatePaths(configDir, fqdn string, domains []string, certFile, keyFile string, letsEncrypt bool) (string, string, string) {
+	if certFile != "" || keyFile != "" {
+		return certFile, keyFile, "user"
+	}
+	if len(domains) > 0 && domains[0] != "" {
+		fqdn = domains[0]
+	}
+	if fqdn == "" {
+		return "", "", "none"
+	}
+	for _, domain := range uniqueDomains(fqdn, domains) {
+		base := filepath.Join("/etc/letsencrypt/live", domain)
+		cert, key := filepath.Join(base, "fullchain.pem"), filepath.Join(base, "privkey.pem")
+		if fileExists(cert) && fileExists(key) {
+			return cert, key, "system"
+		}
+	}
+	for _, domain := range uniqueDomains(fqdn, domains) {
+		base := filepath.Join(configDir, "ssl", "letsencrypt", domain)
+		cert, key := filepath.Join(base, "fullchain.pem"), filepath.Join(base, "privkey.pem")
+		if fileExists(cert) && fileExists(key) {
+			return cert, key, "app"
+		}
+	}
+	for _, domain := range uniqueDomains(fqdn, domains) {
+		base := filepath.Join(configDir, "ssl", "local", domain)
+		cert, key := filepath.Join(base, "fullchain.pem"), filepath.Join(base, "privkey.pem")
+		if fileExists(cert) && fileExists(key) {
+			return cert, key, "user"
+		}
+	}
+	if letsEncrypt {
+		base := filepath.Join(configDir, "ssl", "letsencrypt", fqdn)
+		return filepath.Join(base, "fullchain.pem"), filepath.Join(base, "privkey.pem"), "app"
+	}
+	return "", "", "none"
+}
+
+func uniqueDomains(fqdn string, domains []string) []string {
+	result := make([]string, 0, len(domains)+1)
+	seen := make(map[string]bool)
+	for _, domain := range append([]string{fqdn}, domains...) {
+		if domain != "" && !seen[domain] {
+			seen[domain] = true
+			result = append(result, domain)
+		}
+	}
+	return result
+}
+
+func fileExists(path string) bool {
+	info, err := os.Stat(path)
+	return err == nil && info.Mode().IsRegular()
+}
+
+// ServerTLSConfig loads the selected certificate at handshake time so a
+// successful ACME renewal becomes active without replacing the listener.
+func ServerTLSConfig(minVersion, certFile, keyFile string, alpn *ALPNChallengeProvider) *tls.Config {
+	return ServerTLSConfigWithSelector(minVersion, certFile, keyFile, alpn, nil)
+}
+
+// ServerTLSConfigWithSelector adds application-managed SNI certificates while
+// retaining the configured certificate as the fallback.
+func ServerTLSConfigWithSelector(minVersion, certFile, keyFile string, alpn *ALPNChallengeProvider, selectCertificate func(context.Context, string) (*tls.Certificate, bool, error)) *tls.Config {
+	version := uint16(tls.VersionTLS12)
+	if minVersion == "TLS1.3" {
+		version = tls.VersionTLS13
+	}
+	return &tls.Config{
+		MinVersion: version,
+		NextProtos: []string{"h2", "http/1.1", "acme-tls/1"},
+		GetCertificate: func(hello *tls.ClientHelloInfo) (*tls.Certificate, error) {
+			if hello != nil && containsProtocol(hello.SupportedProtos, "acme-tls/1") && alpn != nil {
+				certificate, err := alpn.GetCertificate(hello)
+				if err != nil || certificate != nil {
+					return certificate, err
+				}
+			}
+			if hello != nil && selectCertificate != nil {
+				certificate, matched, err := selectCertificate(hello.Context(), hello.ServerName)
+				if err != nil {
+					return nil, err
+				}
+				if matched {
+					return certificate, nil
+				}
+			}
+			if certFile == "" || keyFile == "" {
+				return nil, fmt.Errorf("TLS certificate is not available")
+			}
+			certificate, err := tls.LoadX509KeyPair(certFile, keyFile)
+			if err != nil {
+				return nil, fmt.Errorf("load TLS certificate")
+			}
+			return &certificate, nil
+		},
+	}
 }
 
 // NewManager creates a new SSL manager

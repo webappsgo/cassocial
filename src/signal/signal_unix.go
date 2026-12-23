@@ -65,9 +65,9 @@ func killProcess(pid int, graceful bool) error {
 		return err
 	}
 	if graceful {
-		return process.Signal(syscall.SIGTERM)
+		return processSignalFn(process, syscall.SIGTERM)
 	}
-	return process.Signal(syscall.SIGKILL)
+	return processSignalFn(process, syscall.SIGKILL)
 }
 
 // stopChildProcesses sends SIGTERM to children, SIGKILL after timeout (Unix)
@@ -79,7 +79,7 @@ func stopChildProcesses(timeout time.Duration) {
 		}
 
 		// Send SIGTERM (graceful)
-		process.Signal(syscall.SIGTERM)
+		_ = process.Signal(syscall.SIGTERM)
 	}
 
 	// Wait with timeout, then SIGKILL
@@ -97,6 +97,6 @@ func stopChildProcesses(timeout time.Duration) {
 			time.Sleep(100 * time.Millisecond)
 		}
 		// Force kill if still running
-		process.Signal(syscall.SIGKILL)
+		_ = process.Signal(syscall.SIGKILL)
 	}
 }

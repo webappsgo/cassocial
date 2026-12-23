@@ -7,18 +7,17 @@ import (
 
 // Theme represents a visual theme for profiles
 type Theme struct {
-	ID             string    `json:"id" db:"id"`
-	Name           string    `json:"name" db:"name"`
-	BackgroundColor string   `json:"background_color" db:"background_color"`
-	TextColor      string    `json:"text_color" db:"text_color"`
-	LinkBackground string    `json:"link_background" db:"link_background"`
-	LinkHover      string    `json:"link_hover" db:"link_hover"`
-	LinkText       string    `json:"link_text" db:"link_text"`
-	BorderRadius   string    `json:"border_radius" db:"border_radius"`
-	FontFamily     string    `json:"font_family" db:"font_family"`
-	IsPremium      bool      `json:"is_premium" db:"is_premium"`
-	PreviewImage   string    `json:"preview_image,omitempty" db:"preview_image"`
-	CreatedAt      time.Time `json:"created_at" db:"created_at"`
+	ID              string    `json:"id" db:"id"`
+	Name            string    `json:"name" db:"name"`
+	BackgroundColor string    `json:"background_color" db:"background_color"`
+	TextColor       string    `json:"text_color" db:"text_color"`
+	LinkBackground  string    `json:"link_background" db:"link_background"`
+	LinkHover       string    `json:"link_hover" db:"link_hover"`
+	LinkText        string    `json:"link_text" db:"link_text"`
+	BorderRadius    string    `json:"border_radius" db:"border_radius"`
+	FontFamily      string    `json:"font_family" db:"font_family"`
+	PreviewImage    string    `json:"preview_image,omitempty" db:"preview_image"`
+	CreatedAt       time.Time `json:"created_at" db:"created_at"`
 }
 
 var (
@@ -66,7 +65,6 @@ func GetDefaultTheme() *Theme {
 		LinkText:        "#ffffff",
 		BorderRadius:    "12px",
 		FontFamily:      "Inter, system-ui, sans-serif",
-		IsPremium:       false,
 		CreatedAt:       time.Now(),
 	}
 }
@@ -82,7 +80,6 @@ func GetLightTheme() *Theme {
 		LinkText:        "#212529",
 		BorderRadius:    "12px",
 		FontFamily:      "Inter, system-ui, sans-serif",
-		IsPremium:       false,
 	}
 }
 
@@ -97,7 +94,6 @@ func GetDraculaTheme() *Theme {
 		LinkText:        "#f8f8f2",
 		BorderRadius:    "12px",
 		FontFamily:      "Inter, system-ui, sans-serif",
-		IsPremium:       false,
 	}
 }
 
@@ -112,7 +108,6 @@ func GetOceanTheme() *Theme {
 		LinkText:        "#ccd6f6",
 		BorderRadius:    "12px",
 		FontFamily:      "Inter, system-ui, sans-serif",
-		IsPremium:       true,
 	}
 }
 
@@ -127,7 +122,6 @@ func GetSunsetTheme() *Theme {
 		LinkText:        "#e94560",
 		BorderRadius:    "12px",
 		FontFamily:      "Inter, system-ui, sans-serif",
-		IsPremium:       true,
 	}
 }
 
@@ -151,12 +145,12 @@ func isValidHexColor(color string) bool {
 // ApplyToProfile applies theme settings to a profile theme
 func (t *Theme) ApplyToProfile() map[string]string {
 	return map[string]string{
-		"--bg-primary":     t.BackgroundColor,
-		"--text-primary":   t.TextColor,
-		"--link-bg":        t.LinkBackground,
-		"--link-hover":     t.LinkHover,
-		"--link-text":      t.LinkText,
-		"--radius":         t.BorderRadius,
-		"--font-family":    t.FontFamily,
+		"--bg-primary":   t.BackgroundColor,
+		"--text-primary": t.TextColor,
+		"--link-bg":      t.LinkBackground,
+		"--link-hover":   t.LinkHover,
+		"--link-text":    t.LinkText,
+		"--radius":       t.BorderRadius,
+		"--font-family":  t.FontFamily,
 	}
 }

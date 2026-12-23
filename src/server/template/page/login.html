@@ -2,30 +2,33 @@
 
 {{define "content"}}
 <div class="container">
-  <div class="card card-login">
-    <div class="card-header">
-      <h1 class="card-title text-center">Sign In</h1>
+  <div class="section-card container-sm">
+    <div class="page-header">
+      <h1 class="text-center page-title">{{t "auth.sign_in_heading"}}</h1>
     </div>
-    <div class="card-body">
+    <div class="stack">
       {{if .FlashError}}
-      <div class="alert alert-danger" role="alert">
+      <div class="alert alert-error" role="alert">
         <span>{{.FlashError}}</span>
-        <button class="alert-close" aria-label="Dismiss">&times;</button>
+        <button class="btn btn-icon" data-js-alert-close aria-label="{{t "a11y.dismiss_alert"}}">&times;</button>
       </div>
       {{end}}
       {{if .FlashSuccess}}
       <div class="alert alert-success" role="alert">
         <span>{{.FlashSuccess}}</span>
-        <button class="alert-close" aria-label="Dismiss">&times;</button>
+        <button class="btn btn-icon" data-js-alert-close aria-label="{{t "a11y.dismiss_alert"}}">&times;</button>
       </div>
       {{end}}
 
-      <form method="POST" action="/auth/login" novalidate>
+      <form method="POST" action="{{if .TwoFactorRequired}}{{.AuthBase}}/2fa{{else}}{{.AuthBase}}/login{{end}}">
         <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
-
+        {{if .TwoFactorRequired}}
+        <input type="hidden" name="partial_token" value="{{.TwoFactorPartialToken}}">
+        <div class="form-group"><label for="code">{{t "auth.authentication_code"}}</label><input class="input" id="code" name="code" inputmode="numeric" autocomplete="one-time-code" required></div>
+        {{else}}
         <div class="form-group">
-          <label for="username">Username or Email</label>
-          <input type="text"
+          <label for="username">{{t "auth.username_or_email"}}</label>
+          <input class="input" type="text"
                  id="username"
                  name="username"
                  autocomplete="username"
@@ -33,28 +36,59 @@
                  aria-required="true"
                  value="{{.FormUsername}}">
         </div>
-
         <div class="form-group">
-          <label for="password">Password</label>
-          <input type="password"
+          <label for="password">{{t "auth.password"}}</label>
+          <input class="input" type="password"
                  id="password"
                  name="password"
                  autocomplete="current-password"
                  required
                  aria-required="true">
         </div>
+        {{end}}
 
-        <button type="submit" class="btn btn-primary btn-rounded w-full">Sign In</button>
+        <button type="submit" class="btn btn-primary btn--block">{{t "auth.sign_in_heading"}}</button>
       </form>
+      {{if .TwoFactorRequired}}
+      <form method="POST" action="{{.AuthBase}}/recovery/use">
+        <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+        <input type="hidden" name="partial_token" value="{{.TwoFactorPartialToken}}">
+        <div class="form-group"><label for="recovery-key">{{t "users.security.recovery_key"}}</label><input class="input" id="recovery-key" name="recovery_key" autocomplete="one-time-code" required></div>
+        <button type="submit" class="btn btn-secondary btn--block">{{t "auth.sign_in_heading"}}</button>
+      </form>
+      {{end}}
+      <section class="section-card" data-passkey-login data-auth-base="{{.AuthBase}}" data-unsupported="{{t "auth.passkey_browser_help"}}" data-waiting="{{t "users.passkeys.signin_waiting"}}" data-failed="{{t "users.passkeys.signin_failed"}}" aria-labelledby="passkey-login-heading">
+        <h2 id="passkey-login-heading">{{t "auth.passkey_heading"}}</h2>
+        <button type="button" class="btn btn-secondary btn--block" data-passkey-login-button>{{t "auth.passkey_continue"}}</button>
+        <p data-passkey-login-status role="status" aria-live="polite"></p>
+        <noscript><p>{{t "auth.passkey_browser_help"}}</p></noscript>
+      </section>
 
-      <p class="text-center mt-2">
-        <a href="/auth/forgot-password">Forgot your password?</a>
-      </p>
+      {{range .OIDCProviders}}
+      <p class="text-center"><a class="btn btn-secondary btn--block" href="{{$.AuthBase}}/oidc/{{.Name}}">{{t "auth.login"}}{{if .DisplayName}} — {{.DisplayName}}{{else}} — {{.Name}}{{end}}</a></p>
+      {{end}}
+
+      {{range .LDAPProviders}}
+      <form method="POST" action="{{$.AuthBase}}/ldap/{{.Name}}">
+        <input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
+        <h2>{{if .DisplayName}}{{.DisplayName}}{{else}}{{.Name}}{{end}}</h2>
+        <div class="form-group"><label for="ldap-username-{{.Name}}">{{t "auth.username"}}</label><input class="input" id="ldap-username-{{.Name}}" name="username" autocomplete="username" required></div>
+        <div class="form-group"><label for="ldap-password-{{.Name}}">{{t "auth.password"}}</label><input class="input" id="ldap-password-{{.Name}}" name="password" type="password" autocomplete="current-password" required></div>
+        <button type="submit" class="btn btn-secondary btn--block">{{t "auth.directory_sign_in"}}</button>
+      </form>
+      {{end}}
+
+      {{range .SAMLProviders}}
+      <p class="text-center"><a class="btn btn-secondary btn--block" href="{{$.AuthBase}}/saml/{{.Name}}">{{t "auth.saml_sign_in"}}{{if .DisplayName}} — {{.DisplayName}}{{else}} — {{.Name}}{{end}}</a></p>
+      {{end}}
+
+      {{if .RegistrationEnabled}}<p class="text-center mt-2"><a href="{{.AuthBase}}/password/forgot">{{t "auth.forgot_password"}}</a></p>{{end}}
+
     </div>
     {{if .RegistrationEnabled}}
-    <div class="card-footer text-center">
-      <p class="footer-text">
-        Don&rsquo;t have an account? <a href="/auth/register">Create one</a>
+    <div class="cluster text-center">
+      <p class="text-muted">
+        {{t "auth.no_account"}} <a href="{{.AuthBase}}/register">{{t "auth.create_one"}}</a>
       </p>
     </div>
     {{end}}

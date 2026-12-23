@@ -1,0 +1,14 @@
+{{template "admin" .}}
+
+{{define "content"}}
+<header class="page-header"><h1 class="page-title">{{t "admin.user_invites.title"}}</h1><p class="page-lead">{{t "admin.user_invites.description"}}</p></header>
+{{if .FlashSuccess}}<div class="alert alert-success" role="status">{{.FlashSuccess}}</div>{{end}}
+{{if .FlashError}}<div class="alert alert-error" role="alert">{{.FlashError}}</div>{{end}}
+{{if .NewCode}}<section class="section-card" aria-labelledby="invite-code-heading"><h2 id="invite-code-heading">{{t "admin.user_invites.code_title"}}</h2><p>{{t "admin.user_invites.code_warning"}}</p><p><a href="/server/auth/invite/user/{{.NewCode}}">{{t "admin.user_invites.open_link"}}</a></p><label for="invite-code">{{t "admin.user_invites.code_label"}}</label><input class="input" id="invite-code" readonly value="{{.NewCode}}"></section>{{end}}
+<section class="section-card" aria-labelledby="create-invite-heading"><h2 id="create-invite-heading">{{t "admin.user_invites.create"}}</h2>
+<form method="post" action="{{.AdminBase}}/users/invites"><label for="invite-username">{{t "admin.user_invites.username"}}</label><input class="input" id="invite-username" name="username" minlength="3" maxlength="30" required autocomplete="off"><label for="invite-role">{{t "admin.roles.name"}}</label><select class="input" id="invite-role" name="role" required>{{range .Roles}}<option value="{{.Name}}"{{if eq .Name "user"}} selected{{end}}>{{.Name}}</option>{{end}}</select><label for="invite-expires">{{t "admin.user_invites.expires_at"}}</label><input class="input" id="invite-expires" name="expires_at" type="text" placeholder="2026-12-31T12:00:00Z"><button class="btn btn-primary" type="submit">{{t "admin.user_invites.submit"}}</button></form>
+</section>
+<section class="section-card" aria-labelledby="user-invites-heading"><h2 id="user-invites-heading">{{t "admin.user_invites.list"}}</h2>
+{{if .Invites}}<div class="table-wrapper"><table class="data-table"><caption>{{t "admin.user_invites.list"}}</caption><thead><tr><th scope="col">{{t "admin.user_invites.username"}}</th><th scope="col">{{t "admin.roles.name"}}</th><th scope="col">{{t "admin.user_invites.status"}}</th><th scope="col">{{t "admin.user_invites.uses"}}</th><th scope="col">{{t "admin.user_invites.created_at"}}</th><th scope="col">{{t "admin.user_invites.actions"}}</th></tr></thead><tbody>{{range .Invites}}<tr><td>{{.Username}}</td><td>{{.Role}}</td><td>{{.Status}}</td><td>{{.UseCount}} / {{.MaxUses}}</td><td>{{formatAdminDate .CreatedAt $.AdminDateFormat}}</td><td>{{if eq .Status "active"}}<form method="post" action="{{$.AdminBase}}/users/invites/{{.ID}}/revoke"><button class="btn btn-secondary" type="submit">{{t "admin.user_invites.revoke"}}</button></form>{{end}}</td></tr>{{end}}</tbody></table></div>{{else}}<p class="empty-state">{{t "admin.user_invites.empty"}}</p>{{end}}
+</section>
+{{end}}

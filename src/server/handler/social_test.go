@@ -7,8 +7,8 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	"github.com/casapps/cassocial/src/config"
-	"github.com/casapps/cassocial/src/server/store"
+	"github.com/webappsgo/cassocial/src/config"
+	"github.com/webappsgo/cassocial/src/server/store"
 )
 
 func newTestSocialHandler(t *testing.T) (*SocialHandler, *store.DB) {
@@ -18,10 +18,10 @@ func newTestSocialHandler(t *testing.T) (*SocialHandler, *store.DB) {
 	if err != nil {
 		t.Fatalf("store.Connect: %v", err)
 	}
-	t.Cleanup(func() { db.Close() })
+	t.Cleanup(func() { _ = db.Close() })
 
-	if err := db.RunMigrations(); err != nil {
-		t.Fatalf("RunMigrations: %v", err)
+	if err := db.EnsureSchema(); err != nil {
+		t.Fatalf("EnsureSchema: %v", err)
 	}
 
 	return NewSocialHandler(&config.Config{}, db), db
@@ -123,7 +123,7 @@ func TestHandleFeaturedProfiles(t *testing.T) {
 // TestHandleVerifyProfile covers: wrong method, missing auth, bad JSON, valid request.
 func TestHandleVerifyProfile(t *testing.T) {
 	h, db := newTestSocialHandler(t)
-	userID := createTestUser(t, db, "verifyuser", "verifyuser@example.com")
+	userID := createTestUser(t, db, "verifyuser", "verifyuser@cassocial.invalid")
 
 	t.Run("wrong method returns 405", func(t *testing.T) {
 		req := httptest.NewRequest(http.MethodGet, "/api/verify", nil)
@@ -157,7 +157,7 @@ func TestHandleVerifyProfile(t *testing.T) {
 	t.Run("valid request returns 200", func(t *testing.T) {
 		body, _ := json.Marshal(map[string]string{
 			"profile_id": "p1",
-			"proof":      "https://example.com/proof",
+			"proof":      "https://cassocial.invalid/proof",
 		})
 		req := httptest.NewRequest(http.MethodPost, "/api/verify", bytes.NewReader(body))
 		req.Header.Set("Content-Type", "application/json")
@@ -249,12 +249,12 @@ func TestGetIntParam(t *testing.T) {
 		defVal   int
 		expected int
 	}{
-		{"", "page", 1, 1},          // missing → default
-		{"page=5", "page", 1, 5},    // valid integer
-		{"page=abc", "page", 1, 1},  // non-integer → default
-		{"page=0", "page", 1, 0},    // zero is a valid int
-		{"page=-1", "page", 1, -1},  // negative is a valid int
-		{"page=", "page", 3, 3},     // empty string → default
+		{"", "page", 1, 1},         // missing → default
+		{"page=5", "page", 1, 5},   // valid integer
+		{"page=abc", "page", 1, 1}, // non-integer → default
+		{"page=0", "page", 1, 0},   // zero is a valid int
+		{"page=-1", "page", 1, -1}, // negative is a valid int
+		{"page=", "page", 3, 3},    // empty string → default
 	}
 
 	for _, tt := range tests {

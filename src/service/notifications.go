@@ -6,7 +6,7 @@ import (
 	"sync"
 	"time"
 
-	models "github.com/casapps/cassocial/src/server/model"
+	models "github.com/webappsgo/cassocial/src/server/model"
 )
 
 // NotificationType represents different types of notifications
@@ -26,9 +26,9 @@ const (
 type NotificationPriority int
 
 const (
-	PriorityNormal    NotificationPriority = 1  // 1 retry
-	PriorityHigh      NotificationPriority = 3  // 3 retries
-	PriorityEmergency NotificationPriority = 5  // 5 retries
+	PriorityNormal    NotificationPriority = 1 // 1 retry
+	PriorityHigh      NotificationPriority = 3 // 3 retries
+	PriorityEmergency NotificationPriority = 5 // 5 retries
 )
 
 // Notification represents a queued notification

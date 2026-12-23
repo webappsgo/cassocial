@@ -1,0 +1,33 @@
+{{template "admin" .}}
+
+{{define "content"}}
+<header class="page-header" aria-labelledby="page-content-heading">
+  <nav class="breadcrumb" aria-label="{{t "navigation.breadcrumb"}}"><a href="{{.AdminBase}}/pages"><span aria-hidden="true">← </span>{{t "admin.pages.title"}}</a></nav>
+  <h1 id="page-content-heading" class="page-title">{{t .PageKey}}</h1>
+  <p class="page-lead">{{t "admin.pages.description"}}</p>
+</header>
+{{if .FlashError}}<p class="alert alert-error" role="alert">{{.FlashError}}</p>{{end}}
+{{if .FlashSuccess}}<p class="alert alert-success" role="status">{{.FlashSuccess}}</p>{{end}}
+<section class="section-card" aria-labelledby="page-content-editor-heading">
+  <h2 id="page-content-editor-heading">{{t "admin.pages.content"}}</h2>
+  <form method="post" action="{{.AdminBase}}/pages/{{.PageName}}">
+    <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+    <div class="form-group">
+      <label for="page-content">{{t "admin.pages.content"}}</label>
+      <textarea class="input" id="page-content" name="content" rows="20" aria-describedby="page-content-help">{{.Content}}</textarea>
+      <p id="page-content-help" class="form-group-help">{{t "admin.pages.content_help"}}</p>
+    </div>
+    <div class="form-actions">
+      <button class="btn" type="submit" name="action" value="preview">{{t "admin.pages.preview"}}</button>
+      <button class="btn btn-primary" type="submit" name="action" value="save">{{t "button.save"}}</button>
+      {{if or (eq .PageName "privacy") (eq .PageName "terms")}}<button class="btn" type="submit" name="action" value="reset">{{t "action.reset"}}</button>{{end}}
+    </div>
+  </form>
+</section>
+{{if .Previewed}}
+<section class="section-card" aria-labelledby="page-preview-heading">
+  <h2 id="page-preview-heading">{{t "admin.pages.preview_result"}}</h2>
+  {{if .PreviewHTML}}<div class="markdown-content">{{.PreviewHTML}}</div>{{else}}<p>{{t "admin.pages.preview_empty"}}</p>{{end}}
+</section>
+{{end}}
+{{end}}

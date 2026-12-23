@@ -1,0 +1,71 @@
+{{template "admin" .}}
+
+{{define "content"}}
+<header class="page-header">
+  <h1 class="page-title">{{t "admin.moderation.users.title"}}</h1>
+  <p class="page-lead">{{t "admin.moderation.users.description"}}</p>
+</header>
+{{if .FlashSuccess}}<div class="alert alert-success" role="status">{{.FlashSuccess}}</div>{{end}}
+{{if .FlashError}}<div class="alert alert-error" role="alert">{{.FlashError}}</div>{{end}}
+
+<section class="section-card" aria-labelledby="moderation-search-heading">
+  <h2 id="moderation-search-heading">{{t "admin.moderation.users.search_title"}}</h2>
+  <form class="search-form" method="get" action="{{.AdminBase}}/moderation/users">
+    <div class="search-form-row">
+      <div class="form-group">
+        <label for="moderation-query">{{t "admin.moderation.users.search_label"}}</label>
+        <input class="input" id="moderation-query" name="q" type="search" value="{{.Search}}" maxlength="128" autocomplete="off">
+      </div>
+      <div class="form-group">
+        <label for="moderation-status">{{t "admin.moderation.users.status_label"}}</label>
+        <select class="input" id="moderation-status" name="status">
+          <option value="">{{t "admin.moderation.users.status_all"}}</option>
+          <option value="active"{{if eq .StatusFilter "active"}} selected{{end}}>{{t "admin.moderation.status.active"}}</option>
+          <option value="disabled"{{if eq .StatusFilter "disabled"}} selected{{end}}>{{t "admin.moderation.status.disabled"}}</option>
+          <option value="pending_verification"{{if eq .StatusFilter "pending_verification"}} selected{{end}}>{{t "admin.moderation.status.pending_verification"}}</option>
+          <option value="deleted"{{if eq .StatusFilter "deleted"}} selected{{end}}>{{t "admin.moderation.status.deleted"}}</option>
+        </select>
+      </div>
+      <button class="btn btn-primary" type="submit">{{t "admin.moderation.users.search_submit"}}</button>
+    </div>
+  </form>
+</section>
+
+<section class="section-card" aria-labelledby="moderation-users-heading">
+  <h2 id="moderation-users-heading">{{t "admin.moderation.users.list_title"}}</h2>
+  {{if .Users}}
+  <div class="table-wrapper">
+    <table class="data-table">
+      <caption>{{t "admin.moderation.users.list_caption"}}</caption>
+      <thead><tr>
+        <th scope="col">{{t "admin.moderation.users.username"}}</th>
+        <th scope="col">{{t "admin.moderation.users.email"}}</th>
+        <th scope="col">{{t "admin.moderation.users.status"}}</th>
+        <th scope="col">{{t "admin.moderation.users.role"}}</th>
+        <th scope="col">{{t "admin.moderation.users.created"}}</th>
+        <th scope="col">{{t "admin.moderation.users.actions"}}</th>
+      </tr></thead>
+      <tbody>
+      {{range .Users}}
+        <tr>
+          <th scope="row"><a href="{{$.AdminBase}}/moderation/users/{{.ID}}">{{.Username}}</a></th>
+          <td>{{.MaskedEmail}}</td>
+          <td><span class="tag">{{t (printf "admin.moderation.status.%s" .Status)}}</span></td>
+          <td>{{.Role}}</td>
+          <td>{{formatAdminDate .CreatedAt $.AdminDateFormat}}</td>
+          <td><a class="btn btn-secondary" href="{{$.AdminBase}}/moderation/users/{{.ID}}">{{t "admin.moderation.users.view"}}</a></td>
+        </tr>
+      {{end}}
+      </tbody>
+    </table>
+  </div>
+  {{else}}
+  <p class="empty-state">{{t "admin.moderation.users.empty"}}</p>
+  {{end}}
+  {{if .NextCursor}}
+  <nav class="form-actions" aria-label="{{t "admin.moderation.users.pagination"}}">
+    <a class="btn btn-secondary" href="{{.AdminBase}}/moderation/users?cursor={{urlquery .NextCursor}}&amp;limit={{urlquery .Limit}}{{if .Search}}&amp;q={{urlquery .Search}}{{end}}{{if .StatusFilter}}&amp;status={{urlquery .StatusFilter}}{{end}}">{{t "admin.moderation.users.next_page"}}</a>
+  </nav>
+  {{end}}
+</section>
+{{end}}

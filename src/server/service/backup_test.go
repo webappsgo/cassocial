@@ -5,13 +5,16 @@ import (
 	"bytes"
 	"compress/gzip"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
-	"github.com/casapps/cassocial/src/config"
-	"github.com/casapps/cassocial/src/server/store"
+	"github.com/webappsgo/cassocial/src/config"
+	appPaths "github.com/webappsgo/cassocial/src/path"
+	"github.com/webappsgo/cassocial/src/server/store"
 )
 
 // newTestBackupService creates a BackupService wired to temp directories.
@@ -30,16 +33,17 @@ func newTestBackupService(t *testing.T) *BackupService {
 	cfg := &config.Config{
 		DataDir:   tmpDir,
 		ConfigDir: filepath.Join(tmpDir, "config"),
+		BackupDir: filepath.Join(tmpDir, "backup"),
 	}
 
 	db, err := store.Connect("sqlite", ":memory:")
 	if err != nil {
 		t.Fatalf("store.Connect: %v", err)
 	}
-	t.Cleanup(func() { db.Close() })
+	t.Cleanup(func() { _ = db.Close() })
 
-	if err := db.RunMigrations(); err != nil {
-		t.Fatalf("RunMigrations: %v", err)
+	if err := db.EnsureSchema(); err != nil {
+		t.Fatalf("EnsureSchema: %v", err)
 	}
 
 	return NewBackupService(cfg, db)
@@ -87,6 +91,112 @@ func TestBackupService_CreateBackup(t *testing.T) {
 	}
 }
 
+func TestBackupService_CreateBackup_UsesConfiguredDirectory(t *testing.T) {
+	svc := newTestBackupService(t)
+	backupDir := filepath.Join(t.TempDir(), "scheduled-backups")
+	svc.config.BackupDir = backupDir
+
+	backup, err := svc.CreateBackup("manual")
+	if err != nil {
+		t.Fatalf("CreateBackup: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(backupDir, backup.Filename)); err != nil {
+		t.Fatalf("backup was not written to configured directory: %v", err)
+	}
+	backups, err := svc.ListBackups()
+	if err != nil {
+		t.Fatalf("ListBackups: %v", err)
+	}
+	if len(backups) != 1 || backups[0].Filename != backup.Filename {
+		t.Fatalf("ListBackups() = %#v, want configured backup %q", backups, backup.Filename)
+	}
+}
+
+func TestBackupService_CreateBackupToUsesExplicitDestinationWithoutOverwrite(t *testing.T) {
+	svc := newTestBackupService(t)
+	destination := filepath.Join(t.TempDir(), "operator-backup.tar.gz")
+	created, err := svc.CreateBackupTo("manual", destination)
+	if err != nil {
+		t.Fatalf("CreateBackupTo: %v", err)
+	}
+	if created.Filename != filepath.Base(destination) {
+		t.Fatalf("backup filename = %q, want %q", created.Filename, filepath.Base(destination))
+	}
+	info, err := os.Stat(destination)
+	if err != nil {
+		t.Fatalf("stat explicit backup: %v", err)
+	}
+	if info.Mode().Perm() != 0600 {
+		t.Fatalf("explicit backup mode = %o, want 600", info.Mode().Perm())
+	}
+	if _, err := svc.CreateBackupTo("manual", destination); err == nil {
+		t.Fatal("CreateBackupTo replaced an existing archive")
+	}
+}
+
+func TestBackupService_OptionalSSLAndDataContents(t *testing.T) {
+	svc := newTestBackupService(t)
+	sslFile := filepath.Join(svc.config.ConfigDir, "ssl", "server.crt")
+	dataFile := filepath.Join(svc.config.DataDir, "uploads", "avatar.png")
+	for path, content := range map[string]string{sslFile: "certificate", dataFile: "avatar"} {
+		if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+			t.Fatalf("MkdirAll %q: %v", path, err)
+		}
+		if err := os.WriteFile(path, []byte(content), 0600); err != nil {
+			t.Fatalf("WriteFile %q: %v", path, err)
+		}
+	}
+	defaultBackup, err := svc.CreateBackup("manual")
+	if err != nil {
+		t.Fatalf("CreateBackup default: %v", err)
+	}
+	defaultNames := backupArchiveEntryNames(t, filepath.Join(svc.backupDir(), defaultBackup.Filename))
+	if defaultNames["config/ssl/server.crt"] || defaultNames["data/uploads/avatar.png"] {
+		t.Fatalf("default backup includes optional content: %#v", defaultNames)
+	}
+	requested := filepath.Join(t.TempDir(), "optional.tar.gz")
+	backup, err := svc.CreateBackupWithOptions("manual", "", requested, BackupOptions{IncludeSSL: true, IncludeData: true})
+	if err != nil {
+		t.Fatalf("CreateBackupWithOptions: %v", err)
+	}
+	names := backupArchiveEntryNames(t, filepath.Join(filepath.Dir(requested), backup.Filename))
+	for _, name := range []string{"config/ssl/server.crt", "data/uploads/avatar.png"} {
+		if !names[name] {
+			t.Errorf("optional backup omitted %q: %#v", name, names)
+		}
+	}
+	for name := range names {
+		if strings.HasPrefix(name, "data/db/") || strings.HasPrefix(name, "data/backup/") {
+			t.Errorf("optional data duplicated database or backup archives: %q", name)
+		}
+	}
+}
+
+func backupArchiveEntryNames(t *testing.T, filename string) map[string]bool {
+	t.Helper()
+	data, err := os.ReadFile(filename)
+	if err != nil {
+		t.Fatalf("ReadFile %q: %v", filename, err)
+	}
+	reader, err := gzip.NewReader(bytes.NewReader(data))
+	if err != nil {
+		t.Fatalf("gzip.NewReader: %v", err)
+	}
+	defer func() { _ = reader.Close() }()
+	tarReader := tar.NewReader(reader)
+	names := make(map[string]bool)
+	for {
+		header, err := tarReader.Next()
+		if err == io.EOF {
+			return names
+		}
+		if err != nil {
+			t.Fatalf("tar.Reader.Next: %v", err)
+		}
+		names[header.Name] = true
+	}
+}
+
 func TestBackupService_CreateBackup_Auto(t *testing.T) {
 	svc := newTestBackupService(t)
 
@@ -94,8 +204,340 @@ func TestBackupService_CreateBackup_Auto(t *testing.T) {
 	if err != nil {
 		t.Fatalf("CreateBackup auto: %v", err)
 	}
-	if !strings.Contains(backup.Filename, "auto") {
-		t.Errorf("auto backup filename should contain 'auto', got %q", backup.Filename)
+	if !strings.HasPrefix(backup.Filename, appPaths.InternalName()+"_backup_") {
+		t.Errorf("auto backup filename = %q, want dated project backup prefix", backup.Filename)
+	}
+	if strings.Contains(strings.TrimPrefix(backup.Filename, appPaths.InternalName()+"_backup_"), "_") {
+		t.Errorf("first auto full backup filename = %q, want date-only suffix", backup.Filename)
+	}
+}
+
+func TestBackupService_VerifyBackup(t *testing.T) {
+	svc := newTestBackupService(t)
+	created, err := svc.CreateBackup("manual")
+	if err != nil {
+		t.Fatalf("CreateBackup: %v", err)
+	}
+	verified, err := svc.VerifyBackup(created.Filename, "")
+	if err != nil {
+		t.Fatalf("VerifyBackup: %v", err)
+	}
+	if verified.Filename != created.Filename || verified.Type != "verified" {
+		t.Fatalf("VerifyBackup() = %#v, want verified archive %q", verified, created.Filename)
+	}
+
+	archivePath := filepath.Join(svc.backupDir(), created.Filename)
+	if err := os.WriteFile(archivePath, []byte("corrupt"), 0600); err != nil {
+		t.Fatalf("corrupt backup: %v", err)
+	}
+	if _, err := svc.VerifyBackup(created.Filename, ""); err == nil {
+		t.Fatal("VerifyBackup accepted a corrupt archive")
+	}
+}
+
+func TestBackupService_CreateScheduledBackupsCreatesDifferentialBeforeFull(t *testing.T) {
+	svc := newTestBackupService(t)
+	svc.config.Server.Backup.Retention.MaxBackups = 1
+	base, err := svc.CreateBackup("auto")
+	if err != nil {
+		t.Fatalf("CreateBackup base: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(svc.config.ConfigDir, "server.yml"), []byte("server:\n  mode: production\n"), 0600); err != nil {
+		t.Fatalf("write config: %v", err)
+	}
+	created, err := svc.CreateScheduledBackups()
+	if err != nil {
+		t.Fatalf("CreateScheduledBackups: %v", err)
+	}
+	if len(created) != 2 || created[0].Type != "incremental" || created[1].Type != "auto" {
+		t.Fatalf("scheduled backups = %#v, want incremental followed by full", created)
+	}
+	if got := created[0].Filename; got != appPaths.InternalName()+"-daily.tar.gz" {
+		t.Fatalf("daily incremental filename = %q", got)
+	}
+	if _, err := os.Stat(filepath.Join(svc.backupDir(), base.Filename)); err != nil {
+		t.Fatalf("incremental base was removed by retention: %v", err)
+	}
+	encoded, err := os.ReadFile(filepath.Join(svc.backupDir(), created[0].Filename))
+	if err != nil {
+		t.Fatalf("read incremental: %v", err)
+	}
+	reader, err := gzip.NewReader(bytes.NewReader(encoded))
+	if err != nil {
+		t.Fatalf("open incremental gzip: %v", err)
+	}
+	incrementalTar, err := io.ReadAll(reader)
+	if err != nil {
+		t.Fatalf("read incremental gzip: %v", err)
+	}
+	if err := reader.Close(); err != nil {
+		t.Fatalf("close incremental gzip: %v", err)
+	}
+	_, _, manifest, err := hashTarContents(incrementalTar, manifestFilename)
+	if err != nil {
+		t.Fatalf("read incremental manifest: %v", err)
+	}
+	if manifest == nil || manifest.Type != "incremental" || manifest.BaseBackup != base.Filename || manifest.BaseSHA256 == "" {
+		t.Fatalf("incremental manifest = %#v, expected base %q", manifest, base.Filename)
+	}
+}
+
+func TestBackupService_RestoresIncrementalOverVerifiedBase(t *testing.T) {
+	svc := newTestBackupService(t)
+	base, err := svc.CreateBackup("auto")
+	if err != nil {
+		t.Fatalf("CreateBackup base: %v", err)
+	}
+	expected := []byte("server:\n  mode: production\n")
+	configPath := filepath.Join(svc.config.ConfigDir, "server.yml")
+	if err := os.WriteFile(configPath, expected, 0600); err != nil {
+		t.Fatalf("write config: %v", err)
+	}
+	created, err := svc.CreateScheduledBackups()
+	if err != nil {
+		t.Fatalf("CreateScheduledBackups: %v", err)
+	}
+	if len(created) != 2 || created[0].Type != "incremental" {
+		t.Fatalf("scheduled backups = %#v, expected an incremental", created)
+	}
+	if err := os.WriteFile(configPath, []byte("server:\n  mode: corrupted\n"), 0600); err != nil {
+		t.Fatalf("overwrite config: %v", err)
+	}
+	if err := svc.RestoreBackup(created[0].Filename); err != nil {
+		t.Fatalf("RestoreBackup(incremental): %v", err)
+	}
+	got, err := os.ReadFile(configPath)
+	if err != nil {
+		t.Fatalf("read restored config: %v", err)
+	}
+	if !bytes.Equal(got, expected) {
+		t.Fatalf("restored config = %q, want %q (base %s)", got, expected, base.Filename)
+	}
+}
+
+func TestBackupService_RejectsMissingIncrementalBaseWithoutChanges(t *testing.T) {
+	svc := newTestBackupService(t)
+	base, err := svc.CreateBackup("auto")
+	if err != nil {
+		t.Fatalf("CreateBackup base: %v", err)
+	}
+	configPath := filepath.Join(svc.config.ConfigDir, "server.yml")
+	if err := os.WriteFile(configPath, []byte("server:\n  marker: snapshot\n"), 0600); err != nil {
+		t.Fatalf("write snapshot config: %v", err)
+	}
+	created, err := svc.CreateScheduledBackups()
+	if err != nil || len(created) != 2 {
+		t.Fatalf("CreateScheduledBackups = %#v, err = %v", created, err)
+	}
+	if err := os.Remove(filepath.Join(svc.backupDir(), base.Filename)); err != nil {
+		t.Fatalf("remove base: %v", err)
+	}
+	sentinel := []byte("server:\n  marker: preserve\n")
+	if err := os.WriteFile(configPath, sentinel, 0600); err != nil {
+		t.Fatalf("write sentinel config: %v", err)
+	}
+	err = svc.RestoreBackup(created[0].Filename)
+	if err == nil || !strings.Contains(err.Error(), "ERR_BASE_MISSING") {
+		t.Fatalf("RestoreBackup(incremental) error = %v, want ERR_BASE_MISSING", err)
+	}
+	got, err := os.ReadFile(configPath)
+	if err != nil || !bytes.Equal(got, sentinel) {
+		t.Fatalf("config after rejected restore = %q, err = %v", got, err)
+	}
+}
+
+func TestBackupService_RestoresEncryptedIncrementalOverVerifiedBase(t *testing.T) {
+	svc := newTestBackupService(t)
+	svc.config.Server.Backup.Encryption.Enabled = true
+	svc.config.Server.Backup.Encryption.Password = "scheduled backup password"
+	if _, err := svc.CreateBackup("auto"); err != nil {
+		t.Fatalf("CreateBackup base: %v", err)
+	}
+	expected := []byte("server:\n  mode: encrypted-snapshot\n")
+	configPath := filepath.Join(svc.config.ConfigDir, "server.yml")
+	if err := os.WriteFile(configPath, expected, 0600); err != nil {
+		t.Fatalf("write config: %v", err)
+	}
+	created, err := svc.CreateScheduledBackups()
+	if err != nil {
+		t.Fatalf("CreateScheduledBackups: %v", err)
+	}
+	if len(created) != 2 || created[0].Type != "incremental" || !strings.HasSuffix(created[0].Filename, ".enc") {
+		t.Fatalf("scheduled backups = %#v, expected an encrypted incremental", created)
+	}
+	if err := os.WriteFile(configPath, []byte("server:\n  mode: modified\n"), 0600); err != nil {
+		t.Fatalf("overwrite config: %v", err)
+	}
+	if err := svc.RestoreBackupWithPassword(created[0].Filename, svc.config.Server.Backup.Encryption.Password); err != nil {
+		t.Fatalf("RestoreBackupWithPassword(incremental): %v", err)
+	}
+	got, err := os.ReadFile(configPath)
+	if err != nil {
+		t.Fatalf("read restored config: %v", err)
+	}
+	if !bytes.Equal(got, expected) {
+		t.Fatalf("restored config = %q, want %q", got, expected)
+	}
+}
+
+func TestBackupService_HourlyIncrementalIsCumulativeAndReplaced(t *testing.T) {
+	svc := newTestBackupService(t)
+	base, err := svc.CreateBackup("auto")
+	if err != nil {
+		t.Fatalf("CreateBackup base: %v", err)
+	}
+	configPath := filepath.Join(svc.config.ConfigDir, "server.yml")
+	firstSnapshot := []byte("server:\n  marker: first\n")
+	if err := os.WriteFile(configPath, firstSnapshot, 0600); err != nil {
+		t.Fatalf("write first snapshot: %v", err)
+	}
+	first, err := svc.CreateHourlyIncrementalBackup()
+	if err != nil || first == nil {
+		t.Fatalf("CreateHourlyIncrementalBackup first = %#v, err = %v", first, err)
+	}
+	secondSnapshot := []byte("server:\n  marker: second\n")
+	if err := os.WriteFile(configPath, secondSnapshot, 0600); err != nil {
+		t.Fatalf("write second snapshot: %v", err)
+	}
+	second, err := svc.CreateHourlyIncrementalBackup()
+	if err != nil || second == nil {
+		t.Fatalf("CreateHourlyIncrementalBackup second = %#v, err = %v", second, err)
+	}
+	if first.Filename != second.Filename || second.Filename != appPaths.InternalName()+"-hourly.tar.gz" {
+		t.Fatalf("hourly backups = %q, %q; want one replaced hourly archive", first.Filename, second.Filename)
+	}
+	if _, err := os.Stat(filepath.Join(svc.backupDir(), base.Filename)); err != nil {
+		t.Fatalf("hourly base was removed: %v", err)
+	}
+	if err := os.WriteFile(configPath, []byte("server:\n  marker: wrong\n"), 0600); err != nil {
+		t.Fatalf("overwrite config: %v", err)
+	}
+	if err := svc.RestoreBackup(second.Filename); err != nil {
+		t.Fatalf("RestoreBackup(hourly): %v", err)
+	}
+	got, err := os.ReadFile(configPath)
+	if err != nil || !bytes.Equal(got, secondSnapshot) {
+		t.Fatalf("restored hourly snapshot = %q, err = %v", got, err)
+	}
+}
+
+func TestBackupService_SkipsDailyIncrementalAcrossPasswordChange(t *testing.T) {
+	svc := newTestBackupService(t)
+	svc.config.Server.Backup.Encryption.Enabled = true
+	svc.config.Server.Backup.Encryption.Password = "old backup password"
+	oldBase, err := svc.CreateBackup("auto")
+	if err != nil {
+		t.Fatalf("CreateBackup old base: %v", err)
+	}
+	if _, err := svc.CreateScheduledBackups(); err != nil {
+		t.Fatalf("CreateScheduledBackups old password: %v", err)
+	}
+	oldIncremental := filepath.Join(svc.backupDir(), appPaths.InternalName()+"-daily.tar.gz.enc")
+	if _, err := os.Stat(oldIncremental); err != nil {
+		t.Fatalf("old daily incremental was not created: %v", err)
+	}
+	svc.config.Server.Backup.Encryption.Password = "new backup password"
+	changed, err := svc.CreateScheduledBackups()
+	if err != nil {
+		t.Fatalf("CreateScheduledBackups after password change: %v", err)
+	}
+	if len(changed) != 1 || changed[0].Type != "auto" {
+		t.Fatalf("password-change run = %#v, want only a new full backup", changed)
+	}
+	if _, err := os.Stat(oldIncremental); err != nil {
+		t.Fatalf("password-change run removed previous restorable incremental: %v", err)
+	}
+	next, err := svc.CreateScheduledBackups()
+	if err != nil {
+		t.Fatalf("CreateScheduledBackups after new base: %v", err)
+	}
+	if len(next) != 2 || next[0].Type != "incremental" {
+		t.Fatalf("next scheduled run = %#v, want incremental then full", next)
+	}
+	raw, err := os.ReadFile(filepath.Join(svc.backupDir(), next[0].Filename))
+	if err != nil {
+		t.Fatalf("read new daily incremental: %v", err)
+	}
+	baseName, err := backupBaseName(raw)
+	if err != nil {
+		t.Fatalf("read incremental header: %v", err)
+	}
+	if baseName != changed[0].Filename || baseName == oldBase.Filename {
+		t.Fatalf("new incremental base = %q, want new-password full backup %q", baseName, changed[0].Filename)
+	}
+}
+
+func TestBackupService_CreateBackupManifestUsesCanonicalFileHashes(t *testing.T) {
+	svc := newTestBackupService(t)
+	backup, err := svc.CreateBackup("manual")
+	if err != nil {
+		t.Fatalf("CreateBackup: %v", err)
+	}
+	archive, err := os.ReadFile(filepath.Join(svc.backupDir(), backup.Filename))
+	if err != nil {
+		t.Fatalf("read archive: %v", err)
+	}
+	gz, err := gzip.NewReader(bytes.NewReader(archive))
+	if err != nil {
+		t.Fatalf("open gzip archive: %v", err)
+	}
+	tarData, err := io.ReadAll(gz)
+	if err != nil {
+		t.Fatalf("read gzip archive: %v", err)
+	}
+	if err := gz.Close(); err != nil {
+		t.Fatalf("close gzip archive: %v", err)
+	}
+	_, _, manifest, err := hashTarContents(tarData, manifestFilename)
+	if err != nil || manifest == nil {
+		t.Fatalf("read manifest: manifest=%#v err=%v", manifest, err)
+	}
+	files, contents, checksum, err := manifestTarContents(tarData)
+	if err != nil {
+		t.Fatalf("describe archive files: %v", err)
+	}
+	if manifest.Type != "full" || manifest.SnapshotAt == "" || manifest.SHA256 != checksum {
+		t.Fatalf("manifest metadata = %#v, checksum=%s; want full backup with canonical sha256", manifest, checksum)
+	}
+	if !sameManifestFiles(manifest.Files, files) || !sameStrings(manifest.Contents, contents) {
+		t.Fatalf("manifest file metadata does not match archive: manifest=%#v actual=%#v", manifest.Files, files)
+	}
+}
+
+func TestChangedBackupTarEntriesFindsNewChangedAndDeletedFiles(t *testing.T) {
+	makeArchive := func(t *testing.T, files map[string]string) []byte {
+		t.Helper()
+		var buffer bytes.Buffer
+		writer := tar.NewWriter(&buffer)
+		for _, name := range []string{"config.yml", "changed.txt", "deleted.txt", "new.txt"} {
+			content, exists := files[name]
+			if !exists {
+				continue
+			}
+			header := &tar.Header{Name: name, Mode: 0600, Size: int64(len(content)), ModTime: time.Unix(1, 0)}
+			if err := writer.WriteHeader(header); err != nil {
+				t.Fatalf("write header %q: %v", name, err)
+			}
+			if _, err := writer.Write([]byte(content)); err != nil {
+				t.Fatalf("write %q: %v", name, err)
+			}
+		}
+		if err := writer.Close(); err != nil {
+			t.Fatalf("close tar: %v", err)
+		}
+		return buffer.Bytes()
+	}
+	base := makeArchive(t, map[string]string{"config.yml": "same", "changed.txt": "old", "deleted.txt": "gone"})
+	current := makeArchive(t, map[string]string{"config.yml": "same", "changed.txt": "new", "new.txt": "added"})
+	changed, deleted, err := changedBackupTarEntries(base, current)
+	if err != nil {
+		t.Fatalf("changedBackupTarEntries: %v", err)
+	}
+	if len(changed) != 2 || changed[0].header.Name != "changed.txt" || changed[1].header.Name != "new.txt" {
+		t.Fatalf("changed entries = %#v, want changed.txt and new.txt", changed)
+	}
+	if len(deleted) != 1 || deleted[0] != "deleted.txt" {
+		t.Fatalf("deleted entries = %#v, want deleted.txt", deleted)
 	}
 }
 
@@ -112,6 +554,27 @@ func TestBackupService_ListBackups_Empty(t *testing.T) {
 	}
 	if len(backups) != 0 {
 		t.Errorf("ListBackups empty dir = %d, want 0", len(backups))
+	}
+}
+
+func TestBackupService_NewestFullBackupUsesDateAndSkipsIncrementals(t *testing.T) {
+	svc := newTestBackupService(t)
+	backupDir := svc.backupDir()
+	oldest := filepath.Join(backupDir, appPaths.InternalName()+"_backup_2026-01-01.tar.gz")
+	newest := filepath.Join(backupDir, appPaths.InternalName()+"_backup_2026-01-02_120000.tar.gz.enc")
+	incremental := filepath.Join(backupDir, appPaths.InternalName()+"-daily.tar.gz")
+	legacy := filepath.Join(backupDir, appPaths.InternalName()+"-backup-auto-20260103-120000.tar.gz")
+	for _, path := range []string{oldest, newest, incremental, legacy} {
+		if err := os.WriteFile(path, []byte("archive"), 0o600); err != nil {
+			t.Fatalf("write %s: %v", path, err)
+		}
+	}
+	backup, err := svc.NewestFullBackup()
+	if err != nil {
+		t.Fatalf("NewestFullBackup: %v", err)
+	}
+	if backup.Filename != filepath.Base(legacy) {
+		t.Fatalf("NewestFullBackup() = %q, want latest dated full %q", backup.Filename, filepath.Base(legacy))
 	}
 }
 
@@ -281,7 +744,7 @@ func TestAddFileToTar_LargerFile(t *testing.T) {
 	if err := addFileToTar(tw, srcFile, "large.bin"); err != nil {
 		t.Fatalf("addFileToTar(large): %v", err)
 	}
-	tw.Close()
+	_ = tw.Close()
 
 	tr := tar.NewReader(&buf)
 	if _, err := tr.Next(); err != nil {
@@ -302,10 +765,18 @@ func TestAddFileToTar_LargerFile(t *testing.T) {
 func TestCreateBackup_ExercisesAddFileToTar(t *testing.T) {
 	svc := newTestBackupService(t)
 
-	// Seed a real file in the db dir so addDatabaseToBackup has something to tar.
+	// Seed a valid SQLite database so backup verification can check its integrity.
 	dbFile := filepath.Join(svc.config.DataDir, "db", "server.db")
-	if err := os.WriteFile(dbFile, []byte("SQLite stub"), 0o644); err != nil {
-		t.Fatalf("WriteFile db seed: %v", err)
+	database, err := store.ConnectWithDBDir("sqlite", dbFile, "", "", svc.config.BackupDir)
+	if err != nil {
+		t.Fatalf("Connect db seed: %v", err)
+	}
+	if err := database.EnsureSchema(); err != nil {
+		_ = database.Close()
+		t.Fatalf("EnsureSchema db seed: %v", err)
+	}
+	if err := database.Close(); err != nil {
+		t.Fatalf("Close db seed: %v", err)
 	}
 
 	backup, err := svc.CreateBackup("manual")
@@ -390,10 +861,8 @@ func TestRotateBackups_RemovesExcessFiles(t *testing.T) {
 	svc := newTestBackupService(t)
 	backupDir := filepath.Join(svc.config.DataDir, "backup")
 
-	// Set retention to 4 days so maxBackups = 4.
-	if err := svc.db.SetSetting("backup_retention_days", "4"); err != nil {
-		t.Fatalf("SetSetting backup_retention_days: %v", err)
-	}
+	// Set the configured daily retention limit to four full backups.
+	svc.config.Server.Backup.Retention.MaxBackups = 4
 
 	// Create 7 stub backup files (max is 4).
 	for i := 0; i < 7; i++ {
@@ -427,6 +896,7 @@ func TestRotateBackups_RemovesExcessFiles(t *testing.T) {
 func TestRotateBackups_NoExcessFiles(t *testing.T) {
 	svc := newTestBackupService(t)
 	backupDir := filepath.Join(svc.config.DataDir, "backup")
+	svc.config.Server.Backup.Retention.MaxBackups = 4
 
 	// Create exactly 4 stub files — equal to max.
 	for i := 0; i < 4; i++ {
@@ -452,6 +922,29 @@ func TestRotateBackups_NoExcessFiles(t *testing.T) {
 	}
 	if remaining != 4 {
 		t.Errorf("rotateBackups (no excess): %d remain, want 4", remaining)
+	}
+}
+
+func TestRotateBackupsEnforcesConfiguredAbsoluteSizeLimit(t *testing.T) {
+	svc := newTestBackupService(t)
+	backupDir := filepath.Join(svc.config.DataDir, "backup")
+	svc.config.Server.Backup.Retention.MaxBackups = 3
+	svc.config.Server.Backup.Retention.MaxTotalSize = "5B"
+	for i := 1; i <= 3; i++ {
+		name := filepath.Join(backupDir, fmt.Sprintf("cassocial-backup-manual-2026010%d-120000.tar.gz", i))
+		if err := os.WriteFile(name, []byte("four"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := svc.rotateBackups(backupDir); err != nil {
+		t.Fatalf("rotateBackups: %v", err)
+	}
+	backups, err := svc.ListBackups()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(backups) != 1 || backups[0].Size > 5 {
+		t.Fatalf("remaining backups = %+v, want one archive within 5 bytes", backups)
 	}
 }
 
@@ -488,9 +981,9 @@ func TestRestoreBackup_ValidGzipBadTar(t *testing.T) {
 		t.Fatalf("Create: %v", err)
 	}
 	gzw, _ := gzip.NewWriterLevel(f, gzip.BestSpeed)
-	gzw.Write([]byte("this is not valid tar content at all"))
-	gzw.Close()
-	f.Close()
+	_, _ = gzw.Write([]byte("this is not valid tar content at all"))
+	_ = gzw.Close()
+	_ = f.Close()
 
 	if err := svc.RestoreBackup("badtar.tar.gz"); err == nil {
 		t.Error("RestoreBackup(valid gzip, bad tar) should return error")
@@ -510,9 +1003,9 @@ func TestBackupService_ListBackups_NoDirAtAll(t *testing.T) {
 	if err != nil {
 		t.Fatalf("store.Connect: %v", err)
 	}
-	t.Cleanup(func() { db.Close() })
-	if err := db.RunMigrations(); err != nil {
-		t.Fatalf("RunMigrations: %v", err)
+	t.Cleanup(func() { _ = db.Close() })
+	if err := db.EnsureSchema(); err != nil {
+		t.Fatalf("EnsureSchema: %v", err)
 	}
 	svc := NewBackupService(cfg, db)
 
@@ -563,7 +1056,7 @@ func TestAddConfigToBackup_WithConfigFile(t *testing.T) {
 	var buf bytes.Buffer
 	tw := tar.NewWriter(&buf)
 
-	if err := svc.addConfigToBackup(tw); err != nil {
+	if err := svc.addConfigToBackup(tw, false); err != nil {
 		t.Fatalf("addConfigToBackup with config file: %v", err)
 	}
 	if err := tw.Close(); err != nil {
@@ -578,6 +1071,72 @@ func TestAddConfigToBackup_WithConfigFile(t *testing.T) {
 	}
 	if hdr.Name != "config/server.yml" {
 		t.Errorf("archive entry name = %q, want %q", hdr.Name, "config/server.yml")
+	}
+}
+
+func TestAddConfigToBackupIncludesSidecarsAndRedactsBackupSecrets(t *testing.T) {
+	svc := newTestBackupService(t)
+	files := map[string]string{
+		"secrets.yml":               "server:\n  token: host-token\n  backup:\n    encryption_password: encrypted-value\n  security:\n    encryption_key: keep-this-key\n",
+		"server.d/10.yml":           "server:\n  mode: production\n",
+		"yaml.d/10.yml":             "server:\n  mode: legacy\n",
+		"assets/logo.svg":           "<svg></svg>\n",
+		"template/mail.html":        "hello\n",
+		"security/pgp.pub.asc":      "public-key",
+		"security/pgp.priv.asc.enc": "encrypted-private-key",
+		"security/keyservers.state": "{\"version\":1,\"entries\":[]}\n",
+	}
+	for relative, content := range files {
+		path := filepath.Join(svc.config.ConfigDir, filepath.FromSlash(relative))
+		if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+			t.Fatalf("MkdirAll %q: %v", relative, err)
+		}
+		if err := os.WriteFile(path, []byte(content), 0600); err != nil {
+			t.Fatalf("WriteFile %q: %v", relative, err)
+		}
+	}
+	var archive bytes.Buffer
+	tw := tar.NewWriter(&archive)
+	if err := svc.addConfigToBackup(tw, false); err != nil {
+		t.Fatalf("addConfigToBackup: %v", err)
+	}
+	if err := tw.Close(); err != nil {
+		t.Fatalf("close tar: %v", err)
+	}
+	entries := map[string]string{}
+	tr := tar.NewReader(&archive)
+	for {
+		header, err := tr.Next()
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			t.Fatalf("read tar entry: %v", err)
+		}
+		content, err := io.ReadAll(tr)
+		if err != nil {
+			t.Fatalf("read %q: %v", header.Name, err)
+		}
+		entries[header.Name] = string(content)
+	}
+	for _, name := range []string{"config/secrets.yml", "config/server.d/10.yml", "config/yaml.d/10.yml", "config/assets/logo.svg", "config/template/mail.html", "config/security/pgp.pub.asc", "config/security/pgp.priv.asc.enc", "config/security/keyservers.state"} {
+		if _, ok := entries[name]; !ok {
+			t.Errorf("archive is missing %q", name)
+		}
+	}
+	secrets := entries["config/secrets.yml"]
+	for _, forbidden := range []string{"host-token", "encrypted-value"} {
+		if strings.Contains(secrets, forbidden) {
+			t.Errorf("archived secrets contain redacted value %q: %s", forbidden, secrets)
+		}
+	}
+	if !strings.Contains(secrets, "keep-this-key") {
+		t.Errorf("archived secrets lost required encryption key: %s", secrets)
+	}
+	for _, blanked := range []string{"token: \"\"", "encryption_password: \"\""} {
+		if !strings.Contains(secrets, blanked) {
+			t.Errorf("archived secrets do not retain blanked key %q: %s", blanked, secrets)
+		}
 	}
 }
 
@@ -615,12 +1174,76 @@ func TestAddDatabaseToBackup_WithDBFiles(t *testing.T) {
 	}
 }
 
-// TestAddDatabaseToBackup_MissingDir verifies that when the db directory does
-// not exist, addDatabaseToBackup returns an error (filepath.Walk propagates it).
+func TestAddDatabaseToBackupUsesOnlineSQLiteSnapshot(t *testing.T) {
+	svc := newTestBackupService(t)
+	databasePath := filepath.Join(svc.config.DataDir, "db", "server.db")
+	database, err := store.ConnectWithDBDir("sqlite", databasePath, "", "", svc.config.BackupDir)
+	if err != nil {
+		t.Fatalf("Connect SQLite database: %v", err)
+	}
+	if err := database.EnsureSchema(); err != nil {
+		t.Fatalf("EnsureSchema: %v", err)
+	}
+	if err := database.SetSetting("backup_snapshot_marker", "committed before snapshot"); err != nil {
+		t.Fatalf("SetSetting: %v", err)
+	}
+	svc.db = database
+	svc.config.Database = config.DatabaseConfig{Driver: "sqlite", Name: databasePath}
+	t.Cleanup(func() { _ = database.Close() })
+
+	var archive bytes.Buffer
+	writer := tar.NewWriter(&archive)
+	if err := svc.addDatabaseToBackup(writer); err != nil {
+		t.Fatalf("addDatabaseToBackup: %v", err)
+	}
+	if err := writer.Close(); err != nil {
+		t.Fatalf("close archive: %v", err)
+	}
+	reader := tar.NewReader(&archive)
+	header, err := reader.Next()
+	if err != nil {
+		t.Fatalf("read application secrets archive entry: %v", err)
+	}
+	if header.Name != "app_secrets.json" {
+		t.Fatalf("application secrets archive path = %q, want app_secrets.json", header.Name)
+	}
+	if _, err := io.Copy(io.Discard, reader); err != nil {
+		t.Fatalf("read application secrets archive entry: %v", err)
+	}
+	header, err = reader.Next()
+	if err != nil {
+		t.Fatalf("read database archive entry: %v", err)
+	}
+	if header.Name != "db/server.db" {
+		t.Fatalf("database archive path = %q, want db/server.db", header.Name)
+	}
+	snapshot, err := io.ReadAll(reader)
+	if err != nil {
+		t.Fatalf("read archived database: %v", err)
+	}
+	snapshotPath := filepath.Join(t.TempDir(), "db", "server.db")
+	if err := os.MkdirAll(filepath.Dir(snapshotPath), 0700); err != nil {
+		t.Fatalf("create snapshot test directory: %v", err)
+	}
+	if err := os.WriteFile(snapshotPath, snapshot, 0600); err != nil {
+		t.Fatalf("write snapshot test database: %v", err)
+	}
+	verified, err := store.Connect("sqlite", snapshotPath)
+	if err != nil {
+		t.Fatalf("open archived snapshot: %v", err)
+	}
+	defer func() { _ = verified.Close() }()
+	if got, err := verified.GetSetting("backup_snapshot_marker"); err != nil || got != "committed before snapshot" {
+		t.Fatalf("snapshot marker = %q, err = %v", got, err)
+	}
+}
+
+// TestAddDatabaseToBackup_MissingDir verifies that a missing optional local
+// database is skipped.
 func TestAddDatabaseToBackup_MissingDir(t *testing.T) {
 	svc := newTestBackupService(t)
 
-	// Remove the db directory so the walk has nothing to start from.
+	// Remove the db directory to simulate a first-start installation.
 	if err := os.RemoveAll(filepath.Join(svc.config.DataDir, "db")); err != nil {
 		t.Fatalf("RemoveAll db: %v", err)
 	}
@@ -628,25 +1251,38 @@ func TestAddDatabaseToBackup_MissingDir(t *testing.T) {
 	var buf bytes.Buffer
 	tw := tar.NewWriter(&buf)
 
-	err := svc.addDatabaseToBackup(tw)
-	if err == nil {
-		t.Error("addDatabaseToBackup(missing db dir) should return error")
+	if err := svc.addDatabaseToBackup(tw); err != nil {
+		t.Fatalf("addDatabaseToBackup with no local database: %v", err)
+	}
+	if err := tw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	reader := tar.NewReader(&buf)
+	header, err := reader.Next()
+	if err != nil || header.Name != "app_secrets.json" {
+		t.Fatalf("application secrets archive entry = %#v, %v; want app_secrets.json", header, err)
+	}
+	if _, err := reader.Next(); err != io.EOF {
+		t.Fatalf("database archive entry error = %v, want EOF", err)
 	}
 }
 
-// TestCreateBackup_MissingDBDir triggers the addDatabaseToBackup error path
-// inside CreateBackup by removing the db directory before calling CreateBackup.
+// TestCreateBackup_MissingDBDir verifies that other backup contents can still
+// be saved before a local database file exists.
 func TestCreateBackup_MissingDBDir(t *testing.T) {
 	svc := newTestBackupService(t)
 
-	// Remove the db directory so addDatabaseToBackup fails.
+	// Remove the db directory to simulate a first-start installation.
 	if err := os.RemoveAll(filepath.Join(svc.config.DataDir, "db")); err != nil {
 		t.Fatalf("RemoveAll: %v", err)
 	}
 
-	_, err := svc.CreateBackup("manual")
-	if err == nil {
-		t.Error("CreateBackup with missing db dir should return error")
+	backup, err := svc.CreateBackup("manual")
+	if err != nil {
+		t.Fatalf("CreateBackup with no local database: %v", err)
+	}
+	if backup.Size == 0 {
+		t.Fatal("backup without a local database should still contain its manifest")
 	}
 }
 
@@ -665,8 +1301,37 @@ func TestCreateBackup_WithConfigFile(t *testing.T) {
 	if err != nil {
 		t.Fatalf("CreateBackup with config: %v", err)
 	}
+	entries := readBackupContentEntries(t, svc, backup.Filename)
+	if string(entries["config/server.yml"].data) != string(configContent) {
+		t.Fatalf("backup server.yml = %q, want %q", entries["config/server.yml"].data, configContent)
+	}
 	if backup.Size == 0 {
 		t.Error("backup size should be > 0 when config file is present")
+	}
+	if err := os.WriteFile(filepath.Join(svc.config.ConfigDir, "server.yml"), []byte("port: 9000\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.RestoreBackup(backup.Filename); err != nil {
+		t.Fatalf("RestoreBackup with config: %v", err)
+	}
+	restoredConfig, err := os.ReadFile(filepath.Join(svc.config.ConfigDir, "server.yml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(restoredConfig, configContent) {
+		t.Fatalf("restored server.yml = %q, want %q", restoredConfig, configContent)
+	}
+}
+
+func TestRestoreBackupEnforcesConfiguredCompressedSizeLimit(t *testing.T) {
+	svc := newTestBackupService(t)
+	backup, err := svc.CreateBackup("manual")
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc.config.Server.Restore.MaxArchiveSize = "1B"
+	if err := svc.RestoreBackup(backup.Filename); err == nil || !strings.Contains(err.Error(), "size limit") {
+		t.Fatalf("RestoreBackup error = %v, want archive size limit error", err)
 	}
 }
 
@@ -715,9 +1380,13 @@ func TestRestoreBackup_WithFiles(t *testing.T) {
 		t.Fatalf("WriteFile upload: %v", err)
 	}
 
-	backup, err := svc.CreateBackup("manual")
+	backup, err := svc.CreateBackupWithOptions("manual", "", "", BackupOptions{IncludeData: true})
 	if err != nil {
 		t.Fatalf("CreateBackup: %v", err)
+	}
+	entries := readBackupContentEntries(t, svc, backup.Filename)
+	if string(entries["data/uploads/restored.png"].data) != string(wantContent) {
+		t.Fatalf("backup upload = %q, want %q", entries["data/uploads/restored.png"].data, wantContent)
 	}
 
 	// Remove the uploads file so we can verify it is restored.

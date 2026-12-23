@@ -1,0 +1,30 @@
+{{template "admin" .}}
+
+{{define "content"}}
+<div class="page-header">
+  <h1 class="page-title">{{t "admin.encryption.nav"}}</h1>
+  <p class="text-muted">{{t "admin.encryption.description"}}</p>
+</div>
+{{if .Rotated}}<div class="alert alert-success" role="status">{{t "admin.encryption.rotated"}}</div>{{end}}
+<section class="section-card" aria-labelledby="encryption-status-heading">
+  <h2 id="encryption-status-heading">{{t "admin.encryption.current_status"}}</h2>
+  <dl>
+    <dt>{{t "admin.encryption.status"}}</dt><dd>{{if .Configured}}{{t "admin.encryption.configured"}}{{else}}{{t "admin.encryption.unavailable"}}{{end}}</dd>
+    <dt>{{t "admin.encryption.version"}}</dt><dd>{{.Version}}</dd>
+    <dt>{{t "admin.encryption.fingerprint"}}</dt><dd class="break-anywhere">{{if .Fingerprint}}{{.Fingerprint}}{{else}}{{t "admin.encryption.not_available"}}{{end}}</dd>
+    <dt>{{t "admin.encryption.last_rotated"}}</dt><dd>{{if .RotatedAt}}{{formatTime .RotatedAt}}{{else}}{{t "admin.encryption.not_recorded"}}{{end}}</dd>
+    <dt>{{t "admin.encryption.previous_until"}}</dt><dd>{{if .PreviousUntil}}{{formatTime .PreviousUntil}}{{else}}{{t "admin.encryption.no_previous"}}{{end}}</dd>
+  </dl>
+</section>
+<section class="section-card" aria-labelledby="encryption-rotate-heading">
+  <h2 id="encryption-rotate-heading">{{t "admin.encryption.rotate_title"}}</h2>
+  <p>{{t "admin.encryption.rotate_description"}}</p>
+  <form method="post" action="{{.AdminBase}}/security/encryption" autocomplete="off">
+    <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+    <div class="form-group"><label for="encryption-current-password">{{t "admin.encryption.current_password"}}</label><input class="input" id="encryption-current-password" name="current_password" type="password" autocomplete="current-password" required></div>
+    <div class="form-group"><label for="encryption-confirm">{{t "admin.encryption.confirm"}}</label><input class="input" id="encryption-confirm" name="confirm" required pattern="ROTATE"></div>
+    <div class="form-group"><label for="encryption-reason">{{t "admin.encryption.reason"}}</label><textarea class="input" id="encryption-reason" name="reason" minlength="10" maxlength="500" required></textarea></div>
+    <button class="btn btn-danger" type="submit">{{t "admin.encryption.rotate_button"}}</button>
+  </form>
+</section>
+{{end}}

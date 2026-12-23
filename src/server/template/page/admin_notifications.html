@@ -1,0 +1,39 @@
+{{define "content"}}
+<header class="page-header">
+  <h1 class="page-title">{{t "admin.notifications.preferences.title"}}</h1>
+  <p>{{t "admin.notifications.preferences.description"}}</p>
+  <p>{{t "admin.notifications.smtp.label"}} {{if .SMTPConfigured}}{{t "admin.notifications.smtp.configured"}}{{else}}{{t "admin.notifications.smtp.not_configured"}}{{end}}. {{t "admin.notifications.smtp.help"}} <a href="{{.AdminBase}}/email">{{t "admin.notifications.smtp.settings"}}</a>.</p>
+</header>
+<section class="section-card" aria-labelledby="security-notifications-heading">
+  <h2 id="security-notifications-heading">{{t "admin.notifications.security.heading"}}</h2>
+  <p>{{t "admin.notifications.security.description"}}</p>
+  <ul>
+    <li>{{t "admin.notifications.security.login"}}</li>
+    <li>{{t "admin.notifications.security.password"}}</li>
+    <li>{{t "admin.notifications.security.two_factor"}}</li>
+    <li>{{t "admin.notifications.security.api_token"}}</li>
+  </ul>
+</section>
+<section class="section-card" aria-labelledby="notification-preferences-heading">
+  <h2 id="notification-preferences-heading">{{t "admin.notifications.preferences.title"}}</h2>
+<form method="post" action="{{.AdminBase}}/{{.AdminUsername}}/notifications/preferences" class="stack">
+  <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+  <div class="table-wrapper">
+    <table class="data-table">
+      <caption>{{t "admin.notifications.preferences.title"}}</caption>
+      <thead><tr><th scope="col">{{t "admin.notifications.column.event"}}</th><th scope="col">{{t "admin.notifications.column.webui"}}</th><th scope="col">{{t "admin.notifications.column.email"}}</th></tr></thead>
+      <tbody>
+        {{range .Events}}
+        <tr>
+          <th scope="row">{{.Label}}</th>
+          <td><input class="check-box" type="checkbox" name="webui_{{.Name}}" aria-label="{{.Label}}: {{t "admin.notifications.column.webui"}}" {{if .WebUI}}checked{{end}}></td>
+          <td><input class="check-box" type="checkbox" name="email_{{.Name}}" aria-label="{{.Label}}: {{t "admin.notifications.column.email"}}" {{if .Email}}checked{{end}}></td>
+        </tr>
+        {{end}}
+      </tbody>
+    </table>
+  </div>
+  <button type="submit" class="btn btn-primary">{{t "admin.notifications.save"}}</button>
+</form>
+</section>
+{{end}}

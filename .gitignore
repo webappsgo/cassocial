@@ -105,6 +105,7 @@ $RECYCLE.BIN/
 # Build output
 binaries/
 releases/
+site/
 # Stray dev binaries built into the repo root (must never be committed)
 /client
 /cassocial
@@ -122,8 +123,12 @@ volumes/
 *.swp
 *.swo
 
-# AI config directories (regenerated from AI.md rules, not committed)
-.claude/
+# Claude personal settings and runtime state
+.claude/settings.local.json
+.claude/*.lock
+.claude/backups/
+.claude/cache/
+.claude/history.jsonl
 .cursor/
 .aider/
 .ai/
@@ -139,6 +144,8 @@ go.work.sum
 *.test
 *.out
 vendor/
+!src/server/static/vendor/
+!src/server/static/vendor/**
 
 # Dotenv (keep default.env and app.env tracked)
 .env

@@ -1,0 +1,33 @@
+{{define "content"}}
+<div class="container container-md">
+  <header class="page-header">
+    <h1 class="page-title">{{t "users.sessions.title"}}</h1>
+    <p class="page-lead">{{t "users.sessions.description"}}</p>
+  </header>
+  {{if .FlashError}}<p role="alert">{{.FlashError}}</p>{{end}}
+  {{if .FlashSuccess}}<p role="status">{{t "users.sessions.revoked"}}</p>{{end}}
+  <section class="section-card" aria-labelledby="sessions-heading">
+  <h2 id="sessions-heading">{{t "users.sessions.title"}}</h2>
+  {{if .Sessions}}
+  <ul>
+    {{range .Sessions}}
+    <li>
+      <p><strong>{{if .Current}}{{t "users.sessions.current"}}{{else}}{{t "users.sessions.browser_session"}}{{end}}</strong></p>
+      <p>{{t "users.sessions.started"}}: <time datetime="{{.CreatedAt.UTC.Format "2006-01-02T15:04:05Z07:00"}}">{{formatTime .CreatedAt}}</time></p>
+      <p>{{t "users.sessions.last_active"}}: <time datetime="{{.LastActivity.UTC.Format "2006-01-02T15:04:05Z07:00"}}">{{formatTime .LastActivity}}</time></p>
+      <p>{{t "users.sessions.expires"}}: <time datetime="{{.ExpiresAt.UTC.Format "2006-01-02T15:04:05Z07:00"}}">{{formatTime .ExpiresAt}}</time></p>
+      <p>{{t "users.sessions.ip_address"}}: {{.IPAddress}}</p>
+      <p>{{t "users.sessions.browser"}}: {{.UserAgent}}</p>
+      <form method="post" action="/users/security/sessions/{{.ID}}/revoke">
+        <input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
+        <details><summary class="btn btn-danger">{{t "users.sessions.revoke"}}</summary><button class="btn btn-danger" type="submit">{{t "button.confirm"}}: {{t "users.sessions.revoke"}}</button></details>
+      </form>
+    </li>
+    {{end}}
+  </ul>
+  {{else}}
+  <p>{{t "users.sessions.empty"}}</p>
+  {{end}}
+  </section>
+</div>
+{{end}}

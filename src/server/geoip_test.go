@@ -1,405 +1,348 @@
 package server
 
 import (
-	"fmt"
+	"errors"
+	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
+	"time"
+
+	"github.com/oschwald/maxminddb-golang"
 )
 
-// TestNewGeoIP_NoDatabase verifies that GeoIP is disabled when no database file exists.
-func TestNewGeoIP_NoDatabase(t *testing.T) {
-	g := NewGeoIP(t.TempDir())
-	if g == nil {
-		t.Fatal("NewGeoIP returned nil")
+type fakeGeoIPReader struct {
+	country  string
+	city     GeoIPCity
+	asn      uint
+	org      string
+	err      error
+	lookups  int
+	metadata maxminddb.Metadata
+}
+
+func (f *fakeGeoIPReader) Lookup(_ net.IP, destination any) error {
+	f.lookups++
+	if f.err != nil {
+		return f.err
 	}
-	if g.IsEnabled() {
-		t.Error("GeoIP should be disabled when database file is absent")
+	switch value := destination.(type) {
+	case *geoIPCountryRecord:
+		value.Country.ISOCode = f.country
+	case *GeoIPCity:
+		*value = f.city
+	case *geoIPASNRecord:
+		value.Number, value.Organization = f.asn, f.org
+	default:
+		return errors.New("unexpected GeoIP record type")
+	}
+	return nil
+}
+func (*fakeGeoIPReader) Verify() error                  { return nil }
+func (f *fakeGeoIPReader) Metadata() maxminddb.Metadata { return f.metadata }
+func (*fakeGeoIPReader) Close() error                   { return nil }
+
+func testGeoIP(country string) (*GeoIP, *fakeGeoIPReader) {
+	reader := &fakeGeoIPReader{country: country, city: GeoIPCity{City: "Example", Country: country}, asn: 64500, org: "Example Network"}
+	return &GeoIP{readers: map[string]geoIPReader{"country": reader, "city_ipv4": reader, "city_ipv6": reader, "asn": reader}, loadErrors: map[string]string{}}, reader
+}
+
+func TestNewGeoIPIsActiveAndMissingDatabaseFailsOpen(t *testing.T) {
+	geoip := NewGeoIP(t.TempDir())
+	if _, err := geoip.LookupCountry("8.8.8.8"); !errors.Is(err, ErrGeoIPDatabaseUnavailable) {
+		t.Fatalf("lookup error = %v, want database unavailable", err)
 	}
 }
 
-// TestNewGeoIP_WithDatabase verifies that GeoIP is enabled when the database file exists.
-func TestNewGeoIP_WithDatabase(t *testing.T) {
-	dir := t.TempDir()
-	dbDir := filepath.Join(dir, "security", "geoip")
-	if err := os.MkdirAll(dbDir, 0755); err != nil {
-		t.Fatalf("MkdirAll: %v", err)
+func TestGeoIPLookupRecordsAndPrivateAddresses(t *testing.T) {
+	geoip, reader := testGeoIP("us")
+	country, err := geoip.LookupCountry("8.8.8.8")
+	if err != nil || country != "US" {
+		t.Fatalf("country = %q, %v", country, err)
 	}
-	// Create a placeholder file to simulate the database.
-	dbFile := filepath.Join(dbDir, "GeoLite2-Country.mmdb")
-	if err := os.WriteFile(dbFile, []byte("placeholder"), 0644); err != nil {
-		t.Fatalf("WriteFile: %v", err)
+	city, err := geoip.LookupCity("2001:4860:4860::8888")
+	if err != nil || city.City != "Example" || city.Country != "US" {
+		t.Fatalf("city = %#v, %v", city, err)
 	}
-
-	g := NewGeoIP(dir)
-	if !g.IsEnabled() {
-		t.Error("GeoIP should be enabled when database file exists")
+	number, org, err := geoip.LookupASN("1.1.1.1")
+	if err != nil || number != 64500 || org != "Example Network" {
+		t.Fatalf("ASN = %d %q, %v", number, org, err)
 	}
-}
-
-// TestIsEnabled_False verifies that IsEnabled returns false for a GeoIP with no DB.
-func TestIsEnabled_False(t *testing.T) {
-	g := NewGeoIP(t.TempDir())
-	if g.IsEnabled() {
-		t.Error("IsEnabled should be false when no database is present")
+	before := reader.lookups
+	for _, address := range []string{"10.0.0.1", "fd00::1", "127.0.0.1", "::1", "169.254.1.1"} {
+		if _, err := geoip.LookupCountry(address); err != nil {
+			t.Errorf("private address %s lookup error: %v", address, err)
+		}
+	}
+	if reader.lookups != before {
+		t.Fatalf("private addresses reached the database: lookups %d -> %d", before, reader.lookups)
 	}
 }
 
-// TestLookup_NotEnabled verifies that Lookup returns an error when GeoIP is disabled.
-func TestLookup_NotEnabled(t *testing.T) {
-	g := NewGeoIP(t.TempDir())
-	_, _, err := g.Lookup("1.2.3.4")
-	if err == nil {
-		t.Error("Lookup with GeoIP disabled should return error")
+func TestGeoIPCountryPolicyAllowTakesPrecedenceAndFailsOpen(t *testing.T) {
+	geoip, _ := testGeoIP("US")
+	if blocked, err := geoip.CheckCountryBlocked("8.8.8.8", []string{"us"}); err != nil || !blocked {
+		t.Fatalf("deny match = %v, %v", blocked, err)
+	}
+	if blocked, err := geoip.CheckCountryBlocked("8.8.8.8", nil); err != nil || blocked {
+		t.Fatalf("empty deny list = %v, %v", blocked, err)
+	}
+	nextCalled := false
+	handler := GeoIPPolicyMiddleware(geoip, []string{"US"}, []string{"CA"}, nil)(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { nextCalled = true }))
+	response := httptest.NewRecorder()
+	handler.ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/", nil))
+	if response.Code != http.StatusForbidden || nextCalled {
+		t.Fatalf("allowlist precedence status=%d next=%v", response.Code, nextCalled)
+	}
+
+	missing := NewGeoIP(t.TempDir())
+	nextCalled = false
+	handler = GeoIPPolicyMiddleware(missing, []string{"US"}, nil, nil)(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { nextCalled = true }))
+	handler.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/", nil))
+	if !nextCalled {
+		t.Fatal("missing database must fail open")
 	}
 }
 
-// TestCheckCountryBlocked_Disabled verifies that no IP is blocked when GeoIP is disabled.
-func TestCheckCountryBlocked_Disabled(t *testing.T) {
-	g := NewGeoIP(t.TempDir())
-	blocked, err := g.CheckCountryBlocked("1.2.3.4", []string{"US", "CA"})
-	if err != nil {
-		t.Errorf("CheckCountryBlocked disabled: unexpected error: %v", err)
-	}
-	if blocked {
-		t.Error("CheckCountryBlocked should return false when GeoIP is disabled")
-	}
-}
-
-// TestCheckCountryBlocked_EmptyList verifies that no IP is blocked when blockedCountries is empty.
-func TestCheckCountryBlocked_EmptyList(t *testing.T) {
-	dir := t.TempDir()
-	dbDir := filepath.Join(dir, "security", "geoip")
-	if err := os.MkdirAll(dbDir, 0755); err != nil {
-		t.Fatalf("MkdirAll: %v", err)
-	}
-	dbFile := filepath.Join(dbDir, "GeoLite2-Country.mmdb")
-	if err := os.WriteFile(dbFile, []byte("placeholder"), 0644); err != nil {
-		t.Fatalf("WriteFile: %v", err)
-	}
-
-	g := NewGeoIP(dir)
-	blocked, err := g.CheckCountryBlocked("1.2.3.4", []string{})
-	if err != nil {
-		t.Errorf("CheckCountryBlocked empty list: unexpected error: %v", err)
-	}
-	if blocked {
-		t.Error("CheckCountryBlocked should return false for empty blocked list")
-	}
-}
-
-// TestCheckCountryBlocked_Enabled_NotBlocked verifies that "XX" (stub country) is not blocked
-// unless it's in the blocked list.
-func TestCheckCountryBlocked_Enabled_NotBlocked(t *testing.T) {
-	dir := t.TempDir()
-	dbDir := filepath.Join(dir, "security", "geoip")
-	if err := os.MkdirAll(dbDir, 0755); err != nil {
-		t.Fatalf("MkdirAll: %v", err)
-	}
-	if err := os.WriteFile(filepath.Join(dbDir, "GeoLite2-Country.mmdb"), []byte("placeholder"), 0644); err != nil {
-		t.Fatalf("WriteFile: %v", err)
-	}
-
-	g := NewGeoIP(dir)
-	// Lookup returns "XX" — not in blocked list.
-	blocked, err := g.CheckCountryBlocked("1.2.3.4", []string{"US", "CA"})
-	if err != nil {
-		t.Errorf("CheckCountryBlocked: unexpected error: %v", err)
-	}
-	if blocked {
-		t.Error("CheckCountryBlocked should return false when country code is not in blocked list")
-	}
-}
-
-// TestCheckCountryBlocked_Enabled_Blocked verifies that "XX" is blocked when included in the list.
-func TestCheckCountryBlocked_Enabled_Blocked(t *testing.T) {
-	dir := t.TempDir()
-	dbDir := filepath.Join(dir, "security", "geoip")
-	if err := os.MkdirAll(dbDir, 0755); err != nil {
-		t.Fatalf("MkdirAll: %v", err)
-	}
-	if err := os.WriteFile(filepath.Join(dbDir, "GeoLite2-Country.mmdb"), []byte("placeholder"), 0644); err != nil {
-		t.Fatalf("WriteFile: %v", err)
-	}
-
-	g := NewGeoIP(dir)
-	// Stub Lookup always returns "XX".
-	blocked, err := g.CheckCountryBlocked("1.2.3.4", []string{"XX", "US"})
-	if err != nil {
-		t.Errorf("CheckCountryBlocked: unexpected error: %v", err)
-	}
-	if !blocked {
-		t.Error("CheckCountryBlocked should return true when stub country 'XX' is in the blocked list")
-	}
-}
-
-// TestGeoIPMiddleware_PassThrough verifies that the middleware passes through when GeoIP is disabled.
-func TestGeoIPMiddleware_PassThrough(t *testing.T) {
-	g := NewGeoIP(t.TempDir())
-	mw := GeoIPMiddleware(g, []string{"US"})
-
+func TestGeoIPPolicyAllowlistedIPBypassesCountryFilter(t *testing.T) {
+	geoip, reader := testGeoIP("US")
 	called := false
-	next := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		called = true
-	})
-
-	req := httptest.NewRequest(http.MethodGet, "/", nil)
-	rr := httptest.NewRecorder()
-	mw(next).ServeHTTP(rr, req)
-
-	if !called {
-		t.Error("GeoIPMiddleware with disabled GeoIP should call next handler")
+	handler := GeoIPPolicyMiddleware(geoip, nil, []string{"CA"}, func(ip string) bool { return ip == "8.8.8.8" })(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { called = true }))
+	request := httptest.NewRequest(http.MethodGet, "/", nil)
+	request.RemoteAddr = "8.8.8.8:1234"
+	handler.ServeHTTP(httptest.NewRecorder(), request)
+	if !called || reader.lookups != 0 {
+		t.Fatalf("allowlisted request called=%v lookups=%d", called, reader.lookups)
 	}
 }
 
-// TestGeoIPMiddleware_EmptyBlockedList verifies that no blocking occurs with an empty blocked list.
-func TestGeoIPMiddleware_EmptyBlockedList(t *testing.T) {
-	g := NewGeoIP(t.TempDir())
-	mw := GeoIPMiddleware(g, []string{})
-
-	called := false
-	next := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		called = true
-	})
-
-	req := httptest.NewRequest(http.MethodGet, "/", nil)
-	rr := httptest.NewRecorder()
-	mw(next).ServeHTTP(rr, req)
-
-	if !called {
-		t.Error("GeoIPMiddleware with empty blocked list should call next handler")
+func TestGeoIPStaleThreshold(t *testing.T) {
+	geoip := &GeoIP{updated: make(map[string]time.Time, len(geoIPAssets))}
+	if !geoip.IsStale() {
+		t.Fatal("missing timestamp must be stale")
+	}
+	for _, asset := range geoIPAssets {
+		geoip.updated[asset.name] = time.Now()
+	}
+	geoip.updated["country"] = time.Now().Add(-22 * 24 * time.Hour)
+	if !geoip.IsStale() {
+		t.Fatal("timestamp older than 21 days must be stale")
+	}
+	for _, asset := range geoIPAssets {
+		geoip.updated[asset.name] = time.Now().Add(-time.Hour)
+	}
+	if geoip.IsStale() {
+		t.Fatal("recent timestamp must not be stale")
 	}
 }
 
-// TestGeoIPMiddleware_BlockedCountry verifies that a blocked country gets a 403.
-func TestGeoIPMiddleware_BlockedCountry(t *testing.T) {
-	dir := t.TempDir()
-	dbDir := filepath.Join(dir, "security", "geoip")
-	if err := os.MkdirAll(dbDir, 0755); err != nil {
-		t.Fatalf("MkdirAll: %v", err)
+func TestGeoIPHealthChecksReportMissingOrStaleDatasets(t *testing.T) {
+	missing := NewGeoIP(t.TempDir())
+	checks := missing.HealthChecks()
+	if checks["geoip_country"] != "degraded" || checks["geoip_city_ipv4"] != "degraded" || checks["geoip_city_ipv6"] != "degraded" || checks["geoip_asn"] != "degraded" {
+		t.Fatalf("missing dataset checks = %#v", checks)
 	}
-	if err := os.WriteFile(filepath.Join(dbDir, "GeoLite2-Country.mmdb"), []byte("placeholder"), 0644); err != nil {
-		t.Fatalf("WriteFile: %v", err)
+	ready, _ := testGeoIP("US")
+	ready.updated = map[string]time.Time{}
+	for key, status := range ready.HealthChecks() {
+		if status != "degraded" {
+			t.Fatalf("dataset %s status=%q, want degraded without freshness timestamp", key, status)
+		}
 	}
-
-	g := NewGeoIP(dir)
-	// Stub Lookup returns "XX" — block "XX".
-	mw := GeoIPMiddleware(g, []string{"XX"})
-
-	called := false
-	next := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		called = true
-	})
-
-	req := httptest.NewRequest(http.MethodGet, "/", nil)
-	req.RemoteAddr = "1.2.3.4:1234"
-	rr := httptest.NewRecorder()
-	mw(next).ServeHTTP(rr, req)
-
-	if called {
-		t.Error("GeoIPMiddleware should not call next handler for blocked country")
+	ready.lastUpdated = time.Now()
+	for _, asset := range geoIPAssets {
+		ready.updated[asset.name] = ready.lastUpdated
 	}
-	if rr.Code != http.StatusForbidden {
-		t.Errorf("GeoIPMiddleware blocked country: status %d, want %d", rr.Code, http.StatusForbidden)
+	for key, status := range ready.HealthChecks() {
+		if status != "ok" {
+			t.Fatalf("dataset %s status=%q, want ok", key, status)
+		}
 	}
 }
 
-// TestGeoIPMiddleware_NotBlockedCountry verifies that a request from a non-blocked country
-// passes through when GeoIP is enabled. The stub Lookup returns "XX", so blocking "US" only
-// exercises the pass-through branch.
-func TestGeoIPMiddleware_NotBlockedCountry(t *testing.T) {
-	dir := t.TempDir()
-	dbDir := filepath.Join(dir, "security", "geoip")
-	if err := os.MkdirAll(dbDir, 0755); err != nil {
-		t.Fatalf("MkdirAll: %v", err)
+func TestGeoIPHealthChecksUsePerDatabaseFreshness(t *testing.T) {
+	geoip, _ := testGeoIP("US")
+	geoip.updated = make(map[string]time.Time, len(geoIPAssets))
+	for _, asset := range geoIPAssets {
+		geoip.updated[asset.name] = time.Now()
 	}
-	if err := os.WriteFile(filepath.Join(dbDir, "GeoLite2-Country.mmdb"), []byte("placeholder"), 0644); err != nil {
-		t.Fatalf("WriteFile: %v", err)
+	geoip.updated["asn"] = time.Now().Add(-22 * 24 * time.Hour)
+
+	checks := geoip.HealthChecks()
+	if checks["geoip_asn"] != "degraded" {
+		t.Fatalf("stale ASN check = %q, want degraded", checks["geoip_asn"])
 	}
-
-	g := NewGeoIP(dir)
-	// Block "US" only; stub Lookup returns "XX", so the request should pass through.
-	mw := GeoIPMiddleware(g, []string{"US"})
-
-	called := false
-	next := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		called = true
-	})
-
-	req := httptest.NewRequest(http.MethodGet, "/", nil)
-	req.RemoteAddr = "1.2.3.4:1234"
-	rr := httptest.NewRecorder()
-	mw(next).ServeHTTP(rr, req)
-
-	if !called {
-		t.Error("GeoIPMiddleware should call next handler when country is not in the blocked list")
-	}
-	if rr.Code == http.StatusForbidden {
-		t.Error("GeoIPMiddleware should not return 403 for a non-blocked country")
+	for _, database := range []string{"country", "city_ipv4", "city_ipv6"} {
+		if checks["geoip_"+database] != "ok" {
+			t.Errorf("fresh %s check = %q, want ok", database, checks["geoip_"+database])
+		}
 	}
 }
 
-
-// TestGetStats_Disabled verifies that GetStats returns correct fields when disabled.
-func TestGetStats_Disabled(t *testing.T) {
-	g := NewGeoIP(t.TempDir())
-	stats := g.GetStats()
-	if stats["enabled"] != false {
-		t.Errorf("GetStats enabled = %v, want false", stats["enabled"])
+func TestDownloadDatabaseValidatesMMDBAndInstallsAllAssets(t *testing.T) {
+	content := []byte("test mmdb content")
+	previousGet, previousOpen := httpGetFn, openGeoIPReader
+	t.Cleanup(func() { httpGetFn, openGeoIPReader = previousGet, previousOpen })
+	var requested []string
+	httpGetFn = func(rawURL string) (*http.Response, error) {
+		requested = append(requested, rawURL)
+		return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(string(content)))}, nil
 	}
-}
-
-// TestGetStats_Enabled verifies that GetStats returns enabled=true when DB exists.
-func TestGetStats_Enabled(t *testing.T) {
-	dir := t.TempDir()
-	dbDir := filepath.Join(dir, "security", "geoip")
-	if err := os.MkdirAll(dbDir, 0755); err != nil {
-		t.Fatalf("MkdirAll: %v", err)
+	openGeoIPReader = func(path string) (geoIPReader, error) {
+		file := filepath.Base(path)
+		for _, asset := range geoIPAssets {
+			if strings.HasPrefix(file, "."+asset.file+"-") {
+				file = asset.file
+				break
+			}
+		}
+		return validFakeGeoIPReader(file), nil
 	}
-	if err := os.WriteFile(filepath.Join(dbDir, "GeoLite2-Country.mmdb"), []byte("placeholder"), 0644); err != nil {
-		t.Fatalf("WriteFile: %v", err)
-	}
-
-	g := NewGeoIP(dir)
-	stats := g.GetStats()
-	if stats["enabled"] != true {
-		t.Errorf("GetStats enabled = %v, want true", stats["enabled"])
-	}
-}
-
-// TestDownloadDatabase_HTTPError verifies that a network error from httpGetFn
-// causes DownloadDatabase to return an error.
-func TestDownloadDatabase_HTTPError(t *testing.T) {
-	dir := t.TempDir()
-	g := NewGeoIP(dir)
-
-	orig := httpGetFn
-	httpGetFn = func(url string) (*http.Response, error) {
-		return nil, fmt.Errorf("mock network error")
-	}
-	defer func() { httpGetFn = orig }()
-
-	err := g.DownloadDatabase()
-	if err == nil {
-		t.Error("DownloadDatabase should return error on network failure")
-	}
-}
-
-// TestDownloadDatabase_Non200 verifies that a non-200 HTTP status causes an error.
-func TestDownloadDatabase_Non200(t *testing.T) {
-	dir := t.TempDir()
-	g := NewGeoIP(dir)
-
-	// Start a test server that returns 404.
-	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.WriteHeader(http.StatusNotFound)
-	}))
-	defer ts.Close()
-
-	orig := httpGetFn
-	httpGetFn = func(url string) (*http.Response, error) {
-		return http.Get(ts.URL)
-	}
-	defer func() { httpGetFn = orig }()
-
-	err := g.DownloadDatabase()
-	if err == nil {
-		t.Error("DownloadDatabase should return error on non-200 status")
-	}
-}
-
-// TestDownloadDatabase_Success verifies that a 200 OK response with valid body
-// saves the file and marks GeoIP as enabled.
-func TestDownloadDatabase_Success(t *testing.T) {
-	dir := t.TempDir()
-	g := NewGeoIP(dir)
-
-	// Start a test server returning a tiny valid "database" body.
-	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.WriteHeader(http.StatusOK)
-		w.Write([]byte("fake geoip data"))
-	}))
-	defer ts.Close()
-
-	orig := httpGetFn
-	httpGetFn = func(url string) (*http.Response, error) {
-		return http.Get(ts.URL)
-	}
-	defer func() { httpGetFn = orig }()
-
-	err := g.DownloadDatabase()
-	if err != nil {
+	geoip := NewGeoIP(t.TempDir())
+	if err := geoip.DownloadDatabase(); err != nil {
 		t.Fatalf("DownloadDatabase: %v", err)
 	}
-	if !g.enabled {
-		t.Error("GeoIP should be marked enabled after successful download")
+	for _, asset := range geoIPAssets {
+		data, err := os.ReadFile(filepath.Join(geoip.geoIPDir, asset.file))
+		if err != nil || string(data) != string(content) {
+			t.Fatalf("asset %s data=%q err=%v", asset.file, data, err)
+		}
+	}
+	if geoip.IsStale() {
+		t.Fatal("successful download must update freshness timestamp")
+	}
+	if len(requested) != len(geoIPAssets) {
+		t.Fatalf("requested URLs = %#v, want one release asset URL per database", requested)
+	}
+	for index, asset := range geoIPAssets {
+		want := geoIPReleaseBase + "/latest/" + asset.file
+		if requested[index] != want {
+			t.Fatalf("requested URL[%d] = %q, want %q", index, requested[index], want)
+		}
 	}
 }
 
-// TestDownloadDatabase_MkdirAllError verifies that DownloadDatabase returns an error
-// when it cannot create the geoip directory (parent path is a file).
-func TestDownloadDatabase_MkdirAllError(t *testing.T) {
-	base := t.TempDir()
-	// Create a file that blocks MkdirAll from creating "security/geoip" under it.
-	blocker := filepath.Join(base, "security")
-	if err := os.WriteFile(blocker, []byte("block"), 0644); err != nil {
-		t.Fatalf("WriteFile: %v", err)
+func TestDownloadDatabaseRejectsInvalidMMDBWithoutReplacingLiveFile(t *testing.T) {
+	geoip := NewGeoIP(t.TempDir())
+	if err := os.MkdirAll(geoip.geoIPDir, 0755); err != nil {
+		t.Fatal(err)
 	}
-
-	g := NewGeoIP(base)
-	err := g.DownloadDatabase()
-	if err == nil {
-		t.Error("DownloadDatabase should return error when MkdirAll fails")
+	first := filepath.Join(geoip.geoIPDir, geoIPAssets[0].file)
+	if err := os.WriteFile(first, []byte("existing"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	previousGet, previousOpen := httpGetFn, openGeoIPReader
+	t.Cleanup(func() { httpGetFn, openGeoIPReader = previousGet, previousOpen })
+	httpGetFn = func(rawURL string) (*http.Response, error) {
+		body := "new content"
+		if strings.HasSuffix(rawURL, ".sha256") {
+			body = strings.Repeat("0", 64)
+		}
+		return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(body))}, nil
+	}
+	openGeoIPReader = func(string) (geoIPReader, error) {
+		reader := validFakeGeoIPReader("origin-asn.mmdb")
+		reader.metadata.DatabaseType = "wrong database"
+		return reader, nil
+	}
+	if err := geoip.DownloadDatabase(); err == nil {
+		t.Fatal("invalid MMDB must fail")
+	}
+	data, err := os.ReadFile(first)
+	if err != nil || string(data) != "existing" {
+		t.Fatalf("existing database changed: %q, %v", data, err)
 	}
 }
 
-// TestGeoIPMiddleware_LookupError verifies that a Lookup error causes fail-open behaviour
-// (request passes through rather than being blocked).
-func TestGeoIPMiddleware_LookupError(t *testing.T) {
-	dir := t.TempDir()
-	// Enable GeoIP by creating the DB file.
-	dbDir := filepath.Join(dir, "security", "geoip")
-	if err := os.MkdirAll(dbDir, 0755); err != nil {
-		t.Fatalf("MkdirAll: %v", err)
+func validFakeGeoIPReader(file string) *fakeGeoIPReader {
+	databaseType := map[string]string{
+		"origin-asn.mmdb":     "ASN (compat=GeoLite2-ASN)",
+		"user-country.mmdb":   "Country (compat=GeoLite2-Country)",
+		"dbip-city-ipv4.mmdb": "city ipv4",
+		"dbip-city-ipv6.mmdb": "city ipv6",
+	}[file]
+	return &fakeGeoIPReader{
+		metadata: maxminddb.Metadata{DatabaseType: databaseType, BuildEpoch: uint(time.Now().Add(-time.Hour).Unix()), NodeCount: 1, RecordSize: 24},
 	}
-	if err := os.WriteFile(filepath.Join(dbDir, "GeoLite2-Country.mmdb"), []byte("placeholder"), 0644); err != nil {
-		t.Fatalf("WriteFile: %v", err)
+}
+
+func TestValidateGeoIPReaderRejectsInvalidMetadataAndLookup(t *testing.T) {
+	tests := []struct {
+		name   string
+		change func(*fakeGeoIPReader)
+	}{
+		{name: "database type", change: func(r *fakeGeoIPReader) { r.metadata.DatabaseType = "wrong" }},
+		{name: "missing build epoch", change: func(r *fakeGeoIPReader) { r.metadata.BuildEpoch = 0 }},
+		{name: "future build epoch", change: func(r *fakeGeoIPReader) { r.metadata.BuildEpoch = uint(time.Now().Add(48 * time.Hour).Unix()) }},
+		{name: "missing nodes", change: func(r *fakeGeoIPReader) { r.metadata.NodeCount = 0 }},
+		{name: "unsupported record size", change: func(r *fakeGeoIPReader) { r.metadata.RecordSize = 16 }},
+		{name: "known address lookup", change: func(r *fakeGeoIPReader) { r.err = errors.New("lookup failed") }},
 	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			reader := validFakeGeoIPReader("origin-asn.mmdb")
+			test.change(reader)
+			if err := validateGeoIPReader("origin-asn.mmdb", reader); err == nil {
+				t.Fatal("invalid database must be rejected")
+			}
+		})
+	}
+}
 
-	g := NewGeoIP(dir)
-	// Disable GeoIP manually after creation so Lookup returns an error but IsEnabled() is true.
-	// We do this by making a GeoIP that is "enabled" but whose Lookup fails — the stub Lookup
-	// only errors when enabled=false, so we test the fail-open via the disabled path instead.
-	// The GeoIPMiddleware fail-open branch (err != nil from CheckCountryBlocked) is triggered
-	// when Lookup returns an error on an enabled instance. Since the stub Lookup only errors
-	// when enabled=false (and the middleware skips when enabled=false), the only reachable
-	// error path is through an explicitly disabled instance — but that hits the early return.
-	//
-	// To cover the error branch directly, temporarily set enabled=false after the middleware
-	// was already constructed with an enabled instance. Since Go closures capture the pointer,
-	// modifying g.enabled after middleware construction allows testing the error-in-middleware path.
-	mw := GeoIPMiddleware(g, []string{"US"})
+func TestDownloadDatabaseRejectsHTTPFailure(t *testing.T) {
+	geoip := NewGeoIP(t.TempDir())
+	original := httpGetFn
+	t.Cleanup(func() { httpGetFn = original })
+	httpGetFn = func(string) (*http.Response, error) {
+		return &http.Response{StatusCode: http.StatusServiceUnavailable, Body: io.NopCloser(strings.NewReader("unavailable"))}, nil
+	}
+	if err := geoip.DownloadDatabase(); err == nil {
+		t.Fatal("HTTP failure must be returned")
+	}
+}
 
-	// Now disable the GeoIP so Lookup returns an error while IsEnabled() returns false
-	// — but the middleware already captured g and calls g.IsEnabled() live.
-	// With enabled=false, the middleware returns early (passes through), so to hit the
-	// Lookup error path we need enabled=true but Lookup to fail.
-	//
-	// The stub Lookup currently returns ("Unknown", "XX", nil) when enabled=true and errors
-	// only when enabled=false. This particular error branch in GeoIPMiddleware cannot be
-	// reached with the current stub without further changes. We document this gap here
-	// and test the pass-through behaviour instead.
-	g.enabled = false
-	called := false
-	next := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		called = true
-	})
-	req := httptest.NewRequest(http.MethodGet, "/", nil)
-	rr := httptest.NewRecorder()
-	mw(next).ServeHTTP(rr, req)
-	if !called {
-		t.Error("GeoIPMiddleware should call next handler when GeoIP is disabled")
+type sourceWarningLog struct{ messages []string }
+
+func (logger *sourceWarningLog) LogWarn(_, message string) {
+	logger.messages = append(logger.messages, message)
+}
+
+func TestGeoIPGoneSourcesReportErrorAndWarnOncePerDay(t *testing.T) {
+	geoip := NewGeoIP(t.TempDir())
+	logger := &sourceWarningLog{}
+	geoip.SetLogger(logger)
+	original := httpGetFn
+	t.Cleanup(func() { httpGetFn = original })
+	httpGetFn = func(string) (*http.Response, error) {
+		return &http.Response{StatusCode: http.StatusGone, Body: io.NopCloser(strings.NewReader("gone"))}, nil
+	}
+	for range 2 {
+		if err := geoip.DownloadDatabase(); err == nil {
+			t.Fatal("gone GeoIP source update unexpectedly succeeded")
+		}
+	}
+	for _, asset := range geoIPAssets {
+		id := "geoip_" + asset.name
+		if got := geoip.HealthChecks()[id]; got != "error" {
+			t.Errorf("health for gone source %q = %q, want error", id, got)
+		}
+		want := "Data source " + id + " is gone: HTTP 410 for " + geoIPReleaseBase + "/latest/" + asset.file
+		found := false
+		for _, message := range logger.messages {
+			if message == want {
+				found = true
+				break
+			}
+		}
+		if !found {
+			t.Errorf("missing warning for %q: %q", id, logger.messages)
+		}
+	}
+	if got, want := len(logger.messages), len(geoIPAssets); got != want {
+		t.Fatalf("warnings = %d, want one per source (%d): %q", got, want, logger.messages)
 	}
 }

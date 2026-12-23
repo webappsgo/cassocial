@@ -1,41 +1,35 @@
 {{template "base" .}}
 
 {{define "content"}}
-<div class="container">
-  <section class="hero text-center mt-4 mb-4" aria-labelledby="hero-heading">
-    <img src="/static/images/logo.svg" alt="{{.SiteName}}" class="logo mb-3" width="200" height="60">
-    <h1 id="hero-heading">{{.SiteName}}</h1>
-    <p>Your self-hosted link aggregator and social profile page. Share everything about yourself in one place.</p>
-    <div class="d-flex justify-center gap-2 mt-3">
+<div class="container stack">
+  <header class="page-header page-header--hero text-center stack">
+    <h1 class="page-title">{{.SiteName}}</h1>
+    <p class="page-lead">{{.SiteDescription}}</p>
+    <div class="cluster">
       {{if .RegistrationEnabled}}
-      <a href="/auth/register" class="btn btn-primary btn-rounded btn-lg">Get Started</a>
+      <a class="btn btn-primary btn-lg" href="{{.AuthBase}}/register">{{t "nav.register"}}</a>
+      <a class="btn btn-secondary btn-lg" href="{{.AuthBase}}/login">{{t "nav.login"}}</a>
+      {{else}}
+      <a class="btn btn-primary btn-lg" href="{{.AuthBase}}/login">{{t "nav.login"}}</a>
       {{end}}
-      <a href="/auth/login" class="btn btn-secondary btn-rounded btn-lg">Sign In</a>
     </div>
-  </section>
-
-  <section class="mt-4" aria-labelledby="features-heading">
-    <h2 id="features-heading" class="text-center mb-3">Why Cassocial?</h2>
-    <div class="grid-3">
-      <div class="card text-center">
-        <div class="card-body">
-          <h3 class="card-title">Self-Hosted</h3>
-          <p>Full control over your data. Run it on your own server with a single binary and no external dependencies.</p>
-        </div>
-      </div>
-      <div class="card text-center">
-        <div class="card-body">
-          <h3 class="card-title">Customizable</h3>
-          <p>Themes, custom CSS, background gradients, and button styles — make your page truly yours.</p>
-        </div>
-      </div>
-      <div class="card text-center">
-        <div class="card-body">
-          <h3 class="card-title">Analytics</h3>
-          <p>Built-in privacy-respecting analytics. See which links get clicked and where visitors come from.</p>
-        </div>
-      </div>
-    </div>
+  </header>
+  <section class="stack" id="homepage-section-explore" aria-labelledby="homepage-section-title-explore">
+    <h2 class="text-center" id="homepage-section-title-explore">{{t "homepage.explore"}}</h2>
+    <ul class="hub-list grid">
+      <li class="hub-item">
+        <a class="hub-link" id="homepage-item-explore-about" href="/server/about">
+          <span class="hub-title">{{t "homepage.about"}}</span>
+          <span class="hub-desc">{{t "homepage.about_description"}}</span>
+        </a>
+      </li>
+      <li class="hub-item">
+        <a class="hub-link" id="homepage-item-explore-help" href="/server/help">
+          <span class="hub-title">{{t "navigation.help"}}</span>
+          <span class="hub-desc">{{t "homepage.help_description"}}</span>
+        </a>
+      </li>
+    </ul>
   </section>
 </div>
 {{end}}

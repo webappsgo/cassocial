@@ -1,0 +1,54 @@
+{{template "admin" .}}
+
+{{define "content"}}
+<header class="page-header">
+  <h1 class="page-title">{{t "admin.nodes.detail.title"}}</h1>
+  <p class="page-lead">{{.Node.DisplayName}}</p>
+</header>
+<p><a class="btn btn-secondary" href="{{.AdminBase}}/nodes">{{t "admin.nodes.detail.back"}}</a></p>
+{{if .FlashError}}<div class="alert alert-error" role="alert">{{.FlashError}}</div>{{end}}
+{{if .RegistryUnavailable}}
+<p class="empty-state">{{t "admin.nodes.cluster_unavailable"}}</p>
+{{else}}
+<section class="card" aria-labelledby="node-info-heading">
+  <h2 id="node-info-heading">{{t "admin.nodes.detail.info"}}</h2>
+  <dl class="detail-list">
+    <dt>{{t "admin.nodes.id"}}</dt><dd class="long-string">{{.Node.ID}}</dd>
+    <dt>{{t "admin.nodes.hostname"}}</dt><dd class="long-string">{{.Node.Hostname}}</dd>
+    <dt>{{t "admin.nodes.public_url"}}</dt><dd class="long-string">{{.Node.PublicURL}}</dd>
+    <dt>{{t "admin.nodes.detail.version"}}</dt><dd>{{.Node.Version}}</dd>
+    <dt>{{t "admin.nodes.detail.uptime"}}</dt><dd>{{.Node.UptimeSeconds}} {{t "admin.nodes.detail.seconds"}}</dd>
+  </dl>
+</section>
+<section class="card" aria-labelledby="node-status-heading">
+  <h2 id="node-status-heading">{{t "admin.nodes.detail.status"}}</h2>
+  <dl class="detail-list">
+    <dt>{{t "admin.dashboard.status"}}</dt><dd>{{t (printf "admin.nodes.status.%s" .Node.Status)}}</dd>
+    <dt>{{t "admin.nodes.last_heartbeat"}}</dt><dd>{{formatDateTime .Node.LastHeartbeat .AdminDateFormat .AdminTimeFormat}}</dd>
+  </dl>
+</section>
+<section class="card" aria-labelledby="node-system-heading">
+  <h2 id="node-system-heading">{{t "admin.nodes.detail.system"}}</h2>
+  <p>{{t (printf "admin.nodes.detail.section_status.%s" .Node.System.Status)}}</p>
+  <dl class="detail-list">
+    <dt>{{t "admin.nodes.detail.cpu"}}</dt><dd>{{if .CPU}}{{.CPU}}{{else}}{{t "admin.nodes.detail.unavailable"}}{{end}}</dd>
+    <dt>{{t "admin.nodes.detail.memory"}}</dt><dd>{{if .Memory}}{{.Memory}} {{t "admin.nodes.detail.bytes"}}{{else}}{{t "admin.nodes.detail.unavailable"}}{{end}}</dd>
+    <dt>{{t "admin.nodes.detail.disk"}}</dt><dd>{{if .Disk}}{{.Disk}} {{t "admin.nodes.detail.bytes"}}{{else}}{{t "admin.nodes.detail.unavailable"}}{{end}}</dd>
+  </dl>
+</section>
+<section class="card" aria-labelledby="node-database-heading">
+  <h2 id="node-database-heading">{{t "admin.nodes.detail.database"}}</h2>
+  <dl class="detail-list">
+    <dt>{{t "admin.nodes.detail.section_status"}}</dt><dd>{{t (printf "admin.nodes.detail.section_status.%s" .Node.Database.Status)}}</dd>
+    <dt>{{t "admin.nodes.detail.latency"}}</dt><dd>{{if .Latency}}{{.Latency}}{{else}}{{t "admin.nodes.detail.unavailable"}}{{end}}</dd>
+  </dl>
+</section>
+<section class="card" aria-labelledby="node-tor-heading">
+  <h2 id="node-tor-heading">{{t "admin.nodes.detail.tor"}}</h2>
+  <dl class="detail-list">
+    <dt>{{t "admin.nodes.detail.section_status"}}</dt><dd>{{t (printf "admin.nodes.detail.tor_status.%s" .Node.Tor.Status)}}</dd>
+    <dt>{{t "admin.nodes.detail.onion"}}</dt><dd class="long-string">{{if .Node.Tor.OnionAddress}}{{.Node.Tor.OnionAddress}}{{else}}{{t "admin.nodes.detail.unavailable"}}{{end}}</dd>
+  </dl>
+</section>
+{{end}}
+{{end}}

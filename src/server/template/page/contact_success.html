@@ -1,0 +1,12 @@
+{{template "base" .}}
+
+{{define "content"}}
+<div class="container container-sm">
+  <header class="page-header"><h1 id="page-title" class="page-title">Report received</h1></header>
+  <section class="section-card" aria-labelledby="report-next-steps-heading">
+    <h2 id="report-next-steps-heading">{{t "page.next_steps"}}</h2>
+    <p class="alert alert-success" role="status">{{.FlashSuccess}}</p>
+    <p><a href="/server/security">Security and reporting information</a></p>
+  </section>
+</div>
+{{end}}

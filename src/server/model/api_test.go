@@ -50,14 +50,14 @@ func TestAPIKey_UpdateLastUsed(t *testing.T) {
 }
 
 func TestAPIWebhook_Validate_Valid(t *testing.T) {
-	wh := &APIWebhook{Name: "MyHook", URL: "https://example.com/webhook"}
+	wh := &APIWebhook{Name: "MyHook", URL: "https://cassocial.invalid/webhook"}
 	if err := wh.Validate(); err != nil {
 		t.Errorf("valid webhook Validate() = %v, want nil", err)
 	}
 }
 
 func TestAPIWebhook_Validate_EmptyName(t *testing.T) {
-	wh := &APIWebhook{URL: "https://example.com/hook"}
+	wh := &APIWebhook{URL: "https://cassocial.invalid/hook"}
 	if err := wh.Validate(); err == nil {
 		t.Error("empty name should return error")
 	}

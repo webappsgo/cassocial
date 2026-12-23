@@ -15,9 +15,9 @@ type RateLimiter struct {
 }
 
 type rateLimitEntry struct {
-	count      int
-	resetTime  time.Time
-	lastAccess time.Time
+	count     int
+	requests  []time.Time
+	resetTime time.Time
 }
 
 // NewRateLimiter creates a new RateLimiter
@@ -35,6 +35,15 @@ func NewRateLimiter(limit int, window time.Duration) *RateLimiter {
 	return rl
 }
 
+// Configure changes the active rule and starts a fresh window for every client.
+func (rl *RateLimiter) Configure(limit int, window time.Duration) {
+	rl.mu.Lock()
+	defer rl.mu.Unlock()
+	rl.limit = limit
+	rl.window = window
+	rl.requests = make(map[string]*rateLimitEntry)
+}
+
 // Allow checks if a request from the given identifier is allowed
 func (rl *RateLimiter) Allow(identifier string) bool {
 	rl.mu.Lock()
@@ -42,37 +51,36 @@ func (rl *RateLimiter) Allow(identifier string) bool {
 
 	now := time.Now()
 
-	entry, exists := rl.requests[identifier]
-	if !exists {
-		// First request from this identifier
-		rl.requests[identifier] = &rateLimitEntry{
-			count:      1,
-			resetTime:  now.Add(rl.window),
-			lastAccess: now,
-		}
-		return true
+	entry := rl.requests[identifier]
+	if entry == nil {
+		entry = &rateLimitEntry{}
+		rl.requests[identifier] = entry
 	}
-
-	// Check if window has expired
-	if now.After(entry.resetTime) {
-		// Reset the counter
-		entry.count = 1
-		entry.resetTime = now.Add(rl.window)
-		entry.lastAccess = now
-		return true
-	}
-
-	// Update last access time
-	entry.lastAccess = now
-
-	// Check if limit exceeded
+	rl.pruneEntry(entry, now)
 	if entry.count >= rl.limit {
 		return false
 	}
-
-	// Increment counter
-	entry.count++
+	entry.requests = append(entry.requests, now)
+	entry.count = len(entry.requests)
+	entry.resetTime = entry.requests[0].Add(rl.window)
 	return true
+}
+
+func (rl *RateLimiter) pruneEntry(entry *rateLimitEntry, now time.Time) {
+	cutoff := now.Add(-rl.window)
+	firstValid := 0
+	for firstValid < len(entry.requests) && !entry.requests[firstValid].After(cutoff) {
+		firstValid++
+	}
+	if firstValid > 0 {
+		entry.requests = append([]time.Time(nil), entry.requests[firstValid:]...)
+	}
+	entry.count = len(entry.requests)
+	if entry.count == 0 {
+		entry.resetTime = time.Time{}
+	} else {
+		entry.resetTime = entry.requests[0].Add(rl.window)
+	}
 }
 
 // Reset resets the rate limit for a given identifier
@@ -99,8 +107,8 @@ func (rl *RateLimiter) cleanup() {
 
 	now := time.Now()
 	for identifier, entry := range rl.requests {
-		// Remove entries that haven't been accessed in 2x the cleanup interval
-		if now.Sub(entry.lastAccess) > rl.cleanupInterval*2 {
+		rl.pruneEntry(entry, now)
+		if entry.count == 0 {
 			delete(rl.requests, identifier)
 		}
 	}
@@ -111,13 +119,14 @@ func (rl *RateLimiter) GetRemaining(identifier string) int {
 	rl.mu.Lock()
 	defer rl.mu.Unlock()
 
-	entry, exists := rl.requests[identifier]
-	if !exists {
+	entry := rl.requests[identifier]
+	if entry == nil {
 		return rl.limit
 	}
 
 	now := time.Now()
-	if now.After(entry.resetTime) {
+	rl.pruneEntry(entry, now)
+	if entry.count == 0 {
 		return rl.limit
 	}
 
@@ -134,10 +143,13 @@ func (rl *RateLimiter) GetResetTime(identifier string) time.Time {
 	rl.mu.Lock()
 	defer rl.mu.Unlock()
 
-	entry, exists := rl.requests[identifier]
-	if !exists {
+	entry := rl.requests[identifier]
+	if entry == nil {
 		return time.Now().Add(rl.window)
 	}
-
+	rl.pruneEntry(entry, time.Now())
+	if entry.count == 0 {
+		return time.Now().Add(rl.window)
+	}
 	return entry.resetTime
 }

@@ -48,7 +48,7 @@ func generateSelfSignedCert(t *testing.T, notAfter time.Time) (certFile, keyFile
 	if err != nil {
 		t.Fatalf("generateSelfSignedCert: failed to create cert file: %v", err)
 	}
-	defer certOut.Close()
+	defer func() { _ = certOut.Close() }()
 	if err := pem.Encode(certOut, &pem.Block{Type: "CERTIFICATE", Bytes: certDER}); err != nil {
 		t.Fatalf("generateSelfSignedCert: failed to encode cert: %v", err)
 	}
@@ -57,7 +57,7 @@ func generateSelfSignedCert(t *testing.T, notAfter time.Time) (certFile, keyFile
 	if err != nil {
 		t.Fatalf("generateSelfSignedCert: failed to create key file: %v", err)
 	}
-	defer keyOut.Close()
+	defer func() { _ = keyOut.Close() }()
 	keyDER, err := x509.MarshalECPrivateKey(privateKey)
 	if err != nil {
 		t.Fatalf("generateSelfSignedCert: failed to marshal key: %v", err)
@@ -95,8 +95,8 @@ func TestGetTLSConfig_LetsEncrypt(t *testing.T) {
 	m := NewManager(&Config{
 		Enabled:     true,
 		LetsEncrypt: true,
-		Domain:      "example.com",
-		Email:       "admin@example.com",
+		Domain:      "cassocial.invalid",
+		Email:       "admin@cassocial.invalid",
 		DataDir:     t.TempDir(),
 	})
 	tlsCfg, err := m.GetTLSConfig()
@@ -138,8 +138,8 @@ func TestNewACMEManager_NoDomain(t *testing.T) {
 func TestNewACMEManager_Configured(t *testing.T) {
 	m := NewManager(&Config{
 		LetsEncrypt: true,
-		Domain:      "example.com",
-		Email:       "admin@example.com",
+		Domain:      "cassocial.invalid",
+		Email:       "admin@cassocial.invalid",
 		DataDir:     t.TempDir(),
 	})
 	mgr := m.NewACMEManager()

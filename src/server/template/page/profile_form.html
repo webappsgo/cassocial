@@ -1,0 +1,37 @@
+{{template "base" .}}
+
+{{define "content"}}
+<div class="container container-sm">
+  <header class="page-header">
+    <h1 class="page-title">{{if .IsNew}}{{t "profile.create"}}{{else}}{{t "profile.edit"}}{{end}}</h1>
+  </header>
+  {{if .FlashError}}<div class="alert alert-error" role="alert">{{.FlashError}}</div>{{end}}
+  {{if .FlashSuccess}}<div class="alert alert-success" role="status">{{t "profile.saved"}}</div>{{end}}
+  <section class="section-card" aria-labelledby="profile-details-heading">
+    <h2 id="profile-details-heading">{{t "profile.edit"}}</h2>
+  <form method="post" action="{{if .IsNew}}{{.UserBase}}/profiles/new{{else}}{{.UserBase}}/profiles/{{.Profile.ID}}{{end}}">
+    <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+    <div class="form-group"><label for="slug">{{t "profile.address"}}</label><input class="input" id="slug" name="slug" required minlength="3" maxlength="50" pattern="[A-Za-z0-9_-]+" value="{{.Profile.Slug}}"><span class="form-group-help">{{t "profile.address_help"}}</span></div>
+    <div class="form-group"><label for="display_name">{{t "profile.display_name"}}</label><input class="input" id="display_name" name="display_name" maxlength="100" value="{{.Profile.DisplayName}}"></div>
+    <div class="form-group"><label for="bio">{{t "profile.bio"}}</label><textarea class="input" id="bio" name="bio" maxlength="500" rows="4">{{.Profile.Bio}}</textarea></div>
+    <div class="form-group"><label for="avatar_url">{{t "profile.avatar_url"}}</label><input class="input" id="avatar_url" name="avatar_url" type="url" value="{{.Profile.AvatarURL}}"></div>
+    <div class="form-group"><label for="header_image_url">{{t "profile.header_image_url"}}</label><input class="input" id="header_image_url" name="header_image_url" type="url" value="{{.Profile.HeaderImageURL}}"></div>
+    <div class="form-group"><label for="meta_title">{{t "profile.page_title"}}</label><input class="input" id="meta_title" name="meta_title" maxlength="60" value="{{.Profile.MetaTitle}}"></div>
+    <div class="form-group"><label for="meta_description">{{t "profile.page_description"}}</label><textarea class="input" id="meta_description" name="meta_description" maxlength="160" rows="3">{{.Profile.MetaDescription}}</textarea></div>
+    <div class="form-group"><label><input class="check-box" type="checkbox" name="is_public"{{if .Profile.IsPublic}} checked{{end}}> {{t "profile.public_profile"}}</label></div>
+    <div class="form-group"><label><input class="check-box" type="checkbox" name="show_usernames"{{if .Profile.ShowUsernames}} checked{{end}}> {{t "profile.show_usernames"}}</label></div>
+    <button class="btn btn-primary" type="submit">{{t "profile.save"}}</button>
+    <a class="btn btn-secondary" href="{{.UserBase}}/">{{t "button.cancel"}}</a>
+  </form>
+  </section>
+  {{if not .IsNew}}
+  <section class="section-card" aria-labelledby="delete-profile-heading">
+    <h2 id="delete-profile-heading">{{t "profile.delete"}}</h2>
+  <form method="post" action="{{.UserBase}}/profiles/{{.Profile.ID}}/delete" class="mt-3">
+    <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+    <details><summary class="btn btn-danger">{{t "profile.delete"}}</summary><button class="btn btn-danger" type="submit">{{t "button.confirm"}}: {{t "profile.delete"}}</button></details>
+  </form>
+  </section>
+  {{end}}
+</div>
+{{end}}

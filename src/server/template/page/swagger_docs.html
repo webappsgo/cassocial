@@ -1,0 +1,24 @@
+{{template "base" .}}
+
+{{define "content"}}
+<div class="container container-md">
+  <header class="page-header">
+    <h1 class="page-title">{{t "docs.swagger.title"}}</h1>
+    <p class="page-lead">{{t "docs.swagger.description"}}</p>
+  </header>
+
+  <noscript>
+    <section class="section-card" aria-labelledby="swagger-noscript-title">
+      <h2 id="swagger-noscript-title">{{t "docs.swagger.no_javascript"}}</h2>
+      <p><a href="{{.Endpoint}}">{{t "docs.swagger.endpoint_label"}}</a></p>
+    </section>
+  </noscript>
+
+  <section class="section-card" aria-labelledby="swagger-tool-title">
+    <h2 id="swagger-tool-title">{{t "docs.swagger.tool_title"}}</h2>
+    <div id="swagger-docs" data-spec="{{.Endpoint}}">
+      <div id="swagger-ui"></div>
+    </div>
+  </section>
+</div>
+{{end}}

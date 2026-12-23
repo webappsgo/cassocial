@@ -1,0 +1,31 @@
+{{template "admin" .}}
+
+{{define "content"}}
+<div class="page-header"><h1 class="page-title">{{t "admin.blocklists.title"}}</h1><p class="text-muted">{{t "admin.blocklists.description"}}</p></div>
+<form method="post" action="{{.AdminBase}}/network/blocklists">
+  <section class="section-card" aria-labelledby="blocklist-settings"><h2 id="blocklist-settings">{{t "admin.blocklists.settings"}}</h2>
+    <div class="form-group"><label><input class="check-box" type="checkbox" name="enabled"{{if .Settings.Enabled}} checked{{end}}> {{t "admin.blocklists.enabled"}}</label></div>
+    <div class="form-group"><label><input class="check-box" type="checkbox" name="auto_update"{{if .Settings.AutoUpdate}} checked{{end}}> {{t "admin.blocklists.auto_update"}}</label></div>
+    <div class="form-group"><label for="blocklist-action">{{t "admin.blocklists.action"}}</label><select class="input" id="blocklist-action" name="action"><option value="reject"{{if eq .Settings.Action "reject"}} selected{{end}}>{{t "admin.blocklists.reject"}}</option><option value="drop"{{if eq .Settings.Action "drop"}} selected{{end}}>{{t "admin.blocklists.drop"}}</option></select></div>
+    <div class="form-group"><label for="blocklist-reject-message">{{t "admin.blocklists.reject_message"}}</label><input class="input" id="blocklist-reject-message" name="reject_message" value="{{.Settings.RejectMessage}}" maxlength="255"></div>
+    <div class="form-group"><label><input class="check-box" type="checkbox" name="log_blocked"{{if .Settings.LogBlocked}} checked{{end}}> {{t "admin.blocklists.log_blocked"}}</label></div>
+    <button class="btn btn-primary" type="submit">{{t "button.save"}}</button>
+  </section>
+</form>
+<section class="section-card" aria-labelledby="blocklist-sources"><h2 id="blocklist-sources">{{t "admin.blocklists.sources"}}</h2>
+  <p>{{t "admin.blocklists.summary"}}: {{len .Sources}} · {{t "admin.blocklists.rules"}}: {{.TotalRules}} · {{t "admin.blocklists.blocked_today"}}: {{.BlockedToday}}</p>
+  <div class="table-wrapper"><table class="data-table"><caption>{{t "admin.blocklists.sources"}}</caption><thead><tr><th scope="col">{{t "admin.blocklists.source"}}</th><th scope="col">{{t "admin.blocklists.type"}}</th><th scope="col">{{t "admin.blocklists.source_enabled"}}</th><th scope="col">{{t "admin.blocklists.rules"}}</th><th scope="col">{{t "admin.blocklists.status"}}</th><th scope="col">{{t "admin.blocklists.updated"}}</th><th scope="col">{{t "admin.blocklists.actions"}}</th></tr></thead><tbody>
+  {{range .Sources}}<tr><td class="break-anywhere">{{.ID}}</td><td>{{if eq .Type "ip"}}{{t "admin.blocklists.ip"}}{{else if eq .Type "domain"}}{{t "admin.blocklists.domain"}}{{else}}{{.Type}}{{end}}</td><td>{{if .Enabled}}{{t "admin.blocklists.active"}}{{else}}{{t "admin.blocklists.disabled"}}{{end}}</td><td>{{.RuleCount}}</td><td>{{if .LastError}}{{t "admin.blocklists.degraded"}}{{else if .LastUpdated}}{{t "admin.blocklists.active"}}{{else}}{{t "admin.blocklists.not_loaded"}}{{end}}</td><td>{{if .LastUpdated}}{{formatTime .LastUpdated}}{{else}}—{{end}}</td><td>{{if ne .ID "firehol_level1"}}<form method="post" action="{{$.AdminBase}}/network/blocklists/sources/{{.ID}}/toggle"><input type="hidden" name="csrf_token" value="{{$.CSRFToken}}"><button class="btn btn-secondary" type="submit">{{if .Enabled}}{{t "admin.blocklists.disable_source"}}{{else}}{{t "admin.blocklists.enable_source"}}{{end}}</button></form><form method="post" action="{{$.AdminBase}}/network/blocklists/sources/{{.ID}}/delete"><input type="hidden" name="csrf_token" value="{{$.CSRFToken}}"><details><summary class="btn btn-danger">{{t "button.delete"}}</summary><button class="btn btn-danger" type="submit">{{t "button.confirm"}}: {{t "button.delete"}}</button></details></form>{{else}}{{t "admin.blocklists.builtin"}}{{end}}</td></tr>{{end}}
+  </tbody></table></div>
+  <form method="post" action="{{.AdminBase}}/network/blocklists/update"><input type="hidden" name="csrf_token" value="{{.CSRFToken}}"><button class="btn btn-secondary" type="submit">{{t "admin.blocklists.update_now"}}</button></form>
+</section>
+<section class="section-card" aria-labelledby="blocklist-add"><h2 id="blocklist-add">{{t "admin.blocklists.add_source"}}</h2>
+  <form method="post" action="{{.AdminBase}}/network/blocklists/sources">
+    <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+    <div class="form-group"><label for="blocklist-id">{{t "admin.blocklists.source_id"}}</label><input class="input" id="blocklist-id" name="id" pattern="[a-z0-9_]+" maxlength="64" required></div>
+    <div class="form-group"><label for="blocklist-type">{{t "admin.blocklists.type"}}</label><select class="input" id="blocklist-type" name="type"><option value="ip">{{t "admin.blocklists.ip"}}</option><option value="domain">{{t "admin.blocklists.domain"}}</option></select></div>
+    <div class="form-group"><label for="blocklist-url">{{t "admin.blocklists.url"}}</label><input class="input" id="blocklist-url" name="url" type="url" pattern="https://.*" maxlength="2048" required></div>
+    <button class="btn btn-primary" type="submit">{{t "admin.blocklists.add"}}</button>
+  </form>
+</section>
+{{end}}

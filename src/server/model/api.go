@@ -9,15 +9,15 @@ import (
 
 // APIKey represents an API key for authentication
 type APIKey struct {
-	ID          string       `json:"id" db:"id"`
-	UserID      string       `json:"user_id" db:"user_id"`
-	Name        string       `json:"name" db:"name"`
-	KeyHash     string       `json:"-" db:"key_hash"`
-	LastUsedAt  sql.NullTime `json:"last_used_at,omitempty" db:"last_used_at"`
-	ExpiresAt   sql.NullTime `json:"expires_at,omitempty" db:"expires_at"`
-	Scopes      string       `json:"scopes" db:"scopes"` // Array stored as string
-	RateLimit   int          `json:"rate_limit" db:"rate_limit"`
-	CreatedAt   time.Time    `json:"created_at" db:"created_at"`
+	ID         string       `json:"id" db:"id"`
+	UserID     string       `json:"user_id" db:"user_id"`
+	Name       string       `json:"name" db:"name"`
+	KeyHash    string       `json:"-" db:"key_hash"`
+	LastUsedAt sql.NullTime `json:"last_used_at,omitempty" db:"last_used_at"`
+	ExpiresAt  sql.NullTime `json:"expires_at,omitempty" db:"expires_at"`
+	Scopes     string       `json:"scopes" db:"scopes"` // Array stored as string
+	RateLimit  int          `json:"rate_limit" db:"rate_limit"`
+	CreatedAt  time.Time    `json:"created_at" db:"created_at"`
 }
 
 // APIWebhook represents a webhook configuration

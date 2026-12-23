@@ -1,0 +1,27 @@
+{{template "admin" .}}
+
+{{define "content"}}
+<div class="page-header"><h1 class="page-title">{{t "admin.allowlist.title"}}</h1><p class="text-muted">{{t "admin.allowlist.description"}}</p></div>
+<section class="section-card" aria-labelledby="allowlist-entries"><h2 id="allowlist-entries">{{t "admin.allowlist.entries"}}</h2>
+  {{if .Entries}}
+  <div class="table-wrapper"><table class="data-table"><caption>{{t "admin.allowlist.entries"}}</caption><thead><tr><th scope="col">{{t "admin.allowlist.cidr"}}</th><th scope="col">{{t "admin.allowlist.description_label"}}</th><th scope="col">{{t "admin.allowlist.added_by"}}</th><th scope="col">{{t "admin.allowlist.added_at"}}</th><th scope="col">{{t "admin.allowlist.actions"}}</th></tr></thead><tbody>
+    {{range .Entries}}<tr><td class="break-anywhere">{{.CIDR}}</td><td class="break-anywhere">{{.Description}}</td><td>{{.AddedBy}}</td><td>{{if .AddedAt.IsZero}}—{{else}}{{.AddedAt}}{{end}}</td><td>{{if .ID}}<form method="post" action="{{$.AdminBase}}/security/allowlist/{{.ID}}/delete"><input type="hidden" name="csrf_token" value="{{$.CSRFToken}}"><details><summary class="btn btn-danger">{{t "button.delete"}}</summary><button class="btn btn-danger" type="submit">{{t "button.confirm"}}: {{t "button.delete"}}</button></details></form>{{else}}{{t "admin.allowlist.configured"}}{{end}}</td></tr>{{end}}
+  </tbody></table></div>
+  {{else}}<p>{{t "admin.allowlist.empty"}}</p>{{end}}
+</section>
+<section class="section-card" aria-labelledby="allowlist-add"><h2 id="allowlist-add">{{t "admin.allowlist.add_entry"}}</h2>
+  <form method="post" action="{{.AdminBase}}/security/allowlist">
+    <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+    <div class="form-group"><label for="allowlist-cidr">{{t "admin.allowlist.cidr"}}</label><input class="input" id="allowlist-cidr" name="cidr" required maxlength="128" autocomplete="off"></div>
+    <div class="form-group"><label for="allowlist-description">{{t "admin.allowlist.description_label"}}</label><input class="input" id="allowlist-description" name="description" maxlength="255"></div>
+    <button class="btn btn-primary" type="submit">{{t "admin.allowlist.add"}}</button>
+  </form>
+</section>
+<section class="section-card" aria-labelledby="allowlist-check"><h2 id="allowlist-check">{{t "admin.allowlist.check_ip"}}</h2>
+  <form method="get" action="{{.AdminBase}}/security/allowlist">
+    <div class="form-group"><label for="allowlist-check-ip">{{t "admin.allowlist.ip_address"}}</label><input class="input" id="allowlist-check-ip" name="check_ip" value="{{.CheckedIP}}" required autocomplete="off"></div>
+    <button class="btn btn-secondary" type="submit">{{t "admin.allowlist.check"}}</button>
+  </form>
+  {{if .CheckError}}<p role="alert">{{.CheckError}}</p>{{else if .CheckedIP}}<p>{{.CheckedIP}}: {{if .Match}}{{t "admin.allowlist.allowlisted"}} ({{.Match.CIDR}} — {{.Match.Description}}){{else}}{{t "admin.allowlist.not_allowlisted"}}{{end}}</p>{{end}}
+</section>
+{{end}}

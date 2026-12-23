@@ -1,0 +1,15 @@
+{{template "base" .}}
+
+{{define "content"}}
+<section class="container container-md" aria-labelledby="error-title">
+  <header class="page-header">
+    <p class="badge badge-error">HTTP {{.StatusCode}}</p>
+    <h1 id="error-title" class="page-title">{{.Title}}</h1>
+    <p class="page-lead">{{.Message}}</p>
+  </header>
+  <section class="section-card" aria-labelledby="error-actions-heading">
+    <h2 id="error-actions-heading">{{t "page.next_step"}}</h2>
+    <a class="btn btn-primary" href="/">{{.HomeLabel}}</a>
+  </section>
+</section>
+{{end}}

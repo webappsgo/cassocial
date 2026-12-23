@@ -24,12 +24,13 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
-	"github.com/casapps/cassocial/src/config"
-	"github.com/casapps/cassocial/src/server"
-	"github.com/casapps/cassocial/src/server/store"
+	"github.com/webappsgo/cassocial/src/config"
+	"github.com/webappsgo/cassocial/src/server"
+	"github.com/webappsgo/cassocial/src/server/store"
 )
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -42,7 +43,7 @@ func newPGLinkHandlerWithProfile(t *testing.T) (lh *LinkHandlers, userID, profil
 	t.Helper()
 	// Use a real SQLite DB for setup, then flip the driver.
 	ph, db := newTestProfileHandlers(t)
-	userID = createTestUser(t, db, "pglinkuser", "pglink@example.com")
+	userID = createTestUser(t, db, "pglinkuser", "pglink@cassocial.invalid")
 	profileID = createTestProfile(t, ph, userID, "pglinkprofile")
 	db.Driver = "postgres"
 	lh = NewLinkHandlers(db)
@@ -72,7 +73,7 @@ func TestListLinks_PostgresDriverWithProfile(t *testing.T) {
 // but the insert still succeeds.
 func TestCreateLink_PostgresDriver(t *testing.T) {
 	ph, db := newTestProfileHandlers(t)
-	userID := createTestUser(t, db, "pgcreatelinkuser", "pgcreatelink@example.com")
+	userID := createTestUser(t, db, "pgcreatelinkuser", "pgcreatelink@cassocial.invalid")
 	profileID := createTestProfile(t, ph, userID, "pgcreatelinkprofile")
 	db.Driver = "postgres"
 	lh := NewLinkHandlers(db)
@@ -95,7 +96,7 @@ func TestCreateLink_PostgresDriver(t *testing.T) {
 // SQLite accepts $N notation; the handler builds a different query string but it succeeds.
 func TestUpdateLink_PostgresDriver(t *testing.T) {
 	ph, db := newTestProfileHandlers(t)
-	userID := createTestUser(t, db, "pgupdatelinkuser", "pgupdatelink@example.com")
+	userID := createTestUser(t, db, "pgupdatelinkuser", "pgupdatelink@cassocial.invalid")
 	profileID := createTestProfile(t, ph, userID, "pgupdatelinkprofile")
 	lhSQLite := NewLinkHandlers(db)
 	linkID := createTestLink(t, lhSQLite, userID, profileID)
@@ -121,7 +122,7 @@ func TestUpdateLink_PostgresDriver(t *testing.T) {
 // SQLite accepts $N; the delete executes the postgres-format query successfully.
 func TestDeleteLink_PostgresDriver(t *testing.T) {
 	ph, db := newTestProfileHandlers(t)
-	userID := createTestUser(t, db, "pgdeletelinkuser", "pgdeletelink@example.com")
+	userID := createTestUser(t, db, "pgdeletelinkuser", "pgdeletelink@cassocial.invalid")
 	profileID := createTestProfile(t, ph, userID, "pgdeletelinkprofile")
 	lhSQLite := NewLinkHandlers(db)
 	linkID := createTestLink(t, lhSQLite, userID, profileID)
@@ -145,7 +146,7 @@ func TestDeleteLink_PostgresDriver(t *testing.T) {
 // the link exists (get succeeds) but the DELETE fails because the DB is closed.
 func TestDeleteLink_DBExecError(t *testing.T) {
 	ph, db := newTestProfileHandlers(t)
-	userID := createTestUser(t, db, "deleteexecuser", "deleteexec@example.com")
+	userID := createTestUser(t, db, "deleteexecuser", "deleteexec@cassocial.invalid")
 	profileID := createTestProfile(t, ph, userID, "deleteexecprofile")
 	lhOpen := NewLinkHandlers(db)
 	linkID := createTestLink(t, lhOpen, userID, profileID)
@@ -157,7 +158,7 @@ func TestDeleteLink_DBExecError(t *testing.T) {
 	// before the Exec. This is not directly possible without a mock, so we test
 	// the closest approximation: close DB entirely, expect 500 path (getLinkByID fails).
 	_ = linkID
-	db.Close()
+	_ = db.Close()
 
 	lh := NewLinkHandlers(db)
 	req := httptest.NewRequest(http.MethodDelete, "/api/links/"+linkID, nil)
@@ -175,7 +176,7 @@ func TestDeleteLink_DBExecError(t *testing.T) {
 // SQLite accepts $N notation so the postgres-branch queries execute successfully.
 func TestReorderLinks_PostgresDriver(t *testing.T) {
 	ph, db := newTestProfileHandlers(t)
-	userID := createTestUser(t, db, "pgreorderuser", "pgreorder@example.com")
+	userID := createTestUser(t, db, "pgreorderuser", "pgreorder@cassocial.invalid")
 	profileID := createTestProfile(t, ph, userID, "pgreorderprofile")
 	lhSQLite := NewLinkHandlers(db)
 	id1 := createTestLink(t, lhSQLite, userID, profileID)
@@ -200,7 +201,7 @@ func TestReorderLinks_PostgresDriver(t *testing.T) {
 // SQLite accepts $N notation so the postgres-branch query executes successfully.
 func TestToggleLink_PostgresDriver(t *testing.T) {
 	ph, db := newTestProfileHandlers(t)
-	userID := createTestUser(t, db, "pgtoggleuser", "pgtoggle@example.com")
+	userID := createTestUser(t, db, "pgtoggleuser", "pgtoggle@cassocial.invalid")
 	profileID := createTestProfile(t, ph, userID, "pgtoggleprofile")
 	lhSQLite := NewLinkHandlers(db)
 	linkID := createTestLink(t, lhSQLite, userID, profileID)
@@ -225,11 +226,11 @@ func TestToggleLink_PostgresDriver(t *testing.T) {
 // getLinkByID fails first (DB closed → 404), so this also exercises that path.
 func TestReorderLinks_ExecError(t *testing.T) {
 	ph, db := newTestProfileHandlers(t)
-	userID := createTestUser(t, db, "reorderexecuser", "reorderexec@example.com")
+	userID := createTestUser(t, db, "reorderexecuser", "reorderexec@cassocial.invalid")
 	profileID := createTestProfile(t, ph, userID, "reorderexecprofile")
 	lhOpen := NewLinkHandlers(db)
 	id1 := createTestLink(t, lhOpen, userID, profileID)
-	db.Close()
+	_ = db.Close()
 
 	lh := NewLinkHandlers(db)
 	data, _ := json.Marshal(map[string]interface{}{"link_ids": []string{id1}})
@@ -267,11 +268,11 @@ func TestUpdateLink_InvalidURL(t *testing.T) {
 // We create the link, then close the DB. getLinkByID fails first (closed DB → 404).
 func TestUpdateLink_DBExecError(t *testing.T) {
 	ph, db := newTestProfileHandlers(t)
-	userID := createTestUser(t, db, "updateexecuser", "updateexec@example.com")
+	userID := createTestUser(t, db, "updateexecuser", "updateexec@cassocial.invalid")
 	profileID := createTestProfile(t, ph, userID, "updateexecprofile")
 	lhOpen := NewLinkHandlers(db)
 	linkID := createTestLink(t, lhOpen, userID, profileID)
-	db.Close()
+	_ = db.Close()
 
 	lh := NewLinkHandlers(db)
 	data, _ := json.Marshal(map[string]interface{}{"title": "Updated"})
@@ -290,11 +291,11 @@ func TestUpdateLink_DBExecError(t *testing.T) {
 // TestToggleLink_DBExecError exercises the toggle exec error after getLinkByID fails.
 func TestToggleLink_DBExecError(t *testing.T) {
 	ph, db := newTestProfileHandlers(t)
-	userID := createTestUser(t, db, "toggleexecuser", "toggleexec@example.com")
+	userID := createTestUser(t, db, "toggleexecuser", "toggleexec@cassocial.invalid")
 	profileID := createTestProfile(t, ph, userID, "toggleexecprofile")
 	lhOpen := NewLinkHandlers(db)
 	linkID := createTestLink(t, lhOpen, userID, profileID)
-	db.Close()
+	_ = db.Close()
 
 	lh := NewLinkHandlers(db)
 	req := httptest.NewRequest(http.MethodPost, "/api/links/"+linkID+"/toggle", nil)
@@ -312,7 +313,7 @@ func TestToggleLink_DBExecError(t *testing.T) {
 // After setup, we switch to postgres driver. SQLite accepts $N → branch executes and succeeds.
 func TestReorderLinks_PostgresExecError(t *testing.T) {
 	ph, db := newTestProfileHandlers(t)
-	userID := createTestUser(t, db, "pgreorderexecuser", "pgreorderexec@example.com")
+	userID := createTestUser(t, db, "pgreorderexecuser", "pgreorderexec@cassocial.invalid")
 	profileID := createTestProfile(t, ph, userID, "pgreorderexecprofile")
 	lhOpen := NewLinkHandlers(db)
 	id1 := createTestLink(t, lhOpen, userID, profileID)
@@ -339,7 +340,7 @@ func TestReorderLinks_ReorderHelper_PostgresDriver(t *testing.T) {
 	db := newPostgresDriverDB(t)
 	lh := NewLinkHandlers(db)
 	// reorderLinks with postgres driver on SQLite — no panic expected.
-	lh.reorderLinks("any-profile-id")
+	_ = lh.reorderLinks("any-profile-id")
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -352,7 +353,7 @@ func TestListProfiles_PostgresDriver(t *testing.T) {
 	ph := NewProfileHandlers(db)
 
 	req := httptest.NewRequest(http.MethodGet, "/api/profiles", nil)
-	req = withUserID(req, "any-user-id")
+	req = withUserID(req, "999")
 	rr := httptest.NewRecorder()
 	ph.ListProfiles(rr, req)
 
@@ -366,7 +367,7 @@ func TestListProfiles_PostgresDriver(t *testing.T) {
 func TestCreateProfile_PostgresDriver(t *testing.T) {
 	db := newPostgresDriverDB(t)
 	ph := NewProfileHandlers(db)
-	// slugExists with $1 returns false on error; insert with RETURNING fails.
+	// PostgreSQL query branches are exercised with a SQLite-backed database.
 	data, _ := json.Marshal(map[string]interface{}{
 		"slug":         "pgprofile",
 		"display_name": "PG Profile",
@@ -374,7 +375,7 @@ func TestCreateProfile_PostgresDriver(t *testing.T) {
 	})
 	req := httptest.NewRequest(http.MethodPost, "/api/profiles", bytes.NewReader(data))
 	req.Header.Set("Content-Type", "application/json")
-	req = withUserID(req, "any-user-id")
+	req = withUserID(req, "999")
 	rr := httptest.NewRecorder()
 	ph.CreateProfile(rr, req)
 
@@ -396,7 +397,7 @@ func TestCreateProfile_DBExecError(t *testing.T) {
 	})
 	req := httptest.NewRequest(http.MethodPost, "/api/profiles", bytes.NewReader(data))
 	req.Header.Set("Content-Type", "application/json")
-	req = withUserID(req, "any-user-id")
+	req = withUserID(req, "999")
 	rr := httptest.NewRecorder()
 	ph.CreateProfile(rr, req)
 
@@ -435,14 +436,16 @@ func TestAdminHandlers_UpdateUser_ExecError(t *testing.T) {
 	if err != nil {
 		t.Fatalf("store.Connect: %v", err)
 	}
-	db.RunMigrations()
+	if err := db.EnsureSchema(); err != nil {
+		t.Fatalf("EnsureSchema: %v", err)
+	}
 
 	authSvc := server.NewAuth(db, "test-secret")
-	user, err := authSvc.Register("updateexecadmin", "updateexecadmin@example.com", "ValidPass1")
+	user, err := authSvc.Register("updateexecsample", "updateexecsample@cassocial.invalid", "ValidPass1")
 	if err != nil {
 		t.Fatalf("Register: %v", err)
 	}
-	db.Close()
+	_ = db.Close()
 
 	h := NewAdminHandlers(db, authSvc)
 	data, _ := json.Marshal(map[string]string{"role": "admin"})
@@ -549,7 +552,7 @@ func TestGetLinkAnalytics_MissingProfileID(t *testing.T) {
 func TestGetLinkAnalytics_OwnedProfile(t *testing.T) {
 	ah, db := newCGTestAnalyticsHandlers(t)
 	ph := NewProfileHandlers(db)
-	userID := createTestUser(t, db, "lanalyticsprofuser", "lanalyticsprofile@example.com")
+	userID := createTestUser(t, db, "lanalyticsprofuser", "lanalyticsprofile@cassocial.invalid")
 	profileID := createTestProfile(t, ph, userID, "lanalyticsprofileslug")
 
 	req := httptest.NewRequest(http.MethodGet, "/api/analytics/links/"+profileID, nil)
@@ -567,7 +570,7 @@ func TestGetLinkAnalytics_OwnedProfile(t *testing.T) {
 func TestExportAnalytics_DefaultFormat(t *testing.T) {
 	ah, db := newCGTestAnalyticsHandlers(t)
 	ph := NewProfileHandlers(db)
-	userID := createTestUser(t, db, "exportdefaultuser", "exportdefault@example.com")
+	userID := createTestUser(t, db, "exportdefaultuser", "exportdefault@cassocial.invalid")
 	profileID := createTestProfile(t, ph, userID, "exportdefaultslug")
 
 	req := httptest.NewRequest(http.MethodGet, "/api/analytics/export/"+profileID, nil)
@@ -626,7 +629,7 @@ func TestAuthHandlers_Register_EmailExists(t *testing.T) {
 	// Register once.
 	rr1 := postJSON(t, h.Register, "/api/auth/register", map[string]string{
 		"username": "emailexists1",
-		"email":    "emailexists@example.com",
+		"email":    "emailexists@cassocial.invalid",
 		"password": "ValidPass1",
 	})
 	if rr1.Code != http.StatusCreated {
@@ -636,7 +639,7 @@ func TestAuthHandlers_Register_EmailExists(t *testing.T) {
 	// Register again with the same email but different username.
 	rr2 := postJSON(t, h.Register, "/api/auth/register", map[string]string{
 		"username": "emailexists2",
-		"email":    "emailexists@example.com",
+		"email":    "emailexists@cassocial.invalid",
 		"password": "ValidPass1",
 	})
 
@@ -675,7 +678,7 @@ func TestAuthHandlers_ResetPassword_WeakPassword(t *testing.T) {
 	h := newTestAuthHandlers(t)
 
 	// Register a user and request a password reset.
-	user, err := h.auth.Register("resetpwuser", "resetpw@example.com", "ValidPass1")
+	user, err := h.auth.Register("resetpwuser", "resetpw@cassocial.invalid", "ValidPass1")
 	if err != nil {
 		t.Fatalf("Register: %v", err)
 	}
@@ -706,8 +709,8 @@ func TestAuthHandlers_VerifyEmail_DefaultError(t *testing.T) {
 	authSvc := server.NewAuth(db, "test-secret")
 	h := NewAuthHandlers(authSvc, db, newTestMailer(t), "https://test.example")
 
-	req := httptest.NewRequest(http.MethodGet, "/api/auth/verify-email/sometoken", nil)
-	req.SetPathValue("token", "sometoken")
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/server/auth/verify", bytes.NewBufferString(`{"token":"sometoken"}`))
+	req.Header.Set("Content-Type", "application/json")
 	rr := httptest.NewRecorder()
 	h.VerifyEmail(rr, req)
 
@@ -751,7 +754,7 @@ func TestAuthHandlers_Verify2FA_NoAuth(t *testing.T) {
 func TestAuthHandlers_Verify2FA_InvalidJSON(t *testing.T) {
 	h := newTestAuthHandlers(t)
 
-	user, err := h.auth.Register("verify2fainvjson", "verify2fainvjson@example.com", "ValidPass1")
+	user, err := h.auth.Register("verify2fainvjson", "verify2fainvjson@cassocial.invalid", "ValidPass1")
 	if err != nil {
 		t.Fatalf("Register: %v", err)
 	}
@@ -788,7 +791,7 @@ func TestAuthHandlers_Disable2FA_UserNotFound(t *testing.T) {
 func TestAuthHandlers_Disable2FA_InvalidCode(t *testing.T) {
 	h := newTestAuthHandlers(t)
 
-	user, err := h.auth.Register("disableinvalidcode", "disableinvalidcode@example.com", "ValidPass1")
+	user, err := h.auth.Register("disableinvalidcode", "disableinvalidcode@cassocial.invalid", "ValidPass1")
 	if err != nil {
 		t.Fatalf("Register: %v", err)
 	}
@@ -847,7 +850,7 @@ func TestGetPublicProfileLinks_DBQueryError(t *testing.T) {
 // (returning empty list). This test exercises the postgres branch code path.
 func TestGetPublicProfileLinks_DBLinksError(t *testing.T) {
 	ph, db := newTestProfileHandlers(t)
-	userID := createTestUser(t, db, "publinksdbuser", "publinksdberr@example.com")
+	userID := createTestUser(t, db, "publinksdbuser", "publinksdberr@cassocial.invalid")
 
 	data, _ := json.Marshal(map[string]interface{}{
 		"slug":         "publinksslugdb",
@@ -957,18 +960,12 @@ func TestServiceHandlers_ListServices_WithFilters_PostgresDriver(t *testing.T) {
 // Setup handler — remaining uncovered branches
 // ─────────────────────────────────────────────────────────────────────────────
 
-// TestSetupHandler_HandleSetupComplete_CreateUserFails exercises the DB error when
-// CreateUser fails (closed DB).
-func TestSetupHandler_HandleSetupComplete_CreateUserFails(t *testing.T) {
+// TestSetupHandler_HandleSetupComplete_ClosedDatabase fails closed when setup state cannot be read.
+func TestSetupHandler_HandleSetupComplete_ClosedDatabase(t *testing.T) {
 	db := newClosedDB(t)
 	h := newTestSetupHandlerFromDB(t, db)
 
-	body, _ := json.Marshal(map[string]string{
-		"admin_username": "adminuser",
-		"admin_email":    "admin@example.com",
-		"admin_password": "SecurePass1",
-	})
-	req := httptest.NewRequest(http.MethodPost, "/api/setup/complete", bytes.NewReader(body))
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/server/administration/setup/complete", strings.NewReader("{}"))
 	req.Header.Set("Content-Type", "application/json")
 	rr := httptest.NewRecorder()
 	h.HandleSetupComplete(rr, req)
@@ -978,17 +975,11 @@ func TestSetupHandler_HandleSetupComplete_CreateUserFails(t *testing.T) {
 	}
 }
 
-// TestSetupHandler_HandleSetupComplete_Success exercises the success path,
-// which covers the SetSetting and config.Save branches.
+// TestSetupHandler_HandleSetupComplete_Success exercises durable-step completion.
 func TestSetupHandler_HandleSetupComplete_Success(t *testing.T) {
 	h, _ := newTestSetupHandler(t)
-
-	body, _ := json.Marshal(map[string]string{
-		"admin_username": "adminusersucc",
-		"admin_email":    "adminsucc@example.com",
-		"admin_password": "SecurePass12345",
-	})
-	req := httptest.NewRequest(http.MethodPost, "/api/setup/complete", bytes.NewReader(body))
+	prepareSetupCompletion(t, h)
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/server/administration/setup/complete", strings.NewReader("{}"))
 	req.Header.Set("Content-Type", "application/json")
 	rr := httptest.NewRecorder()
 	h.HandleSetupComplete(rr, req)
@@ -1009,9 +1000,10 @@ func TestHandleCreateShortlink_DBError(t *testing.T) {
 	cfg, _ := config.Load(tmpDir, filepath.Join(tmpDir, "data"), filepath.Join(tmpDir, "log"))
 	h := NewShortlinkHandler(cfg, db)
 
-	body, _ := json.Marshal(map[string]interface{}{"url": "https://example.com"})
+	body, _ := json.Marshal(map[string]interface{}{"profile_id": "missing", "url": "https://example.com"})
 	req := httptest.NewRequest(http.MethodPost, "/api/shortlinks", bytes.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
+	req = withUserID(req, "missing")
 	rr := httptest.NewRecorder()
 	h.HandleCreateShortlink(rr, req)
 
@@ -1023,6 +1015,7 @@ func TestHandleCreateShortlink_DBError(t *testing.T) {
 // TestHandleDeleteShortlink_DBDeleteError exercises the DeleteShortlink failure path.
 func TestHandleDeleteShortlink_DBDeleteError(t *testing.T) {
 	h, db := newCGTestShortlinkHandler(t)
+	ownerID := testProfileUserID(t, db, "user1")
 
 	// Create a shortlink with the open DB.
 	sl := &store.Shortlink{
@@ -1037,10 +1030,11 @@ func TestHandleDeleteShortlink_DBDeleteError(t *testing.T) {
 	}
 
 	// Close the DB so the DELETE fails.
-	db.Close()
+	_ = db.Close()
 
-	req := httptest.NewRequest(http.MethodDelete, "/api/shortlinks?code=deldberr", nil)
-	req = withUserID(req, "user1")
+	req := httptest.NewRequest(http.MethodDelete, "/api/shortlinks/deldberr", nil)
+	req.SetPathValue("code", "deldberr")
+	req = withUserID(req, ownerID)
 	rr := httptest.NewRecorder()
 	h.HandleDeleteShortlink(rr, req)
 
@@ -1063,13 +1057,13 @@ func TestGenerateVerificationToken_DBError(t *testing.T) {
 	h, db := newTestUserHandler(t)
 
 	// Create a user directly.
-	userID := createTestUser(t, db, "gentokuser", "gentok@example.com")
+	userID := createTestUser(t, db, "gentokuser", "gentok@cassocial.invalid")
 	_ = userID
 
 	// Close DB so the token store fails.
-	db.Close()
+	_ = db.Close()
 
-	_, err := h.generateVerificationToken("gentok@example.com")
+	_, err := h.generateVerificationToken("gentok@cassocial.invalid")
 	// Should fail because the DB is closed.
 	if err == nil {
 		t.Error("generateVerificationToken (DB closed) should return error")
@@ -1080,10 +1074,10 @@ func TestGenerateVerificationToken_DBError(t *testing.T) {
 func TestGeneratePasswordResetToken_DBError(t *testing.T) {
 	h, db := newTestUserHandler(t)
 
-	createTestUser(t, db, "genresettokuser", "genresettok@example.com")
-	db.Close()
+	createTestUser(t, db, "genresettokuser", "genresettok@cassocial.invalid")
+	_ = db.Close()
 
-	_, err := h.generatePasswordResetToken("genresettok@example.com")
+	_, err := h.generatePasswordResetToken("genresettok@cassocial.invalid")
 	if err == nil {
 		t.Error("generatePasswordResetToken (DB closed) should return error")
 	}
@@ -1133,8 +1127,10 @@ func TestHandleImport_JSONMalformed(t *testing.T) {
 	if err != nil {
 		t.Fatalf("store.Connect: %v", err)
 	}
-	db.RunMigrations()
-	t.Cleanup(func() { db.Close() })
+	if err := db.EnsureSchema(); err != nil {
+		t.Fatalf("EnsureSchema: %v", err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
 
 	tmpDir := t.TempDir()
 	cfg, _ := config.Load(tmpDir, filepath.Join(tmpDir, "data"), filepath.Join(tmpDir, "log"))
@@ -1145,7 +1141,7 @@ func TestHandleImport_JSONMalformed(t *testing.T) {
 	rawBody := []byte(`{"source":"json","data":"this is a string not an object"}`)
 	req := httptest.NewRequest(http.MethodPost, "/api/import", bytes.NewReader(rawBody))
 	req.Header.Set("Content-Type", "application/json")
-	req = withUserID(req, "any-user-id")
+	req = withUserID(req, "999")
 	rr := httptest.NewRecorder()
 	h.HandleImport(rr, req)
 
@@ -1160,8 +1156,10 @@ func TestHandleImport_UnsupportedSource(t *testing.T) {
 	if err != nil {
 		t.Fatalf("store.Connect: %v", err)
 	}
-	db.RunMigrations()
-	t.Cleanup(func() { db.Close() })
+	if err := db.EnsureSchema(); err != nil {
+		t.Fatalf("EnsureSchema: %v", err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
 
 	tmpDir := t.TempDir()
 	cfg, _ := config.Load(tmpDir, filepath.Join(tmpDir, "data"), filepath.Join(tmpDir, "log"))
@@ -1173,7 +1171,7 @@ func TestHandleImport_UnsupportedSource(t *testing.T) {
 	})
 	req := httptest.NewRequest(http.MethodPost, "/api/import", bytes.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
-	req = withUserID(req, "any-user-id")
+	req = withUserID(req, "999")
 	rr := httptest.NewRecorder()
 	h.HandleImport(rr, req)
 
@@ -1188,8 +1186,10 @@ func TestHandleImport_MethodNotAllowed(t *testing.T) {
 	if err != nil {
 		t.Fatalf("store.Connect: %v", err)
 	}
-	db.RunMigrations()
-	t.Cleanup(func() { db.Close() })
+	if err := db.EnsureSchema(); err != nil {
+		t.Fatalf("EnsureSchema: %v", err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
 
 	tmpDir := t.TempDir()
 	cfg, _ := config.Load(tmpDir, filepath.Join(tmpDir, "data"), filepath.Join(tmpDir, "log"))
@@ -1210,8 +1210,10 @@ func TestHandleImport_NoAuth(t *testing.T) {
 	if err != nil {
 		t.Fatalf("store.Connect: %v", err)
 	}
-	db.RunMigrations()
-	t.Cleanup(func() { db.Close() })
+	if err := db.EnsureSchema(); err != nil {
+		t.Fatalf("EnsureSchema: %v", err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
 
 	tmpDir := t.TempDir()
 	cfg, _ := config.Load(tmpDir, filepath.Join(tmpDir, "data"), filepath.Join(tmpDir, "log"))
@@ -1243,13 +1245,15 @@ func TestGetLinkAnalytics_ExecError(t *testing.T) {
 	if err != nil {
 		t.Fatalf("store.Connect: %v", err)
 	}
-	db.RunMigrations()
+	if err := db.EnsureSchema(); err != nil {
+		t.Fatalf("EnsureSchema: %v", err)
+	}
 	ph := NewProfileHandlers(db)
-	userID := createTestUser(t, db, "lanalyticsexecuser", "lanalyticsexec@example.com")
+	userID := createTestUser(t, db, "lanalyticsexecuser", "lanalyticsexec@cassocial.invalid")
 	profileID := createTestProfile(t, ph, userID, "lanalyticsexecslug")
 
 	// Close the DB so the link analytics query fails.
-	db.Close()
+	_ = db.Close()
 
 	ah := NewAnalyticsHandlers(db)
 	req := httptest.NewRequest(http.MethodGet, "/api/analytics/links/"+profileID, nil)
@@ -1307,7 +1311,7 @@ func TestAdminHandlers_GetSettings_PostgresDriver(t *testing.T) {
 // TestDeleteProfile_PostgresDriver exercises the postgres DELETE branch in DeleteProfile.
 func TestDeleteProfile_PostgresDriver(t *testing.T) {
 	ph, db := newTestProfileHandlers(t)
-	userID := createTestUser(t, db, "pgdelprofuser", "pgdelprof@example.com")
+	userID := createTestUser(t, db, "pgdelprofuser", "pgdelprof@cassocial.invalid")
 	profileID := createTestProfile(t, ph, userID, "pgdelprofslug")
 
 	db.Driver = "postgres"
@@ -1328,7 +1332,7 @@ func TestDeleteProfile_PostgresDriver(t *testing.T) {
 // TestDuplicateProfile_PostgresDriver exercises the postgres RETURNING branch.
 func TestDuplicateProfile_PostgresDriver(t *testing.T) {
 	ph, db := newTestProfileHandlers(t)
-	userID := createTestUser(t, db, "pgdupprofuser", "pgdupprof@example.com")
+	userID := createTestUser(t, db, "pgdupprofuser", "pgdupprof@cassocial.invalid")
 	profileID := createTestProfile(t, ph, userID, "pgdupprofslug")
 
 	db.Driver = "postgres"
@@ -1360,10 +1364,12 @@ func TestAuthHandlers_Disable2FA_DBExecError(t *testing.T) {
 	if err != nil {
 		t.Fatalf("store.Connect: %v", err)
 	}
-	db.RunMigrations()
+	if err := db.EnsureSchema(); err != nil {
+		t.Fatalf("EnsureSchema: %v", err)
+	}
 	authSvc := server.NewAuth(db, "test-secret")
-	user, _ := authSvc.Register("disable2faexecuser", "disable2faexec@example.com", "ValidPass1")
-	db.Close()
+	user, _ := authSvc.Register("disable2faexecuser", "disable2faexec@cassocial.invalid", "ValidPass1")
+	_ = db.Close()
 
 	h := NewAuthHandlers(authSvc, db, newTestMailer(t), "https://test.example")
 	body, _ := json.Marshal(map[string]string{"code": "000000"})
@@ -1390,10 +1396,12 @@ func TestAuthHandlers_Verify2FA_DBError(t *testing.T) {
 	if err != nil {
 		t.Fatalf("store.Connect: %v", err)
 	}
-	db.RunMigrations()
+	if err := db.EnsureSchema(); err != nil {
+		t.Fatalf("EnsureSchema: %v", err)
+	}
 	authSvc := server.NewAuth(db, "test-secret")
-	user, _ := authSvc.Register("verify2fadbuser", "verify2fadb@example.com", "ValidPass1")
-	db.Close()
+	user, _ := authSvc.Register("verify2fadbuser", "verify2fadb@cassocial.invalid", "ValidPass1")
+	_ = db.Close()
 
 	h := NewAuthHandlers(authSvc, db, newTestMailer(t), "https://test.example")
 	body, _ := json.Marshal(map[string]string{"code": "123456"})

@@ -7,8 +7,8 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	"github.com/casapps/cassocial/src/config"
-	"github.com/casapps/cassocial/src/server/store"
+	"github.com/webappsgo/cassocial/src/config"
+	"github.com/webappsgo/cassocial/src/server/store"
 )
 
 func newTestModerationHandler(t *testing.T) *ModerationHandler {
@@ -18,10 +18,10 @@ func newTestModerationHandler(t *testing.T) *ModerationHandler {
 	if err != nil {
 		t.Fatalf("store.Connect: %v", err)
 	}
-	t.Cleanup(func() { db.Close() })
+	t.Cleanup(func() { _ = db.Close() })
 
-	if err := db.RunMigrations(); err != nil {
-		t.Fatalf("RunMigrations: %v", err)
+	if err := db.EnsureSchema(); err != nil {
+		t.Fatalf("EnsureSchema: %v", err)
 	}
 
 	return NewModerationHandler(&config.Config{}, db)
@@ -191,7 +191,7 @@ func TestHandleAddBlockedPattern(t *testing.T) {
 	t.Run("valid pattern returns 200", func(t *testing.T) {
 		body, _ := json.Marshal(map[string]string{
 			"type":    "domain",
-			"pattern": "spam.example.com",
+			"pattern": "spam.cassocial.invalid",
 			"reason":  "known spam",
 		})
 		req := httptest.NewRequest(http.MethodPost, "/api/moderation/patterns", bytes.NewReader(body))

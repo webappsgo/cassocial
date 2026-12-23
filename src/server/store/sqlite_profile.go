@@ -1,7 +1,10 @@
 package store
 
 import (
+	"context"
 	"database/sql"
+	"fmt"
+	"strings"
 	"time"
 )
 
@@ -12,17 +15,17 @@ import (
 func (db *DB) GetProfileByID(id string) (*Profile, error) {
 	profile := &Profile{}
 	err := db.QueryRowR(`
-		SELECT id, user_id, slug, display_name, bio, avatar_url, header_image_url,
-		       theme_id, custom_css, show_usernames, is_public, password_protected,
-		       protection_password, custom_domain, domain_verified, analytics_enabled,
-		       meta_title, meta_description, og_image_url, view_count, qr_code_enabled,
+		SELECT id, user_id, slug, COALESCE(display_name, ''), COALESCE(bio, ''), COALESCE(avatar_url, ''), COALESCE(header_image_url, ''),
+		       COALESCE(theme_id, ''), COALESCE(custom_css, ''), show_usernames, is_public,
+		       COALESCE(custom_domain, ''), domain_verified, analytics_enabled,
+		       COALESCE(meta_title, ''), COALESCE(meta_description, ''), COALESCE(og_image_url, ''), view_count, qr_code_enabled,
 		       created_at, updated_at
 		FROM profiles WHERE id = ?
 	`, id).Scan(
 		&profile.ID, &profile.UserID, &profile.Slug, &profile.DisplayName,
 		&profile.Bio, &profile.AvatarURL, &profile.HeaderImageURL, &profile.ThemeID,
 		&profile.CustomCSS, &profile.ShowUsernames, &profile.IsPublic,
-		&profile.PasswordProtected, &profile.ProtectionPassword, &profile.CustomDomain,
+		&profile.CustomDomain,
 		&profile.DomainVerified, &profile.AnalyticsEnabled, &profile.MetaTitle,
 		&profile.MetaDescription, &profile.OgImageURL, &profile.ViewCount,
 		&profile.QRCodeEnabled, &profile.CreatedAt, &profile.UpdatedAt,
@@ -37,17 +40,17 @@ func (db *DB) GetProfileByID(id string) (*Profile, error) {
 func (db *DB) GetProfileBySlug(slug string) (*Profile, error) {
 	profile := &Profile{}
 	err := db.QueryRowR(`
-		SELECT id, user_id, slug, display_name, bio, avatar_url, header_image_url,
-		       theme_id, custom_css, show_usernames, is_public, password_protected,
-		       protection_password, custom_domain, domain_verified, analytics_enabled,
-		       meta_title, meta_description, og_image_url, view_count, qr_code_enabled,
+		SELECT id, user_id, slug, COALESCE(display_name, ''), COALESCE(bio, ''), COALESCE(avatar_url, ''), COALESCE(header_image_url, ''),
+		       COALESCE(theme_id, ''), COALESCE(custom_css, ''), show_usernames, is_public,
+		       COALESCE(custom_domain, ''), domain_verified, analytics_enabled,
+		       COALESCE(meta_title, ''), COALESCE(meta_description, ''), COALESCE(og_image_url, ''), view_count, qr_code_enabled,
 		       created_at, updated_at
 		FROM profiles WHERE slug = ?
 	`, slug).Scan(
 		&profile.ID, &profile.UserID, &profile.Slug, &profile.DisplayName,
 		&profile.Bio, &profile.AvatarURL, &profile.HeaderImageURL, &profile.ThemeID,
 		&profile.CustomCSS, &profile.ShowUsernames, &profile.IsPublic,
-		&profile.PasswordProtected, &profile.ProtectionPassword, &profile.CustomDomain,
+		&profile.CustomDomain,
 		&profile.DomainVerified, &profile.AnalyticsEnabled, &profile.MetaTitle,
 		&profile.MetaDescription, &profile.OgImageURL, &profile.ViewCount,
 		&profile.QRCodeEnabled, &profile.CreatedAt, &profile.UpdatedAt,
@@ -62,17 +65,17 @@ func (db *DB) GetProfileBySlug(slug string) (*Profile, error) {
 func (db *DB) GetProfileByCustomDomain(domain string) (*Profile, error) {
 	profile := &Profile{}
 	err := db.QueryRowR(`
-		SELECT id, user_id, slug, display_name, bio, avatar_url, header_image_url,
-		       theme_id, custom_css, show_usernames, is_public, password_protected,
-		       protection_password, custom_domain, domain_verified, analytics_enabled,
-		       meta_title, meta_description, og_image_url, view_count, qr_code_enabled,
+		SELECT id, user_id, slug, COALESCE(display_name, ''), COALESCE(bio, ''), COALESCE(avatar_url, ''), COALESCE(header_image_url, ''),
+		       COALESCE(theme_id, ''), COALESCE(custom_css, ''), show_usernames, is_public,
+		       COALESCE(custom_domain, ''), domain_verified, analytics_enabled,
+		       COALESCE(meta_title, ''), COALESCE(meta_description, ''), COALESCE(og_image_url, ''), view_count, qr_code_enabled,
 		       created_at, updated_at
 		FROM profiles WHERE custom_domain = ? AND domain_verified = 1
 	`, domain).Scan(
 		&profile.ID, &profile.UserID, &profile.Slug, &profile.DisplayName,
 		&profile.Bio, &profile.AvatarURL, &profile.HeaderImageURL, &profile.ThemeID,
 		&profile.CustomCSS, &profile.ShowUsernames, &profile.IsPublic,
-		&profile.PasswordProtected, &profile.ProtectionPassword, &profile.CustomDomain,
+		&profile.CustomDomain,
 		&profile.DomainVerified, &profile.AnalyticsEnabled, &profile.MetaTitle,
 		&profile.MetaDescription, &profile.OgImageURL, &profile.ViewCount,
 		&profile.QRCodeEnabled, &profile.CreatedAt, &profile.UpdatedAt,
@@ -85,19 +88,23 @@ func (db *DB) GetProfileByCustomDomain(domain string) (*Profile, error) {
 
 // GetProfilesByUserID retrieves all profiles for a user
 func (db *DB) GetProfilesByUserID(userID string) ([]*Profile, error) {
-	rows, err := db.QueryR(`
-		SELECT id, user_id, slug, display_name, bio, avatar_url, header_image_url,
-		       theme_id, custom_css, show_usernames, is_public, password_protected,
-		       protection_password, custom_domain, domain_verified, analytics_enabled,
-		       meta_title, meta_description, og_image_url, view_count, qr_code_enabled,
-		       created_at, updated_at
-		FROM profiles WHERE user_id = ?
-		ORDER BY created_at DESC
-	`, userID)
+	accountID, err := db.AccountIDArg("user", userID)
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	rows, err := db.QueryR(`
+		SELECT id, user_id, slug, COALESCE(display_name, ''), COALESCE(bio, ''), COALESCE(avatar_url, ''), COALESCE(header_image_url, ''),
+		       COALESCE(theme_id, ''), COALESCE(custom_css, ''), show_usernames, is_public,
+		       COALESCE(custom_domain, ''), domain_verified, analytics_enabled,
+		       COALESCE(meta_title, ''), COALESCE(meta_description, ''), COALESCE(og_image_url, ''), view_count, qr_code_enabled,
+		       created_at, updated_at
+		FROM profiles WHERE user_id = ?
+		ORDER BY created_at DESC
+	`, accountID)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
 
 	var profiles []*Profile
 	for rows.Next() {
@@ -106,7 +113,7 @@ func (db *DB) GetProfilesByUserID(userID string) ([]*Profile, error) {
 			&profile.ID, &profile.UserID, &profile.Slug, &profile.DisplayName,
 			&profile.Bio, &profile.AvatarURL, &profile.HeaderImageURL, &profile.ThemeID,
 			&profile.CustomCSS, &profile.ShowUsernames, &profile.IsPublic,
-			&profile.PasswordProtected, &profile.ProtectionPassword, &profile.CustomDomain,
+			&profile.CustomDomain,
 			&profile.DomainVerified, &profile.AnalyticsEnabled, &profile.MetaTitle,
 			&profile.MetaDescription, &profile.OgImageURL, &profile.ViewCount,
 			&profile.QRCodeEnabled, &profile.CreatedAt, &profile.UpdatedAt,
@@ -121,18 +128,21 @@ func (db *DB) GetProfilesByUserID(userID string) ([]*Profile, error) {
 
 // CreateProfile creates a new profile
 func (db *DB) CreateProfile(profile *Profile) error {
-	_, err := db.ExecR(`
+	accountID, err := db.AccountIDArg("user", profile.UserID)
+	if err != nil {
+		return err
+	}
+	_, err = db.ExecR(`
 		INSERT INTO profiles (
 			id, user_id, slug, display_name, bio, avatar_url, header_image_url,
-			theme_id, custom_css, show_usernames, is_public, password_protected,
-			protection_password, custom_domain, domain_verified, analytics_enabled,
+			theme_id, custom_css, show_usernames, is_public,
+			custom_domain, domain_verified, analytics_enabled,
 			meta_title, meta_description, og_image_url, view_count, qr_code_enabled,
 			created_at, updated_at
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
-	`, profile.ID, profile.UserID, profile.Slug, profile.DisplayName, profile.Bio,
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
+	`, profile.ID, accountID, profile.Slug, profile.DisplayName, profile.Bio,
 		profile.AvatarURL, profile.HeaderImageURL, profile.ThemeID, profile.CustomCSS,
-		profile.ShowUsernames, profile.IsPublic, profile.PasswordProtected,
-		profile.ProtectionPassword, profile.CustomDomain, profile.DomainVerified,
+		profile.ShowUsernames, profile.IsPublic, profile.CustomDomain, profile.DomainVerified,
 		profile.AnalyticsEnabled, profile.MetaTitle, profile.MetaDescription,
 		profile.OgImageURL, profile.ViewCount, profile.QRCodeEnabled)
 	return err
@@ -144,15 +154,14 @@ func (db *DB) UpdateProfile(profile *Profile) error {
 		UPDATE profiles SET
 			slug = ?, display_name = ?, bio = ?, avatar_url = ?, header_image_url = ?,
 			theme_id = ?, custom_css = ?, show_usernames = ?, is_public = ?,
-			password_protected = ?, protection_password = ?, custom_domain = ?,
+			custom_domain = ?,
 			domain_verified = ?, analytics_enabled = ?, meta_title = ?,
 			meta_description = ?, og_image_url = ?, qr_code_enabled = ?,
 			updated_at = CURRENT_TIMESTAMP
 		WHERE id = ?
 	`, profile.Slug, profile.DisplayName, profile.Bio, profile.AvatarURL,
 		profile.HeaderImageURL, profile.ThemeID, profile.CustomCSS, profile.ShowUsernames,
-		profile.IsPublic, profile.PasswordProtected, profile.ProtectionPassword,
-		profile.CustomDomain, profile.DomainVerified, profile.AnalyticsEnabled,
+		profile.IsPublic, profile.CustomDomain, profile.DomainVerified, profile.AnalyticsEnabled,
 		profile.MetaTitle, profile.MetaDescription, profile.OgImageURL,
 		profile.QRCodeEnabled, profile.ID)
 	return err
@@ -166,8 +175,12 @@ func (db *DB) DeleteProfile(id string) error {
 
 // CountProfilesByUserID counts profiles for a user
 func (db *DB) CountProfilesByUserID(userID string) (int, error) {
+	accountID, err := db.AccountIDArg("user", userID)
+	if err != nil {
+		return 0, err
+	}
 	var count int
-	err := db.QueryRowR("SELECT COUNT(*) FROM profiles WHERE user_id = ?", userID).Scan(&count)
+	err = db.QueryRowR("SELECT COUNT(*) FROM profiles WHERE user_id = ?", accountID).Scan(&count)
 	return count, err
 }
 
@@ -201,6 +214,27 @@ func (db *DB) GetProfileTheme(profileID string) (*ProfileTheme, error) {
 
 // UpdateProfileTheme updates or creates theme settings
 func (db *DB) UpdateProfileTheme(theme *ProfileTheme) error {
+	if db.Driver == "sqlserver" {
+		query := fmt.Sprintf(`MERGE %s WITH (HOLDLOCK) AS target
+			USING (SELECT ? AS profile_id, ? AS background_type, ? AS background_value, ? AS button_style,
+				? AS button_animation, ? AS button_shadow, ? AS font_override, ? AS custom_css,
+				? AS link_thumbnail_position) AS source
+			ON target.profile_id = source.profile_id
+			WHEN MATCHED THEN UPDATE SET background_type = source.background_type,
+				background_value = source.background_value, button_style = source.button_style,
+				button_animation = source.button_animation, button_shadow = source.button_shadow,
+				font_override = source.font_override, custom_css = source.custom_css,
+				link_thumbnail_position = source.link_thumbnail_position, updated_at = SYSUTCDATETIME()
+			WHEN NOT MATCHED THEN INSERT (profile_id, background_type, background_value, button_style,
+				button_animation, button_shadow, font_override, custom_css, link_thumbnail_position, updated_at)
+				VALUES (source.profile_id, source.background_type, source.background_value, source.button_style,
+					source.button_animation, source.button_shadow, source.font_override, source.custom_css,
+					source.link_thumbnail_position, SYSUTCDATETIME());`, db.tableName("profile_themes"))
+		_, err := db.writeDB.Exec(rebindSQLServer(query), theme.ProfileID, theme.BackgroundType, theme.BackgroundValue,
+			theme.ButtonStyle, theme.ButtonAnimation, theme.ButtonShadow,
+			theme.FontOverride, theme.CustomCSS, theme.LinkThumbnailPosition)
+		return err
+	}
 	_, err := db.ExecR(`
 		INSERT INTO profile_themes (
 			profile_id, background_type, background_value, button_style,
@@ -252,6 +286,25 @@ func (db *DB) GetQRCodeSettings(profileID string) (*QRCodeSettings, error) {
 
 // UpdateQRCodeSettings updates or creates QR code settings
 func (db *DB) UpdateQRCodeSettings(settings *QRCodeSettings) error {
+	if db.Driver == "sqlserver" {
+		query := fmt.Sprintf(`MERGE %s WITH (HOLDLOCK) AS target
+			USING (SELECT ? AS profile_id, ? AS size, ? AS error_correction, ? AS style,
+				? AS dark_color, ? AS light_color, ? AS logo_enabled, ? AS logo_size, ? AS format) AS source
+			ON target.profile_id = source.profile_id
+			WHEN MATCHED THEN UPDATE SET size = source.size, error_correction = source.error_correction,
+				style = source.style, dark_color = source.dark_color, light_color = source.light_color,
+				logo_enabled = source.logo_enabled, logo_size = source.logo_size,
+				format = source.format, updated_at = SYSUTCDATETIME()
+			WHEN NOT MATCHED THEN INSERT (profile_id, size, error_correction, style, dark_color,
+				light_color, logo_enabled, logo_size, format, updated_at)
+				VALUES (source.profile_id, source.size, source.error_correction, source.style,
+					source.dark_color, source.light_color, source.logo_enabled, source.logo_size,
+					source.format, SYSUTCDATETIME());`, db.tableName("qr_code_settings"))
+		_, err := db.writeDB.Exec(rebindSQLServer(query), settings.ProfileID, settings.Size, settings.ErrorCorrection,
+			settings.Style, settings.DarkColor, settings.LightColor,
+			settings.LogoEnabled, settings.LogoSize, settings.Format)
+		return err
+	}
 	_, err := db.ExecR(`
 		INSERT INTO qr_code_settings (
 			profile_id, size, error_correction, style, dark_color, light_color,
@@ -331,7 +384,29 @@ func (db *DB) ListServices(category string, limit, offset int) ([]*Service, erro
 	var rows *sql.Rows
 	var err error
 
-	if category != "" {
+	if category != "" && db.Driver == "sqlserver" {
+		rows, err = db.QueryR(`
+			SELECT id, name, category, icon_url, icon_svg, url_pattern,
+			       background_color, text_color, popularity, is_active,
+			       requires_username, placeholder_text, validation_pattern,
+			       created_at, updated_at
+			FROM services
+			WHERE category = ? AND is_active = 1
+			ORDER BY popularity DESC, name ASC
+			OFFSET ? ROWS FETCH NEXT ? ROWS ONLY
+		`, category, offset, limit)
+	} else if category == "" && db.Driver == "sqlserver" {
+		rows, err = db.QueryR(`
+			SELECT id, name, category, icon_url, icon_svg, url_pattern,
+			       background_color, text_color, popularity, is_active,
+			       requires_username, placeholder_text, validation_pattern,
+			       created_at, updated_at
+			FROM services
+			WHERE is_active = 1
+			ORDER BY popularity DESC, name ASC
+			OFFSET ? ROWS FETCH NEXT ? ROWS ONLY
+		`, offset, limit)
+	} else if category != "" {
 		rows, err = db.QueryR(`
 			SELECT id, name, category, icon_url, icon_svg, url_pattern,
 			       background_color, text_color, popularity, is_active,
@@ -358,7 +433,7 @@ func (db *DB) ListServices(category string, limit, offset int) ([]*Service, erro
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 
 	var services []*Service
 	for rows.Next() {
@@ -380,6 +455,9 @@ func (db *DB) ListServices(category string, limit, offset int) ([]*Service, erro
 
 // SearchServices searches services by name
 func (db *DB) SearchServices(query string, limit int) ([]*Service, error) {
+	if db.Driver == "sqlserver" {
+		return db.searchServicesSQLServer(query, limit)
+	}
 	rows, err := db.QueryR(`
 		SELECT id, name, category, icon_url, icon_svg, url_pattern,
 		       background_color, text_color, popularity, is_active,
@@ -393,7 +471,7 @@ func (db *DB) SearchServices(query string, limit int) ([]*Service, error) {
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 
 	var services []*Service
 	for rows.Next() {
@@ -410,6 +488,38 @@ func (db *DB) SearchServices(query string, limit int) ([]*Service, error) {
 		services = append(services, service)
 	}
 
+	return services, rows.Err()
+}
+
+func (db *DB) searchServicesSQLServer(query string, limit int) ([]*Service, error) {
+	rows, err := db.QueryR(`
+		SELECT TOP (?) id, name, category, icon_url, icon_svg, url_pattern,
+		       background_color, text_color, popularity, is_active,
+		       requires_username, placeholder_text, validation_pattern,
+		       created_at, updated_at
+		FROM services
+		WHERE is_active = 1 AND (name LIKE ? OR category LIKE ?)
+		ORDER BY popularity DESC, name ASC
+	`, limit, "%"+query+"%", "%"+query+"%")
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+
+	services := make([]*Service, 0)
+	for rows.Next() {
+		service := &Service{}
+		if err := rows.Scan(
+			&service.ID, &service.Name, &service.Category, &service.IconURL,
+			&service.IconSVG, &service.URLPattern, &service.BackgroundColor,
+			&service.TextColor, &service.Popularity, &service.IsActive,
+			&service.RequiresUsername, &service.PlaceholderText,
+			&service.ValidationPattern, &service.CreatedAt, &service.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		services = append(services, service)
+	}
 	return services, rows.Err()
 }
 
@@ -495,7 +605,7 @@ func (db *DB) GetLinksByProfileID(profileID string) ([]*Link, error) {
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 
 	var links []*Link
 	for rows.Next() {
@@ -549,21 +659,14 @@ func (db *DB) DeleteLink(id string) error {
 
 // ReorderLinks updates link positions
 func (db *DB) ReorderLinks(profileID string, linkIDs []string) error {
-	tx, err := db.Begin()
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
-
-	for position, linkID := range linkIDs {
-		_, err := tx.Exec("UPDATE links SET position = ? WHERE id = ? AND profile_id = ?",
-			position, linkID, profileID)
-		if err != nil {
-			return err
+	return db.writeUsers(context.Background(), func(tx *sql.Tx) error {
+		for position, linkID := range linkIDs {
+			if _, err := tx.Exec(db.Rebind("UPDATE links SET position = ? WHERE id = ? AND profile_id = ?"), position, linkID, profileID); err != nil {
+				return err
+			}
 		}
-	}
-
-	return tx.Commit()
+		return nil
+	})
 }
 
 // CountLinksByProfileID counts links for a profile
@@ -592,7 +695,7 @@ func (db *DB) GetFooterItemsByProfileID(profileID string) ([]*FooterItem, error)
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 
 	var items []*FooterItem
 	for rows.Next() {
@@ -682,7 +785,7 @@ func (db *DB) GetShortlinksByProfileID(profileID string) ([]*Shortlink, error) {
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 
 	var shortlinks []*Shortlink
 	for rows.Next() {
@@ -812,7 +915,17 @@ func (db *DB) GetLinkAnalytics(linkID string, days int) (*LinkAnalytics, error) 
 		return nil, err
 	}
 
-	rows, err := db.QueryR(`
+	var rows *sql.Rows
+	if db.Driver == "sqlserver" {
+		rows, err = db.QueryR(`
+			SELECT TOP (10) referrer, COUNT(*) as count
+			FROM link_clicks
+			WHERE link_id = ? AND timestamp >= ? AND referrer != ''
+			GROUP BY referrer
+			ORDER BY count DESC
+		`, linkID, cutoffDate)
+	} else {
+		rows, err = db.QueryR(`
 		SELECT referrer, COUNT(*) as count
 		FROM link_clicks
 		WHERE link_id = ? AND timestamp >= ? AND referrer != ''
@@ -820,8 +933,9 @@ func (db *DB) GetLinkAnalytics(linkID string, days int) (*LinkAnalytics, error) 
 		ORDER BY count DESC
 		LIMIT 10
 	`, linkID, cutoffDate)
+	}
 	if err == nil {
-		defer rows.Close()
+		defer func() { _ = rows.Close() }()
 		for rows.Next() {
 			var stat ReferrerStat
 			if err := rows.Scan(&stat.Referrer, &stat.Count); err == nil {
@@ -835,7 +949,7 @@ func (db *DB) GetLinkAnalytics(linkID string, days int) (*LinkAnalytics, error) 
 
 // GetTopLinks retrieves top links by clicks
 func (db *DB) GetTopLinks(profileID string, limit int) ([]*LinkStat, error) {
-	rows, err := db.QueryR(`
+	query := `
 		SELECT l.id, l.title, COUNT(lc.id) as clicks
 		FROM links l
 		LEFT JOIN link_clicks lc ON l.id = lc.link_id
@@ -843,11 +957,18 @@ func (db *DB) GetTopLinks(profileID string, limit int) ([]*LinkStat, error) {
 		GROUP BY l.id, l.title
 		ORDER BY clicks DESC
 		LIMIT ?
-	`, profileID, limit)
+	`
+	args := []any{profileID, limit}
+	if db.Driver == "sqlserver" {
+		query = strings.Replace(query, "SELECT l.id", "SELECT TOP (?) l.id", 1)
+		query = strings.Replace(query, "\n\t\tLIMIT ?", "", 1)
+		args = []any{limit, profileID}
+	}
+	rows, err := db.QueryR(query, args...)
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 
 	var stats []*LinkStat
 	for rows.Next() {
@@ -863,18 +984,25 @@ func (db *DB) GetTopLinks(profileID string, limit int) ([]*LinkStat, error) {
 
 // GetTopReferrers retrieves top referrers
 func (db *DB) GetTopReferrers(profileID string, limit int) ([]*ReferrerStat, error) {
-	rows, err := db.QueryR(`
+	query := `
 		SELECT pv.referrer, COUNT(*) as count
 		FROM profile_views pv
 		WHERE pv.profile_id = ? AND pv.referrer != ''
 		GROUP BY pv.referrer
 		ORDER BY count DESC
 		LIMIT ?
-	`, profileID, limit)
+	`
+	args := []any{profileID, limit}
+	if db.Driver == "sqlserver" {
+		query = strings.Replace(query, "SELECT pv.referrer", "SELECT TOP (?) pv.referrer", 1)
+		query = strings.Replace(query, "\n\t\tLIMIT ?", "", 1)
+		args = []any{limit, profileID}
+	}
+	rows, err := db.QueryR(query, args...)
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 
 	var stats []*ReferrerStat
 	for rows.Next() {
@@ -936,7 +1064,7 @@ func (db *DB) ListClusterNodes() ([]*ClusterNode, error) {
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 
 	var nodes []*ClusterNode
 	for rows.Next() {
@@ -991,6 +1119,14 @@ func (db *DB) MarkNodeOffline(id string) error {
 
 // AddProfileTag adds a tag to a profile
 func (db *DB) AddProfileTag(profileID, tag string) error {
+	if db.Driver == "sqlserver" {
+		query := fmt.Sprintf(`MERGE %s WITH (HOLDLOCK) AS target
+			USING (SELECT ? AS profile_id, ? AS tag) AS source
+			ON target.profile_id = source.profile_id AND target.tag = source.tag
+			WHEN NOT MATCHED THEN INSERT (profile_id, tag) VALUES (source.profile_id, source.tag);`, db.tableName("profile_tags"))
+		_, err := db.writeDB.Exec(rebindSQLServer(query), profileID, tag)
+		return err
+	}
 	_, err := db.ExecR("INSERT OR IGNORE INTO profile_tags (profile_id, tag) VALUES (?, ?)", profileID, tag)
 	return err
 }
@@ -1007,7 +1143,7 @@ func (db *DB) GetProfileTags(profileID string) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 
 	var tags []string
 	for rows.Next() {
@@ -1023,22 +1159,28 @@ func (db *DB) GetProfileTags(profileID string) ([]string, error) {
 
 // SearchProfilesByTag searches profiles by tag
 func (db *DB) SearchProfilesByTag(tag string, limit, offset int) ([]*Profile, error) {
-	rows, err := db.QueryR(`
-		SELECT p.id, p.user_id, p.slug, p.display_name, p.bio, p.avatar_url, p.header_image_url,
-		       p.theme_id, p.custom_css, p.show_usernames, p.is_public, p.password_protected,
-		       p.protection_password, p.custom_domain, p.domain_verified, p.analytics_enabled,
-		       p.meta_title, p.meta_description, p.og_image_url, p.view_count, p.qr_code_enabled,
+	query := `
+		SELECT p.id, p.user_id, p.slug, COALESCE(p.display_name, ''), COALESCE(p.bio, ''), COALESCE(p.avatar_url, ''), COALESCE(p.header_image_url, ''),
+		       COALESCE(p.theme_id, ''), COALESCE(p.custom_css, ''), p.show_usernames, p.is_public,
+		       COALESCE(p.custom_domain, ''), p.domain_verified, p.analytics_enabled,
+		       COALESCE(p.meta_title, ''), COALESCE(p.meta_description, ''), COALESCE(p.og_image_url, ''), p.view_count, p.qr_code_enabled,
 		       p.created_at, p.updated_at
 		FROM profiles p
 		INNER JOIN profile_tags pt ON p.id = pt.profile_id
 		WHERE pt.tag = ? AND p.is_public = 1
 		ORDER BY p.created_at DESC
 		LIMIT ? OFFSET ?
-	`, tag, limit, offset)
+	`
+	args := []any{tag, limit, offset}
+	if db.Driver == "sqlserver" {
+		query = strings.Replace(query, "\n\t\tLIMIT ? OFFSET ?", "\n\t\tOFFSET ? ROWS FETCH NEXT ? ROWS ONLY", 1)
+		args = []any{tag, offset, limit}
+	}
+	rows, err := db.QueryR(query, args...)
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 
 	var profiles []*Profile
 	for rows.Next() {
@@ -1047,7 +1189,7 @@ func (db *DB) SearchProfilesByTag(tag string, limit, offset int) ([]*Profile, er
 			&profile.ID, &profile.UserID, &profile.Slug, &profile.DisplayName,
 			&profile.Bio, &profile.AvatarURL, &profile.HeaderImageURL, &profile.ThemeID,
 			&profile.CustomCSS, &profile.ShowUsernames, &profile.IsPublic,
-			&profile.PasswordProtected, &profile.ProtectionPassword, &profile.CustomDomain,
+			&profile.CustomDomain,
 			&profile.DomainVerified, &profile.AnalyticsEnabled, &profile.MetaTitle,
 			&profile.MetaDescription, &profile.OgImageURL, &profile.ViewCount,
 			&profile.QRCodeEnabled, &profile.CreatedAt, &profile.UpdatedAt,

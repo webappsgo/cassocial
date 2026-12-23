@@ -8,15 +8,15 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/casapps/cassocial/src/server/store"
-	"github.com/casapps/cassocial/src/server/model"
+	"github.com/webappsgo/cassocial/src/server/model"
+	"github.com/webappsgo/cassocial/src/server/store"
 )
 
 var (
-	ErrLinkNotFound       = errors.New("link not found")
-	ErrMaxLinksReached    = errors.New("maximum number of links reached")
-	ErrInvalidPosition    = errors.New("invalid position")
-	ErrLinkLimitExceeded  = errors.New("link limit exceeded for profile")
+	ErrLinkNotFound      = errors.New("link not found")
+	ErrMaxLinksReached   = errors.New("maximum number of links reached")
+	ErrInvalidPosition   = errors.New("invalid position")
+	ErrLinkLimitExceeded = errors.New("link limit exceeded for profile")
 )
 
 // LinkService handles link management business logic
@@ -49,6 +49,11 @@ func (s *LinkService) Create(link *model.Link) error {
 	// Validate link
 	if err := link.Validate(); err != nil {
 		return fmt.Errorf("link validation failed: %w", err)
+	}
+	if link.ServiceID != "" {
+		if _, err := s.db.GetServiceByID(link.ServiceID); err != nil {
+			return fmt.Errorf("link service does not exist: %w", err)
+		}
 	}
 
 	// Set defaults
@@ -91,7 +96,7 @@ func (s *LinkService) Create(link *model.Link) error {
 
 // GetByID retrieves a link by ID
 func (s *LinkService) GetByID(id string) (*model.Link, error) {
-	query := `SELECT * FROM links WHERE id = ?`
+	query := `SELECT id, profile_id, service_id, title, username, url, icon_url, background_color, text_color, position, is_active, click_count, created_at, updated_at FROM links WHERE id = ?`
 
 	var link model.Link
 	err := s.db.QueryRowR(query, id).Scan(
@@ -113,13 +118,13 @@ func (s *LinkService) GetByID(id string) (*model.Link, error) {
 
 // GetByProfileID retrieves all links for a profile
 func (s *LinkService) GetByProfileID(profileID string) ([]*model.Link, error) {
-	query := `SELECT * FROM links WHERE profile_id = ? ORDER BY position ASC`
+	query := `SELECT id, profile_id, service_id, title, username, url, icon_url, background_color, text_color, position, is_active, click_count, created_at, updated_at FROM links WHERE profile_id = ? ORDER BY position ASC`
 
 	rows, err := s.db.QueryR(query, profileID)
 	if err != nil {
 		return nil, fmt.Errorf("failed to query links: %w", err)
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 
 	var links []*model.Link
 	for rows.Next() {
@@ -141,13 +146,13 @@ func (s *LinkService) GetByProfileID(profileID string) ([]*model.Link, error) {
 
 // GetActiveByProfileID retrieves all active links for a profile
 func (s *LinkService) GetActiveByProfileID(profileID string) ([]*model.Link, error) {
-	query := `SELECT * FROM links WHERE profile_id = ? AND is_active = 1 ORDER BY position ASC`
+	query := `SELECT id, profile_id, service_id, title, username, url, icon_url, background_color, text_color, position, is_active, click_count, created_at, updated_at FROM links WHERE profile_id = ? AND is_active = 1 ORDER BY position ASC`
 
 	rows, err := s.db.QueryR(query, profileID)
 	if err != nil {
 		return nil, fmt.Errorf("failed to query links: %w", err)
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 
 	var links []*model.Link
 	for rows.Next() {
@@ -263,18 +268,18 @@ func (s *LinkService) Toggle(id string) error {
 // Reorder reorders links for a profile
 func (s *LinkService) Reorder(profileID string, linkIDs []string) error {
 	// Start transaction
-	tx, err := s.db.Begin()
+	tx, err := s.db.BeginUsers()
 	if err != nil {
 		return fmt.Errorf("failed to start transaction: %w", err)
 	}
-	defer tx.Rollback()
+	defer func() { _ = tx.Rollback() }()
 
 	// Update positions
 	query := `UPDATE links SET position = ?, updated_at = ? WHERE id = ? AND profile_id = ?`
 	now := s.db.BindTime(time.Now())
 
 	for i, linkID := range linkIDs {
-		_, err := tx.Exec(query, i+1, now, linkID, profileID)
+		_, err := tx.Exec(s.db.Rebind(query), i+1, now, linkID, profileID)
 		if err != nil {
 			return fmt.Errorf("failed to update link position: %w", err)
 		}
@@ -316,7 +321,8 @@ func (s *LinkService) CountByProfileID(profileID string) (int, error) {
 // GetTopClickedLinks retrieves the top clicked links for a profile
 func (s *LinkService) GetTopClickedLinks(profileID string, limit int) ([]*model.Link, error) {
 	query := `
-		SELECT * FROM links
+		SELECT id, profile_id, service_id, title, username, url, icon_url, background_color, text_color, position, is_active, click_count, created_at, updated_at
+		FROM links
 		WHERE profile_id = ? AND is_active = 1
 		ORDER BY click_count DESC
 		LIMIT ?
@@ -326,7 +332,7 @@ func (s *LinkService) GetTopClickedLinks(profileID string, limit int) ([]*model.
 	if err != nil {
 		return nil, fmt.Errorf("failed to query links: %w", err)
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 
 	var links []*model.Link
 	for rows.Next() {

@@ -13,22 +13,20 @@ workflow:
 default:
   image: casjaysdev/go:latest
   interruptible: true
-  cache:
-    key:
-      files:
-        - go.sum
-    paths:
-      - .cache/go-mod/
-      - .cache/go-build/
 
 variables:
   CGO_ENABLED: "0"
   GOFLAGS: "-buildvcs=false"
   GIT_DEPTH: "0"
-  GOMODCACHE: "$CI_PROJECT_DIR/.cache/go-mod"
-  GOCACHE: "$CI_PROJECT_DIR/.cache/go-build"
   PROJECT_NAME: "cassocial"
-  PROJECT_ORG: "casapps"
+  INTERNAL_NAME: "cassocial"
+  PROJECT_ORG: "webappsgo"
+  TMPDIR: "/root/.local/tmp"
+  PROJECT_TMP_DIR: "/root/.local/tmp/webappsgo/cassocial"
+  GO_CACHE: "/root/.local/tmp/webappsgo/cassocial/go/mod"
+  GO_BUILD: "/root/.local/tmp/webappsgo/cassocial/go/build"
+  GOMODCACHE: "/root/.local/tmp/webappsgo/cassocial/go/mod"
+  GOCACHE: "/root/.local/tmp/webappsgo/cassocial/go/build"
 
 stages:
   - lint
@@ -55,45 +53,59 @@ test:
   <<: *linux_go_rules
   stage: test
   script:
-    - mkdir -p "/tmp/${PROJECT_ORG}"
-    - COVDIR="$(mktemp -d "/tmp/${PROJECT_ORG}/${PROJECT_NAME}-XXXXXX")"
-    - go test -cover -coverprofile="$COVDIR/coverage.out" ./...
-    - PCT="$(go tool cover -func="$COVDIR/coverage.out" | awk '/^total:/ {gsub("%", "", $3); print int($3)}')"
-    - 'if [ "$PCT" -lt 60 ]; then echo "ERROR: coverage ${PCT}% is below the required 60%"; exit 1; fi'
+    - |
+      PROJECT_TMP_DIR="${TMPDIR:-$HOME/.local/tmp}/${PROJECT_ORG}/${INTERNAL_NAME}"
+      export GOMODCACHE="$PROJECT_TMP_DIR/go/mod" GOCACHE="$PROJECT_TMP_DIR/go/build"
+      mkdir -p "$GOMODCACHE" "$GOCACHE" "$PROJECT_TMP_DIR/runs"
+      RUN_DIR="$(mktemp -d "$PROJECT_TMP_DIR/runs/${INTERNAL_NAME}-XXXXXX")"
+      trap 'rm -r -- "$RUN_DIR"' EXIT
+      mkdir -p "$RUN_DIR/generated-api" "$RUN_DIR/data"
+      go run ./src/cmd/graphql-schema "$RUN_DIR/generated-api/schema.graphql"
+      cmp src/graphql/schema.graphql "$RUN_DIR/generated-api/schema.graphql"
+      go run ./src/cmd/openapi-schema "$RUN_DIR/generated-api/openapi.json"
+      cmp src/swagger/openapi.json "$RUN_DIR/generated-api/openapi.json"
+      COVDIR="$RUN_DIR"
+      go test -cover ./... -timeout=30m -args -test.gocoverdir="$COVDIR/data"
+      go tool covdata textfmt -i="$COVDIR/data" -o="$COVDIR/coverage.out"
+      PCT="$(go tool cover -func="$COVDIR/coverage.out" | awk '/^total:/ {gsub("%", "", $3); print int($3)}')"
+      if [ "$PCT" -lt 60 ]; then echo "ERROR: coverage ${PCT}% is below the required 60%"; exit 1; fi
   coverage: '/total:.*statements.*([0-9]+\.[0-9]+)%/'
 
 build:
   <<: *linux_go_rules
   stage: build
   script:
-    - mkdir -p binaries
     - |
+      PROJECT_TMP_DIR="${TMPDIR:-$HOME/.local/tmp}/${PROJECT_ORG}/${INTERNAL_NAME}"
+      export GOMODCACHE="$PROJECT_TMP_DIR/go/mod" GOCACHE="$PROJECT_TMP_DIR/go/build"
+      mkdir -p "$GOMODCACHE" "$GOCACHE" "$PROJECT_TMP_DIR/go/bin" "$PROJECT_TMP_DIR/runs" binaries
       if [ -n "$CI_COMMIT_TAG" ]; then
-        VERSION="${CI_COMMIT_TAG#v}"
-      elif [ "$CI_COMMIT_BRANCH" = "beta" ]; then
-        VERSION="$(date -u +%Y%m%d%H%M%S)-beta"
+        VERSION="${CI_COMMIT_TAG#[vV]}"
       else
         VERSION="$(git rev-parse --short=7 HEAD)"
       fi
       COMMIT_ID="$(git rev-parse --short=7 HEAD)"
       BUILD_EPOCH="$(date -u +%s)"
       BUILD_DATE="$(date -u -d "@${BUILD_EPOCH}" +"%Y-%m-%dT%H:%M:%SZ")"
-      if [ -f site.txt ]; then
-        OFFICIAL_SITE="$(cat site.txt)"
-      else
-        OFFICIAL_SITE="${OFFICIAL_SITE:-}"
-      fi
+      if [ -f site.txt ]; then OFFICIAL_SITE="$(head -n 1 site.txt)"; else OFFICIAL_SITE="${OFFICIAL_SITE:-}"; fi
       LDFLAGS="-s -w -X main.Version=${VERSION} -X main.CommitID=${COMMIT_ID} -X main.BuildEpoch=${BUILD_EPOCH} -X main.OfficialSite=${OFFICIAL_SITE}"
+      RUN_DIR="$(mktemp -d "$PROJECT_TMP_DIR/runs/${INTERNAL_NAME}-XXXXXX")"
+      trap 'rm -r -- "$RUN_DIR"' EXIT
+      mkdir -p "$RUN_DIR/generated-api"
+      go run ./src/cmd/graphql-schema "$RUN_DIR/generated-api/schema.graphql"
+      cmp src/graphql/schema.graphql "$RUN_DIR/generated-api/schema.graphql"
+      go run ./src/cmd/openapi-schema "$RUN_DIR/generated-api/openapi.json"
+      cmp src/swagger/openapi.json "$RUN_DIR/generated-api/openapi.json"
       for platform in linux/amd64 linux/arm64 darwin/amd64 darwin/arm64 windows/amd64 windows/arm64 freebsd/amd64 freebsd/arm64; do
         GOOS="${platform%/*}"
         GOARCH="${platform#*/}"
         suffix=""
         if [ "$GOOS" = "windows" ]; then suffix=".exe"; fi
-        CGO_ENABLED=0 GOOS="$GOOS" GOARCH="$GOARCH" go build -buildvcs=false -trimpath -ldflags "$LDFLAGS" -o "binaries/${PROJECT_NAME}-${GOOS}-${GOARCH}${suffix}" ./src
-        CGO_ENABLED=0 GOOS="$GOOS" GOARCH="$GOARCH" go build -buildvcs=false -trimpath -ldflags "$LDFLAGS" -o "binaries/${PROJECT_NAME}-cli-${GOOS}-${GOARCH}${suffix}" ./src/client
+        CGO_ENABLED=0 GOOS="$GOOS" GOARCH="$GOARCH" go build -buildvcs=false -trimpath -ldflags "$LDFLAGS" -o "$PROJECT_TMP_DIR/go/bin/${PROJECT_NAME}-${GOOS}-${GOARCH}${suffix}" ./src
+        CGO_ENABLED=0 GOOS="$GOOS" GOARCH="$GOARCH" go build -buildvcs=false -trimpath -ldflags "$LDFLAGS" -o "$PROJECT_TMP_DIR/go/bin/${PROJECT_NAME}-cli-${GOOS}-${GOARCH}${suffix}" ./src/client
       done
-      cyclonedx-gomod mod -json -output "binaries/${PROJECT_NAME}-sbom.cdx.json"
-      find binaries -type f ! -name sha256sums.txt -print0 | sort -z | xargs -0 sha256sum > binaries/sha256sums.txt
+      cyclonedx-gomod mod -json -output "$PROJECT_TMP_DIR/go/bin/${PROJECT_NAME}-sbom.cdx.json"
+      cp "$PROJECT_TMP_DIR/go/bin/"* binaries/
       echo "RELEASE_VERSION=${VERSION}" > release.env
   artifacts:
     paths:
@@ -102,6 +114,30 @@ build:
     reports:
       dotenv: release.env
     expire_in: 30 days
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "schedule" && $SCHEDULE_TYPE == "security"'
+      when: never
+    - if: '$CI_COMMIT_TAG =~ /^[vV]?\d+\.\d+\.\d+$/ || $CI_COMMIT_TAG =~ /^([vV]?\d+\.\d+\.\d+|\d{14})-beta$/ || $CI_COMMIT_BRANCH == "main"'
+
+build:check:
+  stage: build
+  script:
+    - |
+      PROJECT_TMP_DIR="${TMPDIR:-$HOME/.local/tmp}/${PROJECT_ORG}/${INTERNAL_NAME}"
+      mkdir -p "$PROJECT_TMP_DIR/runs"
+      RUN_DIR="$(mktemp -d "$PROJECT_TMP_DIR/runs/${INTERNAL_NAME}-XXXXXX")"
+      trap 'rm -r -- "$RUN_DIR"' EXIT
+      mkdir -p "$RUN_DIR/generated-api"
+      go run ./src/cmd/graphql-schema "$RUN_DIR/generated-api/schema.graphql"
+      cmp src/graphql/schema.graphql "$RUN_DIR/generated-api/schema.graphql"
+      go run ./src/cmd/openapi-schema "$RUN_DIR/generated-api/openapi.json"
+      cmp src/swagger/openapi.json "$RUN_DIR/generated-api/openapi.json"
+    - go build -buildvcs=false -trimpath -o /dev/null ./src
+    - if [ -d "src/client" ]; then go build -buildvcs=false -trimpath -o /dev/null ./src/client; fi
+    - if [ -d "src/agent" ]; then go build -buildvcs=false -trimpath -o /dev/null ./src/agent; fi
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+    - if: '$CI_COMMIT_BRANCH == "main"'
 
 secret-scan:
   stage: security
@@ -141,6 +177,69 @@ workflow-policy:
           fail=1
         fi
       done
+      image_refs=""
+      for file in .gitlab-ci.yml .gitlab/*.yml; do
+        [ -f "$file" ] || continue
+        file_images=$(awk '
+          function indent_of(line, copy) {
+            copy = line
+            sub(/[^ ].*$/, "", copy)
+            return length(copy)
+          }
+          function clean(value) {
+            sub(/^["\047]/, "", value)
+            sub(/["\047]$/, "", value)
+            return value
+          }
+          /^[[:space:]]*services:[[:space:]]*$/ {
+            service_block = 1
+            service_indent = indent_of($0)
+            image_block = 0
+            next
+          }
+          service_block && $0 !~ /^[[:space:]]*#/ && $0 !~ /^[[:space:]]*$/ {
+            current_indent = indent_of($0)
+            if (current_indent <= service_indent) service_block = 0
+          }
+          service_block && $0 ~ /^[[:space:]]*-[[:space:]]*name:[[:space:]]*[^[:space:]]/ {
+            print clean($3)
+          }
+          /^[[:space:]]*image:[[:space:]]*[^[:space:]]/ {
+            print clean($2)
+            image_block = 0
+            next
+          }
+          /^[[:space:]]*image:[[:space:]]*$/ {
+            image_block = 1
+            image_indent = indent_of($0)
+            next
+          }
+          image_block {
+            current_indent = indent_of($0)
+            if ($0 !~ /^[[:space:]]*#/ && $0 !~ /^[[:space:]]*$/ && current_indent <= image_indent) image_block = 0
+            if (image_block && $0 ~ /^[[:space:]]+name:[[:space:]]*[^[:space:]]/) print clean($2)
+          }
+        ' "$file")
+        image_refs="${image_refs}${image_refs:+$'\n'}${file_images}"
+      done
+      while IFS= read -r image; do
+        [ -n "$image" ] || continue
+        case "$image" in
+          casjaysdev/go:latest)
+            ;;
+          *@sha256:*)
+            digest="${image##*@sha256:}"
+            if ! printf '%s' "$digest" | grep -Eq '^[[:xdigit:]]{64}$'; then
+              echo "ERROR: invalid image digest in GitLab CI: $image"
+              fail=1
+            fi
+            ;;
+          *)
+            echo "ERROR: GitLab CI image is not digest-pinned: $image"
+            fail=1
+            ;;
+        esac
+      done < <(printf '%s\n' "$image_refs")
       exit "$fail"
 
 vuln-scan:
@@ -149,13 +248,17 @@ vuln-scan:
     - exists:
         - go.sum
   script:
-    - govulncheck ./src/...
+    - govulncheck ./...
 
 license-scan:
   stage: security
   script:
-    - go-licenses csv ./... > /tmp/cassocial-licenses.csv
-    - 'if grep -qiE "GPL|AGPL|LGPL" /tmp/cassocial-licenses.csv; then echo "ERROR: copyleft license detected"; exit 1; fi'
+    - |
+      mkdir -p "$PROJECT_TMP_DIR/runs"
+      LICENSE_DIR="$(mktemp -d "$PROJECT_TMP_DIR/runs/${INTERNAL_NAME}-XXXXXX")"
+      trap 'rm -r -- "$LICENSE_DIR"' EXIT
+      go-licenses csv ./... > "$LICENSE_DIR/licenses.csv"
+      if grep -qiE "GPL|AGPL|LGPL" "$LICENSE_DIR/licenses.csv"; then echo "ERROR: copyleft license detected"; exit 1; fi
 
 image-scan:
   stage: security
@@ -168,7 +271,8 @@ image-scan:
     DOCKER_TLS_CERTDIR: ""
   script:
     - docker build -t cassocial:ci -f docker/Dockerfile .
-    - docker run --rm -v /var/run/docker.sock:/var/run/docker.sock aquasec/trivy@sha256:be1190afcb28352bfddc4ddeb71470835d16462af68d310f9f4bca710961a41e image --exit-code 1 --severity CRITICAL,HIGH cassocial:ci
+    - tests/image.sh cassocial:ci
+    - docker run --rm --name "cassocial-trivy-${CI_JOB_ID}" -v /var/run/docker.sock:/var/run/docker.sock aquasec/trivy@sha256:be1190afcb28352bfddc4ddeb71470835d16462af68d310f9f4bca710961a41e image --exit-code 1 --severity CRITICAL,HIGH cassocial:ci
   rules:
     - exists:
         - docker/Dockerfile
@@ -182,11 +286,12 @@ release:stable:
   script:
     - mkdir -p releases
     - cp binaries/* releases/
-    - printf '%s\n' "$CI_COMMIT_TAG" > releases/version.txt
+    - printf '%s\n' "$RELEASE_VERSION" > releases/version.txt
     - git log -n 50 --format='* %s (%h)' "${CI_COMMIT_TAG}^..${CI_COMMIT_TAG}" > releases/release-notes.md
     - tar -C binaries -czf releases/cassocial-binaries.tar.gz .
-    - cd releases
-    - find . -maxdepth 1 -type f ! -name sha256sums.txt -print0 | sort -z | xargs -0 sha256sum > sha256sums.txt
+    - tar --exclude='.git' --exclude='.github' --exclude='.gitea' --exclude='.forgejo' --exclude='.ci-tmp' --exclude='binaries' --exclude='releases' --exclude='*.tar.gz' -czf "releases/${PROJECT_NAME}-${RELEASE_VERSION}-source.tar.gz" .
+    - find releases -maxdepth 1 -type f ! -name sha256.txt ! -name sha512.txt -print0 | sort -z | xargs -0 sha256sum > releases/sha256.txt
+    - find releases -maxdepth 1 -type f ! -name sha256.txt ! -name sha512.txt -print0 | sort -z | xargs -0 sha512sum > releases/sha512.txt
   artifacts:
     paths:
       - releases/
@@ -200,13 +305,15 @@ release:stable:
         - name: "Cassocial release bundle"
           url: "$CI_PROJECT_URL/-/jobs/artifacts/$CI_COMMIT_TAG/raw/releases/cassocial-binaries.tar.gz?job=release:stable"
         - name: "SHA-256 checksums"
-          url: "$CI_PROJECT_URL/-/jobs/artifacts/$CI_COMMIT_TAG/raw/releases/sha256sums.txt?job=release:stable"
+          url: "$CI_PROJECT_URL/-/jobs/artifacts/$CI_COMMIT_TAG/raw/releases/sha256.txt?job=release:stable"
         - name: "CycloneDX SBOM"
           url: "$CI_PROJECT_URL/-/jobs/artifacts/$CI_COMMIT_TAG/raw/releases/cassocial-sbom.cdx.json?job=release:stable"
         - name: "Release notes"
           url: "$CI_PROJECT_URL/-/jobs/artifacts/$CI_COMMIT_TAG/raw/releases/release-notes.md?job=release:stable"
+        - name: "SHA-512 checksums"
+          url: "$CI_PROJECT_URL/-/jobs/artifacts/$CI_COMMIT_TAG/raw/releases/sha512.txt?job=release:stable"
   rules:
-    - if: '$CI_COMMIT_TAG =~ /^v?\d+\.\d+\.\d+$/'
+    - if: '$CI_COMMIT_TAG =~ /^[vV]?\d+\.\d+\.\d+$/'
 
 release:beta:
   stage: release
@@ -220,8 +327,9 @@ release:beta:
     - printf '%s\n' "$RELEASE_VERSION" > releases/version.txt
     - git log -n 50 --format='* %s (%h)' origin/main..HEAD > releases/release-notes.md
     - tar -C binaries -czf releases/cassocial-binaries.tar.gz .
-    - cd releases
-    - find . -maxdepth 1 -type f ! -name sha256sums.txt -print0 | sort -z | xargs -0 sha256sum > sha256sums.txt
+    - tar --exclude='.git' --exclude='.github' --exclude='.gitea' --exclude='.forgejo' --exclude='.ci-tmp' --exclude='binaries' --exclude='releases' --exclude='*.tar.gz' -czf "releases/${PROJECT_NAME}-${RELEASE_VERSION}-source.tar.gz" .
+    - find releases -maxdepth 1 -type f ! -name sha256.txt ! -name sha512.txt -print0 | sort -z | xargs -0 sha256sum > releases/sha256.txt
+    - find releases -maxdepth 1 -type f ! -name sha256.txt ! -name sha512.txt -print0 | sort -z | xargs -0 sha512sum > releases/sha512.txt
   artifacts:
     paths:
       - releases/
@@ -235,13 +343,15 @@ release:beta:
         - name: "Cassocial beta bundle"
           url: "$CI_PROJECT_URL/-/jobs/artifacts/beta/raw/releases/cassocial-binaries.tar.gz?job=release:beta"
         - name: "SHA-256 checksums"
-          url: "$CI_PROJECT_URL/-/jobs/artifacts/beta/raw/releases/sha256sums.txt?job=release:beta"
+          url: "$CI_PROJECT_URL/-/jobs/artifacts/beta/raw/releases/sha256.txt?job=release:beta"
         - name: "CycloneDX SBOM"
           url: "$CI_PROJECT_URL/-/jobs/artifacts/beta/raw/releases/cassocial-sbom.cdx.json?job=release:beta"
         - name: "Release notes"
           url: "$CI_PROJECT_URL/-/jobs/artifacts/beta/raw/releases/release-notes.md?job=release:beta"
+        - name: "SHA-512 checksums"
+          url: "$CI_PROJECT_URL/-/jobs/artifacts/beta/raw/releases/sha512.txt?job=release:beta"
   rules:
-    - if: '$CI_COMMIT_BRANCH == "beta"'
+    - if: '$CI_COMMIT_TAG =~ /^([vV]?\d+\.\d+\.\d+|\d{14})-beta$/'
 
 release:devel:
   stage: release
@@ -256,34 +366,36 @@ release:devel:
   script:
     - mkdir -p releases
     - cp binaries/* releases/
-    - printf '%s\n' "${CI_COMMIT_SHA:0:7}" > releases/version.txt
+    - printf '%s\n' "$RELEASE_VERSION" > releases/version.txt
     - git log -n 50 --format='* %s (%h)' origin/main..HEAD > releases/release-notes.md
     - tar -C binaries -czf releases/cassocial-binaries.tar.gz .
-    - cd releases
-    - find . -maxdepth 1 -type f ! -name sha256sums.txt -print0 | sort -z | xargs -0 sha256sum > sha256sums.txt
+    - tar --exclude='.git' --exclude='.github' --exclude='.gitea' --exclude='.forgejo' --exclude='.ci-tmp' --exclude='binaries' --exclude='releases' --exclude='*.tar.gz' -czf "releases/${PROJECT_NAME}-${RELEASE_VERSION}-source.tar.gz" .
+    - find releases -maxdepth 1 -type f ! -name sha256.txt ! -name sha512.txt -print0 | sort -z | xargs -0 sha256sum > releases/sha256.txt
+    - find releases -maxdepth 1 -type f ! -name sha256.txt ! -name sha512.txt -print0 | sort -z | xargs -0 sha512sum > releases/sha512.txt
   artifacts:
     paths:
       - releases/
     expire_in: 1 day
   release:
     tag_name: "devel"
-    name: "Cassocial Devel ${CI_COMMIT_SHA:0:7}"
+    name: "Cassocial Devel $RELEASE_VERSION"
     description: "Rolling devel artifacts, SHA-256 checksums, CycloneDX SBOM, and release-notes.md are attached to this pipeline."
     assets:
       links:
         - name: "Cassocial devel bundle"
           url: "$CI_PROJECT_URL/-/jobs/artifacts/$CI_COMMIT_BRANCH/raw/releases/cassocial-binaries.tar.gz?job=release:devel"
         - name: "SHA-256 checksums"
-          url: "$CI_PROJECT_URL/-/jobs/artifacts/$CI_COMMIT_BRANCH/raw/releases/sha256sums.txt?job=release:devel"
+          url: "$CI_PROJECT_URL/-/jobs/artifacts/$CI_COMMIT_BRANCH/raw/releases/sha256.txt?job=release:devel"
         - name: "CycloneDX SBOM"
           url: "$CI_PROJECT_URL/-/jobs/artifacts/$CI_COMMIT_BRANCH/raw/releases/cassocial-sbom.cdx.json?job=release:devel"
         - name: "Release notes"
           url: "$CI_PROJECT_URL/-/jobs/artifacts/$CI_COMMIT_BRANCH/raw/releases/release-notes.md?job=release:devel"
+        - name: "SHA-512 checksums"
+          url: "$CI_PROJECT_URL/-/jobs/artifacts/$CI_COMMIT_BRANCH/raw/releases/sha512.txt?job=release:devel"
   rules:
     - if: '$CI_PIPELINE_SOURCE == "schedule" && $SCHEDULE_TYPE == "devel"'
-    - if: '$CI_COMMIT_BRANCH == "main" || $CI_COMMIT_BRANCH == "master"'
+    - if: '$CI_COMMIT_BRANCH == "main"'
 
-# Dockerfile.dev is not present in this project, so its devel-image job is intentionally omitted.
 docker:standard:
   stage: docker
   image: docker:27.5.1-cli@sha256:851f91d241214e7c6db86513b270d58776379aacc5eb9c4a87e5b47115e3065c
@@ -297,26 +409,127 @@ docker:standard:
     - echo "$CI_REGISTRY_PASSWORD" | docker login "$CI_REGISTRY" -u "$CI_REGISTRY_USER" --password-stdin
   script:
     - |
-      if [ -n "$CI_COMMIT_TAG" ]; then
-        VERSION="${CI_COMMIT_TAG#v}"
+      COMMIT_ID="$(git rev-parse --short=7 HEAD)"
+      if printf '%s\n' "$CI_COMMIT_TAG" | grep -Eq '^[0-9]{14}-beta$'; then
+        VERSION="$CI_COMMIT_TAG"
+        set -- -t "$CI_REGISTRY_IMAGE:beta" -t "$CI_REGISTRY_IMAGE:$COMMIT_ID"
+      elif [ -n "$CI_COMMIT_TAG" ]; then
+        VERSION="${CI_COMMIT_TAG#[vV]}"
         yymm="$(date -u +%y%m)"
-        set -- -t "$CI_REGISTRY_IMAGE:$VERSION" -t "$CI_REGISTRY_IMAGE:latest" -t "$CI_REGISTRY_IMAGE:$yymm" -t "$CI_REGISTRY_IMAGE:${CI_COMMIT_SHA:0:7}"
-      elif [ "$CI_COMMIT_BRANCH" = "beta" ]; then
-        VERSION="$(date -u +%Y%m%d%H%M%S)-beta"
-        set -- -t "$CI_REGISTRY_IMAGE:beta" -t "$CI_REGISTRY_IMAGE:${CI_COMMIT_SHA:0:7}"
+        set -- -t "$CI_REGISTRY_IMAGE:$VERSION" -t "$CI_REGISTRY_IMAGE:latest" -t "$CI_REGISTRY_IMAGE:$yymm" -t "$CI_REGISTRY_IMAGE:$COMMIT_ID"
       else
-        VERSION="${CI_COMMIT_SHA:0:7}"
-        set -- -t "$CI_REGISTRY_IMAGE:${CI_COMMIT_SHA:0:7}"
+        VERSION="$COMMIT_ID"
+        set -- -t "$CI_REGISTRY_IMAGE:$COMMIT_ID"
       fi
       BUILD_EPOCH="$(date -u +%s)"
       BUILD_DATE="$(date -u -d "@${BUILD_EPOCH}" +"%Y-%m-%dT%H:%M:%SZ")"
-      if [ -f site.txt ]; then OFFICIAL_SITE="$(cat site.txt)"; else OFFICIAL_SITE="${OFFICIAL_SITE:-}"; fi
       docker buildx create --name cassocial-builder --use 2>/dev/null || docker buildx use cassocial-builder
-      docker buildx build -f docker/Dockerfile --platform linux/amd64,linux/arm64 --build-arg VERSION="$VERSION" --build-arg COMMIT_ID="${CI_COMMIT_SHA:0:7}" --build-arg BUILD_DATE="$BUILD_DATE" --build-arg BUILD_EPOCH="$BUILD_EPOCH" --build-arg OFFICIAL_SITE="$OFFICIAL_SITE" "$@" --push .
+      docker buildx build -f docker/Dockerfile --platform linux/amd64,linux/arm64 \
+        --build-arg VERSION="$VERSION" \
+        --build-arg COMMIT_ID="$COMMIT_ID" \
+        --build-arg BUILD_DATE="$BUILD_DATE" \
+        --build-arg BUILD_EPOCH="$BUILD_EPOCH" \
+        "$@" --push .
+      docker build -f docker/Dockerfile -t cassocial:ci-publish-check .
+      tests/image.sh cassocial:ci-publish-check
   rules:
-    - if: '$CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_TAG'
-    - if: '$CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH'
+    - if: '$CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_TAG =~ /^[vV]?\d+\.\d+\.\d+$/'
+    - if: '$CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_TAG =~ /^([vV]?\d+\.\d+\.\d+|\d{14})-beta$/'
+    - if: '$CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH == "main"'
+    - if: '$CI_PIPELINE_SOURCE == "schedule" && $SCHEDULE_TYPE == "docker"'
 
+docker:aio:
+  stage: docker
+  image: docker:27.5.1-cli@sha256:851f91d241214e7c6db86513b270d58776379aacc5eb9c4a87e5b47115e3065c
+  services:
+    - name: docker:27.5.1-dind@sha256:aa3df78ecf320f5fafdce71c659f1629e96e9de0968305fe1de670e0ca9176ce
+      alias: docker
+  variables:
+    DOCKER_HOST: tcp://docker:2375
+    DOCKER_TLS_CERTDIR: ""
+  before_script:
+    - echo "$CI_REGISTRY_PASSWORD" | docker login "$CI_REGISTRY" -u "$CI_REGISTRY_USER" --password-stdin
+  script:
+    - |
+      IMAGE="$CI_REGISTRY_IMAGE"
+      COMMIT_ID="$(git rev-parse --short=7 HEAD)"
+      if printf '%s\n' "$CI_COMMIT_TAG" | grep -Eq '^[0-9]{14}-beta$'; then
+        VERSION="$CI_COMMIT_TAG"
+        set -- -t "$IMAGE:beta-aio" -t "$IMAGE:$COMMIT_ID-aio"
+      elif [ -n "$CI_COMMIT_TAG" ]; then
+        VERSION="${CI_COMMIT_TAG#[vV]}"
+        YYMM="$(date -u +%y%m)"
+        set -- -t "$IMAGE:${VERSION}-aio" -t "$IMAGE:latest-aio" -t "$IMAGE:${YYMM}-aio" -t "$IMAGE:$COMMIT_ID-aio"
+      else
+        VERSION="$COMMIT_ID"
+        set -- -t "$IMAGE:$COMMIT_ID-aio"
+      fi
+      BUILD_EPOCH="$(date -u +%s)"
+      BUILD_DATE="$(date -u -d "@${BUILD_EPOCH}" +"%Y-%m-%dT%H:%M:%SZ")"
+      docker buildx create --name cassocial-aio-builder --use 2>/dev/null || docker buildx use cassocial-aio-builder
+      docker buildx build -f docker/Dockerfile.aio --platform linux/amd64,linux/arm64 \
+        --build-arg VERSION="$VERSION" \
+        --build-arg COMMIT_ID="$COMMIT_ID" \
+        --build-arg BUILD_DATE="$BUILD_DATE" \
+        --build-arg BUILD_EPOCH="$BUILD_EPOCH" \
+        --label "org.opencontainers.image.vendor=$PROJECT_ORG" \
+        --label "org.opencontainers.image.authors=$PROJECT_ORG" \
+        --label "org.opencontainers.image.title=$PROJECT_NAME-aio" \
+        --label "org.opencontainers.image.description=$PROJECT_NAME - all-in-one (debian + postgresql + valkey + tor)" \
+        --label "org.opencontainers.image.licenses=MIT" \
+        --label "org.opencontainers.image.version=$VERSION" \
+        --label "org.opencontainers.image.created=$BUILD_DATE" \
+        --label "org.opencontainers.image.revision=$COMMIT_ID" \
+        --label "org.opencontainers.image.url=$CI_PROJECT_URL" \
+        --label "org.opencontainers.image.source=$CI_PROJECT_URL" \
+        --label "org.opencontainers.image.documentation=$CI_PROJECT_URL" \
+        --annotation "manifest:org.opencontainers.image.vendor=$PROJECT_ORG" \
+        --annotation "manifest:org.opencontainers.image.authors=$PROJECT_ORG" \
+        --annotation "manifest:org.opencontainers.image.title=$PROJECT_NAME-aio" \
+        --annotation "manifest:org.opencontainers.image.description=$PROJECT_NAME - all-in-one (debian + postgresql + valkey + tor)" \
+        --annotation "manifest:org.opencontainers.image.licenses=MIT" \
+        --annotation "manifest:org.opencontainers.image.version=$VERSION" \
+        --annotation "manifest:org.opencontainers.image.created=$BUILD_DATE" \
+        --annotation "manifest:org.opencontainers.image.revision=$COMMIT_ID" \
+        --annotation "manifest:org.opencontainers.image.url=$CI_PROJECT_URL" \
+        --annotation "manifest:org.opencontainers.image.source=$CI_PROJECT_URL" \
+        --annotation "manifest:org.opencontainers.image.documentation=$CI_PROJECT_URL" \
+        "$@" --push .
+      docker build -f docker/Dockerfile.aio -t cassocial:ci-aio-publish-check .
+      tests/image.sh cassocial:ci-aio-publish-check
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_TAG =~ /^[vV]?\d+\.\d+\.\d+$/'
+    - if: '$CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_TAG =~ /^([vV]?\d+\.\d+\.\d+|\d{14})-beta$/'
+    - if: '$CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH == "main"'
+
+docker:devel:
+  stage: docker
+  image: docker:27.5.1-cli@sha256:851f91d241214e7c6db86513b270d58776379aacc5eb9c4a87e5b47115e3065c
+  services:
+    - name: docker:27.5.1-dind@sha256:aa3df78ecf320f5fafdce71c659f1629e96e9de0968305fe1de670e0ca9176ce
+      alias: docker
+  variables:
+    DOCKER_HOST: tcp://docker:2375
+    DOCKER_TLS_CERTDIR: ""
+  before_script:
+    - echo "$CI_REGISTRY_PASSWORD" | docker login "$CI_REGISTRY" -u "$CI_REGISTRY_USER" --password-stdin
+  script:
+    - |
+      COMMIT_ID="$(git rev-parse --short=7 HEAD)"
+      BUILD_EPOCH="$(date -u +%s)"
+      BUILD_DATE="$(date -u -d "@${BUILD_EPOCH}" +"%Y-%m-%dT%H:%M:%SZ")"
+      docker buildx create --name cassocial-builder --use 2>/dev/null || docker buildx use cassocial-builder
+      docker buildx build -f docker/Dockerfile.dev --platform linux/amd64,linux/arm64 \
+        --build-arg VERSION="$COMMIT_ID" \
+        --build-arg COMMIT_ID="$COMMIT_ID" \
+        --build-arg BUILD_DATE="$BUILD_DATE" \
+        --build-arg BUILD_EPOCH="$BUILD_EPOCH" \
+        -t "$CI_REGISTRY_IMAGE:devel" --push .
+      docker build -f docker/Dockerfile.dev -t cassocial:ci-devel-publish-check .
+      tests/image.sh cassocial:ci-devel-publish-check
+  rules:
+    - if: '$CI_COMMIT_BRANCH == "main" && $CI_PIPELINE_SOURCE == "push"'
+    - if: '$CI_PIPELINE_SOURCE == "schedule" && $SCHEDULE_TYPE == "devel-image"'
 
 # GitLab pipeline schedules are configured in the UI: weekly security on Monday 06:00 UTC,
 # devel artifacts daily at 03:00 UTC with SCHEDULE_TYPE=devel, and devel images at 04:00 UTC

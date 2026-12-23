@@ -1,15 +1,38 @@
 package service
 
 import (
+	"strings"
 	"testing"
 
-	models "github.com/casapps/cassocial/src/server/model"
+	models "github.com/webappsgo/cassocial/src/server/model"
 )
+
+func TestBuildPlainMessageUsesReplyToAndPlainText(t *testing.T) {
+	message, err := buildPlainMessage("cassocial.example", "Cassocial", "sender@example.test", "operator@example.test", "researcher@example.test", "Report received", "A plain report body")
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := string(message)
+	for _, expected := range []string{"From: \"Cassocial\" <sender@example.test>", "Reply-To: researcher@example.test", "Content-Type: text/plain; charset=UTF-8", "A plain report body"} {
+		if !strings.Contains(text, expected) {
+			t.Errorf("message does not contain %q", expected)
+		}
+	}
+	if strings.Contains(text, "text/html") {
+		t.Error("plain-text message unexpectedly contains an HTML part")
+	}
+}
+
+func TestBuildPlainMessageRejectsHeaderInjection(t *testing.T) {
+	if _, err := buildPlainMessage("cassocial.example", "Cassocial", "sender@example.test", "operator@example.test", "researcher@example.test\r\nBcc: victim@example.test", "Report received", "body"); err == nil {
+		t.Fatal("expected CR/LF injection to be rejected")
+	}
+}
 
 // ---- NewMailer ----
 
 func TestNewMailer_NilConfig(t *testing.T) {
-	m, err := NewMailer(nil, "TestSite", "https://example.com")
+	m, err := NewMailer(nil, "TestSite", "https://cassocial.invalid")
 	if err != nil {
 		t.Errorf("NewMailer(nil) returned error: %v", err)
 	}
@@ -22,8 +45,8 @@ func TestNewMailer_NilConfig(t *testing.T) {
 	if m.siteName != "TestSite" {
 		t.Errorf("siteName = %q, want TestSite", m.siteName)
 	}
-	if m.siteURL != "https://example.com" {
-		t.Errorf("siteURL = %q, want https://example.com", m.siteURL)
+	if m.siteURL != "https://cassocial.invalid" {
+		t.Errorf("siteURL = %q, want https://cassocial.invalid", m.siteURL)
 	}
 }
 
@@ -34,7 +57,7 @@ func TestNewMailer_InvalidConfig_NilClient(t *testing.T) {
 		Enabled:     true,
 		Host:        "", // invalid — required
 		Port:        587,
-		FromAddress: "sender@example.com",
+		FromAddress: "sender@cassocial.invalid",
 	}
 	m, err := NewMailer(cfg, "MySite", "https://mysite.com")
 	if err != nil {
@@ -53,9 +76,9 @@ func TestNewMailer_ValidConfig_DisabledFlag(t *testing.T) {
 	// A valid config with Enabled=false results in a disabled mailer.
 	cfg := &models.SMTPConfig{
 		Enabled:     false,
-		Host:        "smtp.example.com",
+		Host:        "smtp.cassocial.invalid",
 		Port:        587,
-		FromAddress: "sender@example.com",
+		FromAddress: "sender@cassocial.invalid",
 	}
 	m, err := NewMailer(cfg, "MySite", "https://mysite.com")
 	if err != nil {
@@ -83,7 +106,7 @@ func TestIsEnabled_NilConfig_ReturnsFalse(t *testing.T) {
 
 func TestSendWelcome_Disabled_NoError(t *testing.T) {
 	m, _ := NewMailer(nil, "MySite", "https://mysite.com")
-	err := m.SendWelcome("user@example.com", "alice", "https://mysite.com/verify?token=abc")
+	err := m.SendWelcome("user@cassocial.invalid", "alice", "https://mysite.com/verify?token=abc")
 	if err != nil {
 		t.Errorf("SendWelcome(disabled) returned error: %v", err)
 	}
@@ -102,7 +125,7 @@ func TestSendWelcome_Disabled_EmptyTo_NoError(t *testing.T) {
 
 func TestSendPasswordReset_Disabled_NoError(t *testing.T) {
 	m, _ := NewMailer(nil, "MySite", "https://mysite.com")
-	err := m.SendPasswordReset("user@example.com", "alice", "https://mysite.com/reset?token=abc")
+	err := m.SendPasswordReset("user@cassocial.invalid", "alice", "https://mysite.com/reset?token=abc")
 	if err != nil {
 		t.Errorf("SendPasswordReset(disabled) returned error: %v", err)
 	}
@@ -112,7 +135,7 @@ func TestSendPasswordReset_Disabled_NoError(t *testing.T) {
 
 func TestSendEmailVerification_Disabled_NoError(t *testing.T) {
 	m, _ := NewMailer(nil, "MySite", "https://mysite.com")
-	err := m.SendEmailVerification("user@example.com", "alice", "https://mysite.com/verify?token=xyz")
+	err := m.SendEmailVerification("user@cassocial.invalid", "alice", "https://mysite.com/verify?token=xyz")
 	if err != nil {
 		t.Errorf("SendEmailVerification(disabled) returned error: %v", err)
 	}
@@ -122,7 +145,7 @@ func TestSendEmailVerification_Disabled_NoError(t *testing.T) {
 
 func TestSendTwoFactorCode_Disabled_NoError(t *testing.T) {
 	m, _ := NewMailer(nil, "MySite", "https://mysite.com")
-	err := m.SendTwoFactorCode("user@example.com", "alice", "123456")
+	err := m.SendTwoFactorCode("user@cassocial.invalid", "alice", "123456")
 	if err != nil {
 		t.Errorf("SendTwoFactorCode(disabled) returned error: %v", err)
 	}
@@ -132,7 +155,7 @@ func TestSendTwoFactorCode_Disabled_NoError(t *testing.T) {
 
 func TestSendTeamInvite_Disabled_NoError(t *testing.T) {
 	m, _ := NewMailer(nil, "MySite", "https://mysite.com")
-	err := m.SendTeamInvite("user@example.com", "alice", "MyOrg", "member", "https://mysite.com/invite?token=tok")
+	err := m.SendTeamInvite("user@cassocial.invalid", "alice", "MyOrg", "member", "https://mysite.com/invite?token=tok")
 	if err != nil {
 		t.Errorf("SendTeamInvite(disabled) returned error: %v", err)
 	}
@@ -142,7 +165,7 @@ func TestSendTeamInvite_Disabled_NoError(t *testing.T) {
 
 func TestSendNotification_Disabled_NoError(t *testing.T) {
 	m, _ := NewMailer(nil, "MySite", "https://mysite.com")
-	err := m.SendNotification("admin@example.com", "Admin", "Test", "message body", "info", 1)
+	err := m.SendNotification("admin@cassocial.invalid", "Admin", "Test", "message body", "info", 1)
 	if err != nil {
 		t.Errorf("SendNotification(disabled) returned error: %v", err)
 	}
@@ -152,7 +175,7 @@ func TestSendNotification_Disabled_NoError(t *testing.T) {
 
 func TestSendPlainText_Disabled_NoError(t *testing.T) {
 	m, _ := NewMailer(nil, "MySite", "https://mysite.com")
-	err := m.SendPlainText([]string{"user@example.com"}, "Test Subject", "Hello World")
+	err := m.SendPlainText([]string{"user@cassocial.invalid"}, "Test Subject", "Hello World")
 	if err != nil {
 		t.Errorf("SendPlainText(disabled) returned error: %v", err)
 	}
@@ -170,7 +193,7 @@ func TestSendPlainText_Disabled_EmptyTo_NoError(t *testing.T) {
 
 func TestSendHTML_Disabled_NoError(t *testing.T) {
 	m, _ := NewMailer(nil, "MySite", "https://mysite.com")
-	err := m.SendHTML([]string{"user@example.com"}, "HTML Subject", "<h1>Hello</h1>")
+	err := m.SendHTML([]string{"user@cassocial.invalid"}, "HTML Subject", "<h1>Hello</h1>")
 	if err != nil {
 		t.Errorf("SendHTML(disabled) returned error: %v", err)
 	}
@@ -190,7 +213,7 @@ func TestTestConnection_NilClient(t *testing.T) {
 
 func TestSendUserRegistrationNotification_Disabled_NoError(t *testing.T) {
 	m, _ := NewMailer(nil, "MySite", "https://mysite.com")
-	err := m.SendUserRegistrationNotification("admin@example.com", "alice", "alice@example.com")
+	err := m.SendUserRegistrationNotification("admin@cassocial.invalid", "alice", "alice@cassocial.invalid")
 	if err != nil {
 		t.Errorf("SendUserRegistrationNotification(disabled) returned error: %v", err)
 	}
@@ -198,7 +221,7 @@ func TestSendUserRegistrationNotification_Disabled_NoError(t *testing.T) {
 
 func TestSendDomainVerificationNotification_Verified_Disabled_NoError(t *testing.T) {
 	m, _ := NewMailer(nil, "MySite", "https://mysite.com")
-	err := m.SendDomainVerificationNotification("admin@example.com", "example.com", "verified")
+	err := m.SendDomainVerificationNotification("admin@cassocial.invalid", "cassocial.invalid", "verified")
 	if err != nil {
 		t.Errorf("SendDomainVerificationNotification(verified, disabled) returned error: %v", err)
 	}
@@ -206,7 +229,7 @@ func TestSendDomainVerificationNotification_Verified_Disabled_NoError(t *testing
 
 func TestSendDomainVerificationNotification_Failed_Disabled_NoError(t *testing.T) {
 	m, _ := NewMailer(nil, "MySite", "https://mysite.com")
-	err := m.SendDomainVerificationNotification("admin@example.com", "example.com", "failed")
+	err := m.SendDomainVerificationNotification("admin@cassocial.invalid", "cassocial.invalid", "failed")
 	if err != nil {
 		t.Errorf("SendDomainVerificationNotification(failed, disabled) returned error: %v", err)
 	}
@@ -214,7 +237,7 @@ func TestSendDomainVerificationNotification_Failed_Disabled_NoError(t *testing.T
 
 func TestSendBackupStatusNotification_Success_Disabled_NoError(t *testing.T) {
 	m, _ := NewMailer(nil, "MySite", "https://mysite.com")
-	err := m.SendBackupStatusNotification("admin@example.com", "success", "backup created at /tmp/backup.db")
+	err := m.SendBackupStatusNotification("admin@cassocial.invalid", "success", "backup created at /tmp/backup.db")
 	if err != nil {
 		t.Errorf("SendBackupStatusNotification(success, disabled) returned error: %v", err)
 	}
@@ -222,7 +245,7 @@ func TestSendBackupStatusNotification_Success_Disabled_NoError(t *testing.T) {
 
 func TestSendBackupStatusNotification_Failure_Disabled_NoError(t *testing.T) {
 	m, _ := NewMailer(nil, "MySite", "https://mysite.com")
-	err := m.SendBackupStatusNotification("admin@example.com", "failure", "disk full")
+	err := m.SendBackupStatusNotification("admin@cassocial.invalid", "failure", "disk full")
 	if err != nil {
 		t.Errorf("SendBackupStatusNotification(failure, disabled) returned error: %v", err)
 	}
@@ -230,7 +253,7 @@ func TestSendBackupStatusNotification_Failure_Disabled_NoError(t *testing.T) {
 
 func TestSendCertificateRenewalNotification_Critical_Disabled_NoError(t *testing.T) {
 	m, _ := NewMailer(nil, "MySite", "https://mysite.com")
-	err := m.SendCertificateRenewalNotification("admin@example.com", "example.com", 5)
+	err := m.SendCertificateRenewalNotification("admin@cassocial.invalid", "cassocial.invalid", 5)
 	if err != nil {
 		t.Errorf("SendCertificateRenewalNotification(critical, disabled) returned error: %v", err)
 	}
@@ -238,7 +261,7 @@ func TestSendCertificateRenewalNotification_Critical_Disabled_NoError(t *testing
 
 func TestSendCertificateRenewalNotification_Normal_Disabled_NoError(t *testing.T) {
 	m, _ := NewMailer(nil, "MySite", "https://mysite.com")
-	err := m.SendCertificateRenewalNotification("admin@example.com", "example.com", 20)
+	err := m.SendCertificateRenewalNotification("admin@cassocial.invalid", "cassocial.invalid", 20)
 	if err != nil {
 		t.Errorf("SendCertificateRenewalNotification(normal, disabled) returned error: %v", err)
 	}
@@ -246,7 +269,7 @@ func TestSendCertificateRenewalNotification_Normal_Disabled_NoError(t *testing.T
 
 func TestSendEmergencyAlert_Disabled_NoError(t *testing.T) {
 	m, _ := NewMailer(nil, "MySite", "https://mysite.com")
-	err := m.SendEmergencyAlert("admin@example.com", "System Down", "All nodes unreachable")
+	err := m.SendEmergencyAlert("admin@cassocial.invalid", "System Down", "All nodes unreachable")
 	if err != nil {
 		t.Errorf("SendEmergencyAlert(disabled) returned error: %v", err)
 	}
@@ -254,7 +277,7 @@ func TestSendEmergencyAlert_Disabled_NoError(t *testing.T) {
 
 func TestSendHighTrafficNotification_Disabled_NoError(t *testing.T) {
 	m, _ := NewMailer(nil, "MySite", "https://mysite.com")
-	err := m.SendHighTrafficNotification("admin@example.com", 1500, 1000)
+	err := m.SendHighTrafficNotification("admin@cassocial.invalid", 1500, 1000)
 	if err != nil {
 		t.Errorf("SendHighTrafficNotification(disabled) returned error: %v", err)
 	}
@@ -262,7 +285,7 @@ func TestSendHighTrafficNotification_Disabled_NoError(t *testing.T) {
 
 func TestSendBugReport_Disabled_NoError(t *testing.T) {
 	m, _ := NewMailer(nil, "MySite", "https://mysite.com")
-	err := m.SendBugReport("admin@example.com", "bob", "Login fails after 3pm")
+	err := m.SendBugReport("admin@cassocial.invalid", "bob", "Login fails after 3pm")
 	if err != nil {
 		t.Errorf("SendBugReport(disabled) returned error: %v", err)
 	}
@@ -270,7 +293,7 @@ func TestSendBugReport_Disabled_NoError(t *testing.T) {
 
 func TestSendProfileSuspensionNotice_Disabled_NoError(t *testing.T) {
 	m, _ := NewMailer(nil, "MySite", "https://mysite.com")
-	err := m.SendProfileSuspensionNotice("user@example.com", "alice", "spam")
+	err := m.SendProfileSuspensionNotice("user@cassocial.invalid", "alice", "spam")
 	if err != nil {
 		t.Errorf("SendProfileSuspensionNotice(disabled) returned error: %v", err)
 	}
@@ -278,7 +301,7 @@ func TestSendProfileSuspensionNotice_Disabled_NoError(t *testing.T) {
 
 func TestSendDataExportReady_Disabled_NoError(t *testing.T) {
 	m, _ := NewMailer(nil, "MySite", "https://mysite.com")
-	err := m.SendDataExportReady("user@example.com", "alice", "https://mysite.com/exports/abc.zip")
+	err := m.SendDataExportReady("user@cassocial.invalid", "alice", "https://mysite.com/exports/abc.zip")
 	if err != nil {
 		t.Errorf("SendDataExportReady(disabled) returned error: %v", err)
 	}
@@ -297,7 +320,7 @@ func newEnabledMailer(t *testing.T) *Mailer {
 		Enabled:     true,
 		Host:        "127.0.0.1",
 		Port:        587,
-		FromAddress: "from@example.com",
+		FromAddress: "from@cassocial.invalid",
 		Security:    "STARTTLS",
 		RetryDelay:  0,
 	}
@@ -402,7 +425,7 @@ func TestSendHTML_Enabled_EmptyTo_ReturnsError(t *testing.T) {
 
 func TestSendWelcome_Enabled_SMTPFails_ReturnsError(t *testing.T) {
 	m := newEnabledMailer(t)
-	err := m.SendWelcome("user@example.com", "alice", "https://mysite.com/verify")
+	err := m.SendWelcome("user@cassocial.invalid", "alice", "https://mysite.com/verify")
 	if err == nil {
 		t.Error("SendWelcome(enabled, unreachable SMTP) should return error")
 	}
@@ -410,7 +433,7 @@ func TestSendWelcome_Enabled_SMTPFails_ReturnsError(t *testing.T) {
 
 func TestSendEmailVerification_Enabled_SMTPFails_ReturnsError(t *testing.T) {
 	m := newEnabledMailer(t)
-	err := m.SendEmailVerification("user@example.com", "alice", "https://mysite.com/verify")
+	err := m.SendEmailVerification("user@cassocial.invalid", "alice", "https://mysite.com/verify")
 	if err == nil {
 		t.Error("SendEmailVerification(enabled, unreachable SMTP) should return error")
 	}
@@ -418,7 +441,7 @@ func TestSendEmailVerification_Enabled_SMTPFails_ReturnsError(t *testing.T) {
 
 func TestSendTeamInvite_Enabled_SMTPFails_ReturnsError(t *testing.T) {
 	m := newEnabledMailer(t)
-	err := m.SendTeamInvite("user@example.com", "alice", "MyOrg", "member", "https://mysite.com/invite")
+	err := m.SendTeamInvite("user@cassocial.invalid", "alice", "MyOrg", "member", "https://mysite.com/invite")
 	if err == nil {
 		t.Error("SendTeamInvite(enabled, unreachable SMTP) should return error")
 	}
@@ -426,7 +449,7 @@ func TestSendTeamInvite_Enabled_SMTPFails_ReturnsError(t *testing.T) {
 
 func TestSendPlainText_Enabled_SMTPFails_ReturnsError(t *testing.T) {
 	m := newEnabledMailer(t)
-	err := m.SendPlainText([]string{"user@example.com"}, "Subject", "Body")
+	err := m.SendPlainText([]string{"user@cassocial.invalid"}, "Subject", "Body")
 	if err == nil {
 		t.Error("SendPlainText(enabled, unreachable SMTP) should return error")
 	}
@@ -434,7 +457,7 @@ func TestSendPlainText_Enabled_SMTPFails_ReturnsError(t *testing.T) {
 
 func TestSendHTML_Enabled_SMTPFails_ReturnsError(t *testing.T) {
 	m := newEnabledMailer(t)
-	err := m.SendHTML([]string{"user@example.com"}, "Subject", "<h1>Hello</h1>")
+	err := m.SendHTML([]string{"user@cassocial.invalid"}, "Subject", "<h1>Hello</h1>")
 	if err == nil {
 		t.Error("SendHTML(enabled, unreachable SMTP) should return error")
 	}
@@ -442,7 +465,7 @@ func TestSendHTML_Enabled_SMTPFails_ReturnsError(t *testing.T) {
 
 func TestSendNotification_Enabled_SMTPFails_ReturnsError(t *testing.T) {
 	m := newEnabledMailer(t)
-	err := m.SendNotification("user@example.com", "Admin", "Title", "Message", "info", 1)
+	err := m.SendNotification("user@cassocial.invalid", "Admin", "Title", "Message", "info", 1)
 	if err == nil {
 		t.Error("SendNotification(enabled, unreachable SMTP) should return error")
 	}
@@ -450,7 +473,7 @@ func TestSendNotification_Enabled_SMTPFails_ReturnsError(t *testing.T) {
 
 func TestSendTwoFactorCode_Enabled_SMTPFails_ReturnsError(t *testing.T) {
 	m := newEnabledMailer(t)
-	err := m.SendTwoFactorCode("user@example.com", "alice", "123456")
+	err := m.SendTwoFactorCode("user@cassocial.invalid", "alice", "123456")
 	if err == nil {
 		t.Error("SendTwoFactorCode(enabled, unreachable SMTP) should return error")
 	}
@@ -458,7 +481,7 @@ func TestSendTwoFactorCode_Enabled_SMTPFails_ReturnsError(t *testing.T) {
 
 func TestSendPasswordReset_Enabled_SMTPFails_ReturnsError(t *testing.T) {
 	m := newEnabledMailer(t)
-	err := m.SendPasswordReset("user@example.com", "alice", "https://mysite.com/reset?token=x")
+	err := m.SendPasswordReset("user@cassocial.invalid", "alice", "https://mysite.com/reset?token=x")
 	if err == nil {
 		t.Error("SendPasswordReset(enabled, unreachable SMTP) should return error")
 	}
@@ -495,7 +518,7 @@ func TestIsEnabled_EnabledFlagTrueNilClient_ReturnsFalse(t *testing.T) {
 
 func TestSendUserRegistrationNotification_Enabled_SMTPFails(t *testing.T) {
 	m := newEnabledMailer(t)
-	err := m.SendUserRegistrationNotification("admin@example.com", "alice", "alice@example.com")
+	err := m.SendUserRegistrationNotification("admin@cassocial.invalid", "alice", "alice@cassocial.invalid")
 	if err == nil {
 		t.Error("SendUserRegistrationNotification(enabled) should return error on SMTP failure")
 	}
@@ -503,7 +526,7 @@ func TestSendUserRegistrationNotification_Enabled_SMTPFails(t *testing.T) {
 
 func TestSendDomainVerificationNotification_Verified_Enabled_SMTPFails(t *testing.T) {
 	m := newEnabledMailer(t)
-	err := m.SendDomainVerificationNotification("admin@example.com", "example.com", "verified")
+	err := m.SendDomainVerificationNotification("admin@cassocial.invalid", "cassocial.invalid", "verified")
 	if err == nil {
 		t.Error("SendDomainVerificationNotification(verified, enabled) should return error on SMTP failure")
 	}
@@ -511,7 +534,7 @@ func TestSendDomainVerificationNotification_Verified_Enabled_SMTPFails(t *testin
 
 func TestSendDomainVerificationNotification_Failed_Enabled_SMTPFails(t *testing.T) {
 	m := newEnabledMailer(t)
-	err := m.SendDomainVerificationNotification("admin@example.com", "example.com", "failed")
+	err := m.SendDomainVerificationNotification("admin@cassocial.invalid", "cassocial.invalid", "failed")
 	if err == nil {
 		t.Error("SendDomainVerificationNotification(failed, enabled) should return error on SMTP failure")
 	}
@@ -519,7 +542,7 @@ func TestSendDomainVerificationNotification_Failed_Enabled_SMTPFails(t *testing.
 
 func TestSendBackupStatusNotification_Success_Enabled_SMTPFails(t *testing.T) {
 	m := newEnabledMailer(t)
-	err := m.SendBackupStatusNotification("admin@example.com", "success", "backup.db")
+	err := m.SendBackupStatusNotification("admin@cassocial.invalid", "success", "backup.db")
 	if err == nil {
 		t.Error("SendBackupStatusNotification(success, enabled) should return error on SMTP failure")
 	}
@@ -527,7 +550,7 @@ func TestSendBackupStatusNotification_Success_Enabled_SMTPFails(t *testing.T) {
 
 func TestSendBackupStatusNotification_Failure_Enabled_SMTPFails(t *testing.T) {
 	m := newEnabledMailer(t)
-	err := m.SendBackupStatusNotification("admin@example.com", "failure", "disk full")
+	err := m.SendBackupStatusNotification("admin@cassocial.invalid", "failure", "disk full")
 	if err == nil {
 		t.Error("SendBackupStatusNotification(failure, enabled) should return error on SMTP failure")
 	}
@@ -535,7 +558,7 @@ func TestSendBackupStatusNotification_Failure_Enabled_SMTPFails(t *testing.T) {
 
 func TestSendCertificateRenewalNotification_Critical_Enabled_SMTPFails(t *testing.T) {
 	m := newEnabledMailer(t)
-	err := m.SendCertificateRenewalNotification("admin@example.com", "example.com", 3)
+	err := m.SendCertificateRenewalNotification("admin@cassocial.invalid", "cassocial.invalid", 3)
 	if err == nil {
 		t.Error("SendCertificateRenewalNotification(critical, enabled) should return error on SMTP failure")
 	}
@@ -543,7 +566,7 @@ func TestSendCertificateRenewalNotification_Critical_Enabled_SMTPFails(t *testin
 
 func TestSendCertificateRenewalNotification_Normal_Enabled_SMTPFails(t *testing.T) {
 	m := newEnabledMailer(t)
-	err := m.SendCertificateRenewalNotification("admin@example.com", "example.com", 20)
+	err := m.SendCertificateRenewalNotification("admin@cassocial.invalid", "cassocial.invalid", 20)
 	if err == nil {
 		t.Error("SendCertificateRenewalNotification(normal, enabled) should return error on SMTP failure")
 	}
@@ -551,7 +574,7 @@ func TestSendCertificateRenewalNotification_Normal_Enabled_SMTPFails(t *testing.
 
 func TestSendEmergencyAlert_Enabled_SMTPFails(t *testing.T) {
 	m := newEnabledMailer(t)
-	err := m.SendEmergencyAlert("admin@example.com", "System Down", "All nodes unreachable")
+	err := m.SendEmergencyAlert("admin@cassocial.invalid", "System Down", "All nodes unreachable")
 	if err == nil {
 		t.Error("SendEmergencyAlert(enabled) should return error on SMTP failure")
 	}
@@ -559,7 +582,7 @@ func TestSendEmergencyAlert_Enabled_SMTPFails(t *testing.T) {
 
 func TestSendHighTrafficNotification_Enabled_SMTPFails(t *testing.T) {
 	m := newEnabledMailer(t)
-	err := m.SendHighTrafficNotification("admin@example.com", 1500, 1000)
+	err := m.SendHighTrafficNotification("admin@cassocial.invalid", 1500, 1000)
 	if err == nil {
 		t.Error("SendHighTrafficNotification(enabled) should return error on SMTP failure")
 	}
@@ -567,7 +590,7 @@ func TestSendHighTrafficNotification_Enabled_SMTPFails(t *testing.T) {
 
 func TestSendBugReport_Enabled_SMTPFails(t *testing.T) {
 	m := newEnabledMailer(t)
-	err := m.SendBugReport("admin@example.com", "bob", "Login fails after 3pm")
+	err := m.SendBugReport("admin@cassocial.invalid", "bob", "Login fails after 3pm")
 	if err == nil {
 		t.Error("SendBugReport(enabled) should return error on SMTP failure")
 	}
@@ -575,7 +598,7 @@ func TestSendBugReport_Enabled_SMTPFails(t *testing.T) {
 
 func TestSendProfileSuspensionNotice_Enabled_SMTPFails(t *testing.T) {
 	m := newEnabledMailer(t)
-	err := m.SendProfileSuspensionNotice("user@example.com", "alice", "spam")
+	err := m.SendProfileSuspensionNotice("user@cassocial.invalid", "alice", "spam")
 	if err == nil {
 		t.Error("SendProfileSuspensionNotice(enabled) should return error on SMTP failure")
 	}
@@ -583,7 +606,7 @@ func TestSendProfileSuspensionNotice_Enabled_SMTPFails(t *testing.T) {
 
 func TestSendDataExportReady_Enabled_SMTPFails(t *testing.T) {
 	m := newEnabledMailer(t)
-	err := m.SendDataExportReady("user@example.com", "alice", "https://mysite.com/exports/abc.zip")
+	err := m.SendDataExportReady("user@cassocial.invalid", "alice", "https://mysite.com/exports/abc.zip")
 	if err == nil {
 		t.Error("SendDataExportReady(enabled) should return error on SMTP failure")
 	}

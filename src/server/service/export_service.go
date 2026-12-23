@@ -9,8 +9,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/casapps/cassocial/src/server/store"
-	"github.com/casapps/cassocial/src/server/model"
+	"github.com/webappsgo/cassocial/src/server/model"
+	"github.com/webappsgo/cassocial/src/server/store"
 )
 
 var (
@@ -43,6 +43,12 @@ func NewExportService(db *store.DB, profileService *ProfileService, linkService 
 
 // ExportProfile exports a profile in the specified format
 func (s *ExportService) ExportProfile(profileID, userID, format string) ([]byte, string, error) {
+	return s.ExportProfileWithTimestamp(profileID, userID, format, "")
+}
+
+// ExportProfileWithTimestamp exports a profile and accepts a preformatted
+// timestamp for human-readable HTML output.
+func (s *ExportService) ExportProfileWithTimestamp(profileID, userID, format, exportedAt string) ([]byte, string, error) {
 	// Get profile
 	profile, err := s.profileService.GetByID(profileID)
 	if err != nil {
@@ -67,7 +73,10 @@ func (s *ExportService) ExportProfile(profileID, userID, format string) ([]byte,
 	case "csv":
 		return s.exportToCSV(profile, links)
 	case "html":
-		return s.exportToHTML(profile, links)
+		if exportedAt == "" {
+			exportedAt = time.Now().UTC().Format("January 02, 2006 at 15:04:05 MST")
+		}
+		return s.exportToHTMLWithTimestamp(profile, links, exportedAt)
 	case "pdf":
 		return s.exportToPDF(profile, links)
 	case "vcard":
@@ -94,7 +103,7 @@ func (s *ExportService) exportToJSON(profile *model.Profile, links []*model.Link
 			"created_at":        profile.CreatedAt,
 			"updated_at":        profile.UpdatedAt,
 		},
-		"links": []map[string]interface{}{},
+		"links":       []map[string]interface{}{},
 		"exported_at": time.Now(),
 		"version":     "1.0.0",
 	}
@@ -164,6 +173,10 @@ func (s *ExportService) exportToCSV(profile *model.Profile, links []*model.Link)
 
 // ExportToHTML exports profile to standalone HTML page
 func (s *ExportService) exportToHTML(profile *model.Profile, links []*model.Link) ([]byte, string, error) {
+	return s.exportToHTMLWithTimestamp(profile, links, time.Now().UTC().Format("January 02, 2006 at 15:04:05 MST"))
+}
+
+func (s *ExportService) exportToHTMLWithTimestamp(profile *model.Profile, links []*model.Link, exportedAt string) ([]byte, string, error) {
 	var html strings.Builder
 
 	// Build HTML
@@ -223,7 +236,7 @@ func (s *ExportService) exportToHTML(profile *model.Profile, links []*model.Link
 
 	// Footer
 	html.WriteString("    <div class=\"footer\">\n")
-	fmt.Fprintf(&html, "      <p>Exported from Cassocial on %s</p>\n", time.Now().Format("January 2, 2006"))
+	fmt.Fprintf(&html, "      <p>Exported from Cassocial on %s</p>\n", escapeHTML(exportedAt))
 	html.WriteString("    </div>\n")
 
 	html.WriteString("  </div>\n")
@@ -315,7 +328,7 @@ func (s *ExportService) exportToVCard(profile *model.Profile, links []*model.Lin
 	fmt.Fprintf(&vcard, "URL;TYPE=PROFILE:https://casjay.link/%s\n", profile.Slug)
 
 	// Timestamp
-	vcard.WriteString(fmt.Sprintf("REV:%s\n", time.Now().Format("2006-01-02T15:04:05Z")))
+	fmt.Fprintf(&vcard, "REV:%s\n", time.Now().Format("2006-01-02T15:04:05Z"))
 
 	vcard.WriteString("END:VCARD\n")
 
@@ -348,7 +361,7 @@ func (s *ExportService) ExportAnalytics(profileID, userID string, startDate, end
 	if err != nil {
 		return nil, "", fmt.Errorf("failed to query analytics: %w", err)
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 
 	var records []AnalyticsRecord
 	for rows.Next() {
@@ -372,10 +385,10 @@ func (s *ExportService) ExportAnalytics(profileID, userID string, startDate, end
 
 func (s *ExportService) exportAnalyticsJSON(profile *model.Profile, records []AnalyticsRecord) ([]byte, string, error) {
 	data := map[string]interface{}{
-		"profile_id":  profile.ID,
+		"profile_id":   profile.ID,
 		"profile_slug": profile.Slug,
-		"analytics":   records,
-		"exported_at": time.Now(),
+		"analytics":    records,
+		"exported_at":  time.Now(),
 	}
 
 	jsonData, err := json.MarshalIndent(data, "", "  ")

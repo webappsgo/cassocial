@@ -153,9 +153,9 @@ func TestSetting_SetJSON_UnmarshalableValue(t *testing.T) {
 
 func TestSMTPConfig_Validate_Valid(t *testing.T) {
 	sc := &SMTPConfig{
-		Host:        "smtp.example.com",
+		Host:        "smtp.cassocial.invalid",
 		Port:        587,
-		FromAddress: "no-reply@example.com",
+		FromAddress: "no-reply@cassocial.invalid",
 	}
 	if err := sc.Validate(); err != nil {
 		t.Errorf("valid SMTP Validate() = %v, want nil", err)
@@ -170,21 +170,21 @@ func TestSMTPConfig_Validate_EmptyHost(t *testing.T) {
 }
 
 func TestSMTPConfig_Validate_InvalidPort_Zero(t *testing.T) {
-	sc := &SMTPConfig{Host: "smtp.example.com", Port: 0, FromAddress: "a@b.com"}
+	sc := &SMTPConfig{Host: "smtp.cassocial.invalid", Port: 0, FromAddress: "a@b.com"}
 	if err := sc.Validate(); err == nil {
 		t.Error("port 0 should return error")
 	}
 }
 
 func TestSMTPConfig_Validate_InvalidPort_High(t *testing.T) {
-	sc := &SMTPConfig{Host: "smtp.example.com", Port: 99999, FromAddress: "a@b.com"}
+	sc := &SMTPConfig{Host: "smtp.cassocial.invalid", Port: 99999, FromAddress: "a@b.com"}
 	if err := sc.Validate(); err == nil {
 		t.Error("port >65535 should return error")
 	}
 }
 
 func TestSMTPConfig_Validate_EmptyFromAddress(t *testing.T) {
-	sc := &SMTPConfig{Host: "smtp.example.com", Port: 25}
+	sc := &SMTPConfig{Host: "smtp.cassocial.invalid", Port: 25}
 	if err := sc.Validate(); err == nil {
 		t.Error("empty from address should return error")
 	}
@@ -192,7 +192,7 @@ func TestSMTPConfig_Validate_EmptyFromAddress(t *testing.T) {
 
 func TestSMTPConfig_Validate_UserWithoutPassword(t *testing.T) {
 	sc := &SMTPConfig{
-		Host:        "smtp.example.com",
+		Host:        "smtp.cassocial.invalid",
 		Port:        587,
 		FromAddress: "a@b.com",
 		User:        "user",
@@ -205,7 +205,7 @@ func TestSMTPConfig_Validate_UserWithoutPassword(t *testing.T) {
 
 func TestSMTPConfig_Validate_UserWithPassword(t *testing.T) {
 	sc := &SMTPConfig{
-		Host:        "smtp.example.com",
+		Host:        "smtp.cassocial.invalid",
 		Port:        587,
 		FromAddress: "a@b.com",
 		User:        "user",

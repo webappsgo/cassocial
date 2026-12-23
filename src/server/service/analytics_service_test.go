@@ -3,7 +3,7 @@ package service
 import (
 	"testing"
 
-	"github.com/casapps/cassocial/src/server/store"
+	"github.com/webappsgo/cassocial/src/server/store"
 )
 
 func newTestAnalyticsService(t *testing.T) *AnalyticsService {
@@ -13,10 +13,10 @@ func newTestAnalyticsService(t *testing.T) *AnalyticsService {
 	if err != nil {
 		t.Fatalf("store.Connect: %v", err)
 	}
-	t.Cleanup(func() { db.Close() })
+	t.Cleanup(func() { _ = db.Close() })
 
-	if err := db.RunMigrations(); err != nil {
-		t.Fatalf("RunMigrations: %v", err)
+	if err := db.EnsureSchema(); err != nil {
+		t.Fatalf("EnsureSchema: %v", err)
 	}
 
 	return NewAnalyticsService(db)

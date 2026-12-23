@@ -2,8 +2,8 @@ package server
 
 import (
 	"crypto/hmac"
+	"crypto/rand"
 	"crypto/sha1"
-	"crypto/sha256"
 	"encoding/base32"
 	"encoding/binary"
 	"encoding/hex"
@@ -12,7 +12,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/casapps/cassocial/src/server/model"
+	"github.com/webappsgo/cassocial/src/server/model"
 )
 
 const (
@@ -73,72 +73,35 @@ func (a *Auth) Generate2FASecret(user *model.User) (*TwoFactorSetup, error) {
 // It verifies the TOTP code, stores the secret, generates and stores hashed backup codes,
 // and returns the plaintext backup codes (shown to user exactly once).
 func (a *Auth) Enable2FA(userID, secret, code string) ([]string, error) {
-	// Get user
-	_, err := a.GetUserByID(userID)
-	if err != nil {
-		return nil, err
-	}
-
-	// Verify the code with the secret
-	valid := a.verifyTOTP(secret, code)
-	if !valid {
-		return nil, ErrInvalidCredentials
-	}
-
-	// Update user in database
-	query := "UPDATE users SET two_factor_enabled = ?, two_factor_secret = ?, updated_at = ? WHERE id = ?"
-	if a.db.Driver == "postgres" {
-		query = "UPDATE users SET two_factor_enabled = $1, two_factor_secret = $2, updated_at = $3 WHERE id = $4"
-	}
-
-	_, err = a.db.ExecR(query, true, secret, a.db.BindTime(time.Now()), userID)
-	if err != nil {
-		return nil, fmt.Errorf("failed to enable 2FA: %w", err)
-	}
-
-	// Generate 10 backup codes, store hashes, return plaintext (shown once)
-	backupCodes := make([]string, 10)
-	hashes := make([]string, 10)
-	for i := 0; i < 10; i++ {
-		backupCodes[i] = generateRandomString(8)
-		hashes[i] = hashBackupCode(backupCodes[i])
-	}
-	if err := a.db.StoreBackupCodes(userID, hashes); err != nil {
-		return nil, fmt.Errorf("failed to store backup codes: %w", err)
-	}
-
-	return backupCodes, nil
+	return nil, fmt.Errorf("TOTP enrollment requires the verified recovery-key acknowledgement flow")
 }
 
 // Disable2FA disables two-factor authentication for a user.
 // The caller is responsible for verifying user identity before calling this.
 func (a *Auth) Disable2FA(userID string) error {
-	// Update user in database
-	query := "UPDATE users SET two_factor_enabled = ?, two_factor_secret = ?, updated_at = ? WHERE id = ?"
-	if a.db.Driver == "postgres" {
-		query = "UPDATE users SET two_factor_enabled = $1, two_factor_secret = $2, updated_at = $3 WHERE id = $4"
+	if err := a.db.DisableTOTP("user", userID); err != nil {
+		return fmt.Errorf("disable TOTP credential: %w", err)
 	}
-
-	if _, err := a.db.ExecR(query, false, "", a.db.BindTime(time.Now()), userID); err != nil {
-		return fmt.Errorf("failed to disable 2FA: %w", err)
-	}
-
-	// Remove stored backup codes
-	if err := a.db.DeleteBackupCodes(userID); err != nil {
-		return fmt.Errorf("failed to delete backup codes: %w", err)
-	}
-
 	return nil
 }
 
 // Verify2FACode verifies a 2FA code for a user
 func (a *Auth) Verify2FACode(user *model.User, code string) (bool, error) {
-	if !user.TwoFactorEnabled || user.TwoFactorSecret == "" {
+	if user == nil {
 		return false, fmt.Errorf("2FA not enabled for user")
 	}
-
-	// Verify TOTP code
-	return a.verifyTOTP(user.TwoFactorSecret, code), nil
+	if len(a.encryptionKey) != 32 {
+		return false, fmt.Errorf("TOTP encryption key is unavailable")
+	}
+	ownerType := user.AccountType
+	if ownerType == "" {
+		ownerType = "user"
+	}
+	credential, err := a.db.GetTOTPSecretForOwner(ownerType, user.ID, []string{"active"}, a.encryptionKey)
+	if err != nil {
+		return false, fmt.Errorf("2FA not enabled for user")
+	}
+	return a.verifyTOTP(credential.Secret, code), nil
 }
 
 // verifyTOTP verifies a TOTP code against a secret
@@ -169,6 +132,11 @@ func (a *Auth) verifyTOTP(secret, code string) bool {
 	return false
 }
 
+// VerifyTOTPSecret verifies a code against a pending or active encrypted credential secret.
+func (a *Auth) VerifyTOTPSecret(secret, code string) bool {
+	return a.verifyTOTP(secret, code)
+}
+
 // generateTOTP generates a TOTP code for a given secret and counter
 func (a *Auth) generateTOTP(secret []byte, counter int64) string {
 	// Convert counter to byte array
@@ -193,22 +161,8 @@ func (a *Auth) generateTOTP(secret []byte, counter int64) string {
 
 // ValidateBackupCode validates a backup code for a user, marking it used on success
 func (a *Auth) ValidateBackupCode(userID, code string) (bool, error) {
-	codes, err := a.db.GetUnusedBackupCodes(userID)
-	if err != nil {
-		return false, fmt.Errorf("failed to retrieve backup codes: %w", err)
-	}
-
-	codeHash := hashBackupCode(code)
-	for _, bc := range codes {
-		if hmac.Equal([]byte(bc.CodeHash), []byte(codeHash)) {
-			if err := a.db.MarkBackupCodeUsed(bc.ID); err != nil {
-				return false, fmt.Errorf("failed to mark backup code used: %w", err)
-			}
-			return true, nil
-		}
-	}
-
-	return false, nil
+	_, consumed, err := a.db.ConsumeRecoveryKey("user", userID, code, time.Now().UTC())
+	return consumed, err
 }
 
 // RegenerateBackupCodes generates new backup codes for a user, replaces old ones
@@ -219,37 +173,38 @@ func (a *Auth) RegenerateBackupCodes(userID string) ([]string, error) {
 		return nil, err
 	}
 
-	// Generate new plaintext backup codes
-	backupCodes := make([]string, 10)
-	for i := 0; i < 10; i++ {
-		backupCodes[i] = generateRandomString(8)
+	backupCodes, err := GenerateRecoveryKeys()
+	if err != nil {
+		return nil, err
 	}
-
-	// Hash and store them
-	hashes := make([]string, len(backupCodes))
-	for i, bc := range backupCodes {
-		hashes[i] = hashBackupCode(bc)
-	}
-	if err := a.db.StoreBackupCodes(userID, hashes); err != nil {
-		return nil, fmt.Errorf("failed to store backup codes: %w", err)
+	if err := a.db.ReplaceRecoveryKeys("user", userID, backupCodes, time.Now().UTC()); err != nil {
+		return nil, fmt.Errorf("replace recovery keys: %w", err)
 	}
 
 	return backupCodes, nil
 }
 
+// GenerateRecoveryKeys creates ten random, printable one-time recovery keys.
+func GenerateRecoveryKeys() ([]string, error) {
+	keys := make([]string, 10)
+	for index := range keys {
+		var raw [6]byte
+		if _, err := rand.Read(raw[:]); err != nil {
+			return nil, fmt.Errorf("generate recovery key: %w", err)
+		}
+		encoded := hex.EncodeToString(raw[:])
+		keys[index] = encoded[:8] + "-" + encoded[8:]
+	}
+	return keys, nil
+}
+
 // Get2FAStatus returns the 2FA status for a user
 func (a *Auth) Get2FAStatus(userID string) (bool, error) {
-	user, err := a.GetUserByID(userID)
+	_, err := a.GetUserByID(userID)
 	if err != nil {
 		return false, err
 	}
 
-	return user.TwoFactorEnabled, nil
-}
-
-// hashBackupCode hashes a backup code with SHA-256
-func hashBackupCode(code string) string {
-	h := sha256.Sum256([]byte(code))
-	return hex.EncodeToString(h[:])
+	return a.db.HasActiveMFA("user", userID)
 }
 

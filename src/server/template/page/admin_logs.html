@@ -1,0 +1,24 @@
+{{template "admin" .}}
+
+{{define "content"}}
+<div class="page-header">
+  <h1 class="page-title">{{t "admin.logs.title"}}</h1>
+  <p class="text-muted">{{t "admin.logs.description"}}</p>
+</div>
+{{range .Files}}
+<section class="section-card" aria-labelledby="log-{{.Name}}">
+  <h2 id="log-{{.Name}}">{{.Name}}</h2>
+  {{if .Available}}
+    {{if .Truncated}}<p class="text-muted">{{t "admin.logs.bounded_tail"}}</p>{{end}}
+    {{if .Lines}}
+    <pre class="break-anywhere" tabindex="0" aria-label="{{t "admin.logs.recent_entries"}} {{.Name}}">{{range .Lines}}{{.}}
+{{end}}</pre>
+    {{else}}
+    <p class="text-muted">{{t "admin.logs.empty"}}</p>
+    {{end}}
+  {{else}}
+  <p class="text-muted">{{t "admin.logs.unavailable"}}</p>
+  {{end}}
+</section>
+{{end}}
+{{end}}

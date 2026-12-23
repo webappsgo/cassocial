@@ -2,12 +2,14 @@ package server
 
 import (
 	"encoding/base32"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
-	"github.com/casapps/cassocial/src/server/model"
-	"github.com/casapps/cassocial/src/server/store"
+	"github.com/webappsgo/cassocial/src/config"
+	"github.com/webappsgo/cassocial/src/server/model"
+	"github.com/webappsgo/cassocial/src/server/store"
 )
 
 // newTestAuth creates an Auth backed by an in-memory SQLite database.
@@ -17,11 +19,13 @@ func newTestAuth(t *testing.T) *Auth {
 	if err != nil {
 		t.Fatalf("store.Connect: %v", err)
 	}
-	t.Cleanup(func() { db.Close() })
-	if err := db.RunMigrations(); err != nil {
-		t.Fatalf("RunMigrations: %v", err)
+	t.Cleanup(func() { _ = db.Close() })
+	if err := db.EnsureSchema(); err != nil {
+		t.Fatalf("EnsureSchema: %v", err)
 	}
-	return NewAuth(db, "test-jwt-secret-12345678")
+	auth := NewAuth(db, "test-jwt-secret-12345678")
+	auth.SetEncryptionKey([]byte(strings.Repeat("k", 32)))
+	return auth
 }
 
 // registerTestUser is a helper that registers a user and fails on error.
@@ -32,6 +36,13 @@ func registerTestUser(t *testing.T, a *Auth, username, email, password string) *
 		t.Fatalf("Register(%q, %q): %v", username, email, err)
 	}
 	return user
+}
+
+func storeActiveTestTOTP(t *testing.T, a *Auth, userID, secret string) {
+	t.Helper()
+	if _, err := a.db.StoreTOTPSecret("user", userID, secret, "active", nil, a.encryptionKey, time.Now().UTC()); err != nil {
+		t.Fatalf("store active TOTP credential: %v", err)
+	}
 }
 
 // TestNewAuth_WithSecret verifies that NewAuth stores the provided secret.
@@ -51,9 +62,9 @@ func TestNewAuth_EmptySecret(t *testing.T) {
 	if err != nil {
 		t.Fatalf("store.Connect: %v", err)
 	}
-	defer db.Close()
-	if err := db.RunMigrations(); err != nil {
-		t.Fatalf("RunMigrations: %v", err)
+	defer func() { _ = db.Close() }()
+	if err := db.EnsureSchema(); err != nil {
+		t.Fatalf("EnsureSchema: %v", err)
 	}
 	a := NewAuth(db, "")
 	if len(a.jwtSecret) == 0 {
@@ -64,7 +75,7 @@ func TestNewAuth_EmptySecret(t *testing.T) {
 // TestRegister_Success verifies that a valid registration returns a user with the expected fields.
 func TestRegister_Success(t *testing.T) {
 	a := newTestAuth(t)
-	user, err := a.Register("testuser", "test@example.com", "ValidPass1")
+	user, err := a.Register("testuser", "test@cassocial.invalid", "ValidPass1")
 	if err != nil {
 		t.Fatalf("Register: %v", err)
 	}
@@ -74,17 +85,55 @@ func TestRegister_Success(t *testing.T) {
 	if user.Username != "testuser" {
 		t.Errorf("Username = %q, want %q", user.Username, "testuser")
 	}
-	if user.Email != "test@example.com" {
-		t.Errorf("Email = %q, want %q", user.Email, "test@example.com")
+	if user.Email != "test@cassocial.invalid" {
+		t.Errorf("Email = %q, want %q", user.Email, "test@cassocial.invalid")
+	}
+}
+
+func TestRegisterCanonicalizesNameAndEmail(t *testing.T) {
+	a := newTestAuth(t)
+	user, err := a.Register("MiXeD-User", "Case@Example.INVALID", "ValidPass1")
+	if err != nil {
+		t.Fatalf("Register mixed-case input: %v", err)
+	}
+	if user.Username != "mixed-user" || user.Email != "case@example.invalid" {
+		t.Fatalf("canonical account = (%q, %q)", user.Username, user.Email)
+	}
+}
+
+func TestRegisterEnforcesUsernameRulesAndExtraBlocklist(t *testing.T) {
+	a := newTestAuth(t)
+	a.SetUsernameBlocklistExtra([]string{"project-name"})
+	for _, testCase := range []struct {
+		username string
+		wantErr  error
+	}{
+		{username: "bad.name", wantErr: ErrInvalidUsername},
+		{username: "project-name", wantErr: ErrUsernameExists},
+		{username: "brand-verified-user", wantErr: ErrUsernameExists},
+	} {
+		if _, err := a.Register(testCase.username, "valid@example.invalid", "ValidPass1"); err != testCase.wantErr {
+			t.Errorf("Register(%q) error = %v, want %v", testCase.username, err, testCase.wantErr)
+		}
+	}
+	if _, err := a.Register("valid-user", "not an email", "ValidPass1"); err != ErrInvalidEmail {
+		t.Errorf("Register invalid email error = %v, want ErrInvalidEmail", err)
+	}
+}
+
+func TestRegister_RejectsReservedNameBeforeDatabaseLookup(t *testing.T) {
+	a := newTestAuth(t)
+	if _, err := a.Register("administrator", "admin@cassocial.invalid", "ValidPass1"); err != ErrUsernameExists {
+		t.Fatalf("Register reserved username error = %v, want ErrUsernameExists", err)
 	}
 }
 
 // TestRegister_DuplicateUsername verifies that duplicate usernames are rejected.
 func TestRegister_DuplicateUsername(t *testing.T) {
 	a := newTestAuth(t)
-	registerTestUser(t, a, "dupuser", "first@example.com", "ValidPass1")
+	registerTestUser(t, a, "dupuser", "first@cassocial.invalid", "ValidPass1")
 
-	_, err := a.Register("dupuser", "second@example.com", "ValidPass1")
+	_, err := a.Register("dupuser", "second@cassocial.invalid", "ValidPass1")
 	if err != ErrUsernameExists {
 		t.Errorf("Register duplicate username: got %v, want ErrUsernameExists", err)
 	}
@@ -93,9 +142,9 @@ func TestRegister_DuplicateUsername(t *testing.T) {
 // TestRegister_DuplicateEmail verifies that duplicate emails are rejected.
 func TestRegister_DuplicateEmail(t *testing.T) {
 	a := newTestAuth(t)
-	registerTestUser(t, a, "firstuser", "same@example.com", "ValidPass1")
+	registerTestUser(t, a, "firstuser", "same@cassocial.invalid", "ValidPass1")
 
-	_, err := a.Register("seconduser", "same@example.com", "ValidPass1")
+	_, err := a.Register("seconduser", "same@cassocial.invalid", "ValidPass1")
 	if err != ErrEmailExists {
 		t.Errorf("Register duplicate email: got %v, want ErrEmailExists", err)
 	}
@@ -104,7 +153,7 @@ func TestRegister_DuplicateEmail(t *testing.T) {
 // TestRegister_WeakPassword verifies that a weak password is rejected.
 func TestRegister_WeakPassword(t *testing.T) {
 	a := newTestAuth(t)
-	_, err := a.Register("weakpwuser", "weakpw@example.com", "short")
+	_, err := a.Register("weakpwuser", "weakpw@cassocial.invalid", "short")
 	if err == nil {
 		t.Error("Register with weak password should return an error")
 	}
@@ -113,12 +162,8 @@ func TestRegister_WeakPassword(t *testing.T) {
 // TestLogin_Success verifies successful login returns a token.
 func TestLogin_Success(t *testing.T) {
 	a := newTestAuth(t)
-	user := registerTestUser(t, a, "loginuser", "login@example.com", "ValidPass1")
+	user := registerTestUser(t, a, "loginuser", "login@cassocial.invalid", "ValidPass1")
 
-	// Disable email verification requirement so login can succeed.
-	if _, err := a.db.Exec("UPDATE settings SET value = 'false' WHERE key = 'email_verification_required'"); err != nil {
-		t.Fatalf("disabling email verification: %v", err)
-	}
 	// Mark user as email-verified.
 	if _, err := a.db.Exec("UPDATE users SET email_verified = 1 WHERE id = ?", user.ID); err != nil {
 		t.Fatalf("marking email verified: %v", err)
@@ -136,16 +181,202 @@ func TestLogin_Success(t *testing.T) {
 	}
 }
 
+func TestLoginAndJWTKeepLegacyNumericLookingTextAccountID(t *testing.T) {
+	db, err := store.ConnectWithDBDir("sqlite", ":memory:", "", "", filepath.Join(t.TempDir(), "backup"))
+	if err != nil {
+		t.Fatalf("connect legacy database: %v", err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	for _, statement := range []string{
+		`CREATE TABLE users (id TEXT PRIMARY KEY, username TEXT UNIQUE NOT NULL, email TEXT UNIQUE NOT NULL, password_hash TEXT, role TEXT NOT NULL DEFAULT 'user', status TEXT NOT NULL DEFAULT 'active', created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP, updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP)`,
+		`CREATE TABLE admins (id TEXT PRIMARY KEY, username TEXT UNIQUE NOT NULL, email TEXT UNIQUE NOT NULL, password_hash TEXT NOT NULL, is_primary BOOLEAN DEFAULT 0, created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP, updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP, last_login TIMESTAMP)`,
+	} {
+		if _, err := db.Exec(statement); err != nil {
+			t.Fatalf("create legacy account schema: %v", err)
+		}
+	}
+	if err := db.EnsureSchema(); err != nil {
+		t.Fatalf("ensure legacy account schema: %v", err)
+	}
+	passwordHash, err := HashPassword("ValidPass1")
+	if err != nil {
+		t.Fatalf("hash test password: %v", err)
+	}
+	user := &store.User{ID: "001", Username: "legacyuser", Email: "legacyuser@example.invalid", PasswordHash: passwordHash, Role: "user", Status: "active", EmailVerified: true}
+	if err := db.CreateUser(user); err != nil {
+		t.Fatalf("create legacy user: %v", err)
+	}
+	auth := NewAuth(db, "legacy-account-id-test-secret")
+	auth.SetEncryptionKey([]byte(strings.Repeat("k", 32)))
+	token, authenticatedUser, err := auth.Login(user.Username, "ValidPass1")
+	if err != nil {
+		t.Fatalf("login with legacy numeric-looking user ID: %v", err)
+	}
+	if authenticatedUser.ID != "001" {
+		t.Fatalf("authenticated user ID = %q, want unchanged opaque text ID", authenticatedUser.ID)
+	}
+	claims, err := auth.ValidateToken(token)
+	if err != nil {
+		t.Fatalf("validate legacy user token: %v", err)
+	}
+	if claims.UserID != "001" || claims.AccountKind() != "user" {
+		t.Fatalf("legacy user JWT claims = %#v, want text ID 001 and user kind", claims)
+	}
+	storeActiveTestTOTP(t, auth, user.ID, "JBSWY3DPEHPK3PXP")
+	partialUser, _, err := auth.AuthenticatePassword(user.Username, "ValidPass1")
+	if err != Err2FARequired || partialUser == nil || partialUser.ID != "001" {
+		t.Fatalf("legacy user password challenge = %#v, %v", partialUser, err)
+	}
+	secret, err := base32.StdEncoding.DecodeString("JBSWY3DPEHPK3PXP")
+	if err != nil {
+		t.Fatalf("decode test TOTP secret: %v", err)
+	}
+	code := auth.generateTOTP(secret, time.Now().Unix()/TOTPPeriod)
+	_, twoFactorUser, err := auth.LoginWith2FAForAccount("user", "001", code)
+	if err != nil || twoFactorUser == nil || twoFactorUser.ID != "001" {
+		t.Fatalf("legacy user MFA completion = %#v, %v", twoFactorUser, err)
+	}
+}
+
+func TestLogin_ServerAdminWithoutRegularUserRecord(t *testing.T) {
+	a := newTestAuth(t)
+	passwordHash, err := HashPassword("AdminPass1")
+	if err != nil {
+		t.Fatalf("HashPassword: %v", err)
+	}
+	admin := &store.ServerAdmin{
+		ID:           "server-admin-login-id",
+		Username:     "panel-admin",
+		Email:        "panel-admin@example.test",
+		PasswordHash: passwordHash,
+		IsPrimary:    true,
+	}
+	if err := a.db.CreateServerAdmin(admin); err != nil {
+		t.Fatalf("CreateServerAdmin: %v", err)
+	}
+
+	token, gotUser, err := a.Login(admin.Email, "AdminPass1")
+	if err != nil {
+		t.Fatalf("Login with Server Admin credentials: %v", err)
+	}
+	if token == "" {
+		t.Fatal("Login returned an empty Server Admin token")
+	}
+	if gotUser == nil || gotUser.ID != admin.ID || gotUser.Role != model.RoleAdmin {
+		t.Fatalf("Login identity = %#v, want Server Admin %q", gotUser, admin.ID)
+	}
+	if _, err := a.GetUserByID(admin.ID); err != ErrUserNotFound {
+		t.Errorf("Server Admin unexpectedly exists in Regular User table: %v", err)
+	}
+	if _, err := a.ValidateToken(token); err != nil {
+		t.Errorf("ValidateToken for Server Admin: %v", err)
+	}
+}
+
+func TestPrimaryAdminCannotAuthenticateDuringPendingSetup(t *testing.T) {
+	a := newTestAuth(t)
+	passwordHash, err := HashPassword("AdminPass1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	admin := &store.ServerAdmin{ID: "pending-setup-admin", Username: "pendingadmin", Email: "pending@example.test", PasswordHash: passwordHash, IsPrimary: true}
+	if err := a.db.CreateServerAdmin(admin); err != nil {
+		t.Fatal(err)
+	}
+	preSetupToken, err := a.GenerateTokenForAccount(serverAdminAsUser(admin), "admin")
+	if err != nil {
+		t.Fatalf("GenerateToken before setup marker: %v", err)
+	}
+	if err := a.db.SetSetting("setup_progress_account", "done"); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := a.Login(admin.Username, "AdminPass1"); err != ErrInvalidCredentials {
+		t.Fatalf("pending primary admin login error = %v, want ErrInvalidCredentials", err)
+	}
+	if _, err := a.ValidateToken(preSetupToken); err != ErrInvalidToken {
+		t.Fatalf("pre-setup primary admin token validation error = %v, want ErrInvalidToken", err)
+	}
+	if _, err := a.GenerateTokenForAccount(serverAdminAsUser(admin), "admin"); err != ErrInvalidCredentials {
+		t.Fatalf("pending primary admin token generation error = %v, want ErrInvalidCredentials", err)
+	}
+	if err := a.db.SetSetting("setup_progress_complete", "done"); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := a.Login(admin.Username, "AdminPass1"); err != nil {
+		t.Fatalf("primary admin login after setup completion: %v", err)
+	}
+}
+
+func TestLoginWith2FAConsumesServerAdminRecoveryCodeOnce(t *testing.T) {
+	a := newTestAuth(t)
+	admin := &store.ServerAdmin{ID: "admin-recovery-id", Username: "recovery-admin", Email: "recovery@example.test", PasswordHash: "unused", IsPrimary: true, TwoFactorEnabled: true}
+	if err := a.db.CreateServerAdmin(admin); err != nil {
+		t.Fatal(err)
+	}
+	codes, err := GenerateRecoveryKeys()
+	if err != nil {
+		t.Fatalf("GenerateRecoveryKeys: %v", err)
+	}
+	if err := a.db.ReplaceRecoveryKeys("admin", admin.ID, codes, time.Now().UTC()); err != nil {
+		t.Fatal(err)
+	}
+	code := codes[0]
+	token, user, err := a.LoginWith2FA(admin.ID, code)
+	if err != nil || token == "" || user == nil || user.ID != admin.ID {
+		t.Fatalf("LoginWith2FA(recovery code) = token %q, user %#v, err %v", token, user, err)
+	}
+	if _, _, err := a.LoginWith2FA(admin.ID, code); err != ErrInvalidCredentials {
+		t.Fatalf("reused recovery code error = %v, want ErrInvalidCredentials", err)
+	}
+}
+
+func TestServerAdminTOTPAndRecoveryKeysUseCanonicalStores(t *testing.T) {
+	a := newTestAuth(t)
+	passwordHash, err := HashPassword("AdminPass1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	admin := &store.ServerAdmin{ID: "admin-totp-id", Username: "totp-admin", Email: "totp@example.test", PasswordHash: passwordHash, IsPrimary: true}
+	if err := a.db.CreateServerAdmin(admin); err != nil {
+		t.Fatal(err)
+	}
+	setup, err := a.Generate2FASecret(&model.User{Username: admin.Username})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.db.StoreTOTPSecret("admin", admin.ID, setup.Secret, "active", nil, a.encryptionKey, time.Now().UTC()); err != nil {
+		t.Fatalf("StoreTOTPSecret: %v", err)
+	}
+	recoveryCodes, err := GenerateRecoveryKeys()
+	if err != nil {
+		t.Fatalf("GenerateRecoveryKeys: %v", err)
+	}
+	if err := a.db.ReplaceRecoveryKeys("admin", admin.ID, recoveryCodes, time.Now().UTC()); err != nil {
+		t.Fatalf("ReplaceRecoveryKeys: %v", err)
+	}
+	stored, err := a.db.GetServerAdminByID(admin.ID)
+	if err != nil || !stored.TwoFactorEnabled {
+		t.Fatalf("stored admin MFA state = %#v, err=%v", stored, err)
+	}
+	credential, err := a.db.GetTOTPSecretForOwner("admin", admin.ID, []string{"active"}, a.encryptionKey)
+	if err != nil || credential.Secret != setup.Secret {
+		t.Fatalf("stored admin TOTP credential = %#v, err=%v", credential, err)
+	}
+	if _, _, err := a.LoginWith2FA(admin.ID, recoveryCodes[0]); err != nil {
+		t.Fatalf("first recovery code use: %v", err)
+	}
+	if _, _, err := a.LoginWith2FA(admin.ID, recoveryCodes[0]); err != ErrInvalidCredentials {
+		t.Fatalf("reused recovery code error = %v, want ErrInvalidCredentials", err)
+	}
+}
+
 // TestLogin_WrongPassword verifies that a wrong password returns ErrInvalidCredentials.
 func TestLogin_WrongPassword(t *testing.T) {
 	a := newTestAuth(t)
-	user := registerTestUser(t, a, "pwuser", "pw@example.com", "ValidPass1")
+	user := registerTestUser(t, a, "pwuser", "pw@cassocial.invalid", "ValidPass1")
 	// Ensure email is verified so the wrong-password path is reached.
 	if _, err := a.db.Exec("UPDATE users SET email_verified = 1 WHERE id = ?", user.ID); err != nil {
 		t.Fatalf("marking email verified: %v", err)
-	}
-	if _, err := a.db.Exec("UPDATE settings SET value = 'false' WHERE key = 'email_verification_required'"); err != nil {
-		t.Fatalf("disabling email verification: %v", err)
 	}
 
 	_, _, err := a.Login("pwuser", "WrongPass1")
@@ -166,20 +397,15 @@ func TestLogin_UnknownUser(t *testing.T) {
 // TestLogin_2FARequired verifies that 2FA-enabled accounts return Err2FARequired.
 func TestLogin_2FARequired(t *testing.T) {
 	a := newTestAuth(t)
-	user := registerTestUser(t, a, "2fauser", "2fa@example.com", "ValidPass1")
+	user := registerTestUser(t, a, "2fauser", "2fa@cassocial.invalid", "ValidPass1")
 
-	// Disable email verification so login can progress to 2FA check.
-	if _, err := a.db.Exec("UPDATE settings SET value = 'false' WHERE key = 'email_verification_required'"); err != nil {
-		t.Fatalf("disabling email verification: %v", err)
-	}
+	// Mark the address as verified so login can progress to the 2FA check.
 	if _, err := a.db.Exec("UPDATE users SET email_verified = 1 WHERE id = ?", user.ID); err != nil {
 		t.Fatalf("marking email verified: %v", err)
 	}
 
 	// Manually enable 2FA with a dummy secret so login detects it.
-	if _, err := a.db.Exec("UPDATE users SET two_factor_enabled = 1, two_factor_secret = 'JBSWY3DPEHPK3PXP' WHERE id = ?", user.ID); err != nil {
-		t.Fatalf("enabling 2FA in DB: %v", err)
-	}
+	storeActiveTestTOTP(t, a, user.ID, "JBSWY3DPEHPK3PXP")
 
 	_, _, err := a.Login("2fauser", "ValidPass1")
 	if err != Err2FARequired {
@@ -190,12 +416,9 @@ func TestLogin_2FARequired(t *testing.T) {
 // TestLoginWith2FA_InvalidCode verifies that a bad 2FA code returns ErrInvalidCredentials.
 func TestLoginWith2FA_InvalidCode(t *testing.T) {
 	a := newTestAuth(t)
-	user := registerTestUser(t, a, "2fauser2", "2fa2@example.com", "ValidPass1")
+	user := registerTestUser(t, a, "2fauser2", "2fa2@cassocial.invalid", "ValidPass1")
 
-	query := "UPDATE users SET two_factor_enabled = 1, two_factor_secret = 'JBSWY3DPEHPK3PXP' WHERE id = ?"
-	if _, err := a.db.Exec(query, user.ID); err != nil {
-		t.Fatalf("enabling 2FA: %v", err)
-	}
+	storeActiveTestTOTP(t, a, user.ID, "JBSWY3DPEHPK3PXP")
 
 	_, _, err := a.LoginWith2FA(user.ID, "000000")
 	if err != ErrInvalidCredentials {
@@ -215,7 +438,7 @@ func TestLoginWith2FA_NotFoundUser(t *testing.T) {
 // TestGenerateToken_ValidUser verifies that a token is generated correctly.
 func TestGenerateToken_ValidUser(t *testing.T) {
 	a := newTestAuth(t)
-	user := registerTestUser(t, a, "tokenuser", "token@example.com", "ValidPass1")
+	user := registerTestUser(t, a, "tokenuser", "token@cassocial.invalid", "ValidPass1")
 
 	token, err := a.GenerateToken(user)
 	if err != nil {
@@ -229,7 +452,7 @@ func TestGenerateToken_ValidUser(t *testing.T) {
 // TestValidateToken_Valid verifies that a valid token is parsed correctly.
 func TestValidateToken_Valid(t *testing.T) {
 	a := newTestAuth(t)
-	user := registerTestUser(t, a, "valuser", "val@example.com", "ValidPass1")
+	user := registerTestUser(t, a, "valuser", "val@cassocial.invalid", "ValidPass1")
 
 	token, err := a.GenerateToken(user)
 	if err != nil {
@@ -263,15 +486,15 @@ func TestValidateToken_WrongSecret(t *testing.T) {
 	if err != nil {
 		t.Fatalf("store.Connect: %v", err)
 	}
-	defer db.Close()
-	if err := db.RunMigrations(); err != nil {
-		t.Fatalf("RunMigrations: %v", err)
+	defer func() { _ = db.Close() }()
+	if err := db.EnsureSchema(); err != nil {
+		t.Fatalf("EnsureSchema: %v", err)
 	}
 
 	a1 := NewAuth(db, "secret-one")
 	a2 := NewAuth(db, "secret-two")
 
-	user, err := a1.Register("wsuser", "ws@example.com", "ValidPass1")
+	user, err := a1.Register("wsuser", "ws@cassocial.invalid", "ValidPass1")
 	if err != nil {
 		t.Fatalf("Register: %v", err)
 	}
@@ -290,7 +513,7 @@ func TestValidateToken_WrongSecret(t *testing.T) {
 // TestRefreshToken_Success verifies that a valid token can be refreshed.
 func TestRefreshToken_Success(t *testing.T) {
 	a := newTestAuth(t)
-	user := registerTestUser(t, a, "refreshuser", "refresh@example.com", "ValidPass1")
+	user := registerTestUser(t, a, "refreshuser", "refresh@cassocial.invalid", "ValidPass1")
 
 	token, err := a.GenerateToken(user)
 	if err != nil {
@@ -332,19 +555,27 @@ func TestValidatePassword_TooShort(t *testing.T) {
 	}
 }
 
-// TestValidatePassword_NoUppercase verifies that a password without uppercase fails when required.
-// The default migration already sets password_require_uppercase=true, so this checks the default.
-func TestValidatePassword_NoUppercase(t *testing.T) {
+// TestValidatePassword_NoUppercaseAllowedByDefault follows AI.md's default policy.
+func TestValidatePassword_NoUppercaseAllowedByDefault(t *testing.T) {
 	a := newTestAuth(t)
-	// Default: password_require_uppercase=true from migration.
 	err := a.ValidatePassword("nouppercase1")
-	if err == nil {
+	if err != nil {
+		t.Errorf("ValidatePassword without uppercase should pass by default: %v", err)
+	}
+}
+
+func TestValidatePassword_UppercaseWhenRequired(t *testing.T) {
+	a := newTestAuth(t)
+	if _, err := a.db.Exec("UPDATE settings SET value = 'true' WHERE key = 'password_require_uppercase'"); err != nil {
+		t.Fatalf("UPDATE settings: %v", err)
+	}
+	if err := a.ValidatePassword("nouppercase1"); err == nil {
 		t.Error("ValidatePassword without uppercase should fail when required")
 	}
 }
 
 // TestValidatePassword_NoNumber verifies that a password without a digit fails when required.
-// The default migration already sets password_require_number=true.
+// The schema bootstrap sets password_require_number=true.
 func TestValidatePassword_NoNumber(t *testing.T) {
 	a := newTestAuth(t)
 	// Turn off uppercase requirement via direct SQL so only number check applies.
@@ -407,7 +638,7 @@ func TestGetPasswordRequirements_FromDB(t *testing.T) {
 // TestGetUserByID_Found verifies that a registered user can be retrieved by ID.
 func TestGetUserByID_Found(t *testing.T) {
 	a := newTestAuth(t)
-	user := registerTestUser(t, a, "iduser", "id@example.com", "ValidPass1")
+	user := registerTestUser(t, a, "iduser", "id@cassocial.invalid", "ValidPass1")
 
 	got, err := a.GetUserByID(user.ID)
 	if err != nil {
@@ -421,7 +652,7 @@ func TestGetUserByID_Found(t *testing.T) {
 // TestGetUserByID_NotFound verifies that a missing ID returns ErrUserNotFound.
 func TestGetUserByID_NotFound(t *testing.T) {
 	a := newTestAuth(t)
-	_, err := a.GetUserByID("does-not-exist")
+	_, err := a.GetUserByID("999")
 	if err != ErrUserNotFound {
 		t.Errorf("GetUserByID missing: got %v, want ErrUserNotFound", err)
 	}
@@ -430,7 +661,7 @@ func TestGetUserByID_NotFound(t *testing.T) {
 // TestGetUserByUsername_Found verifies retrieval by username.
 func TestGetUserByUsername_Found(t *testing.T) {
 	a := newTestAuth(t)
-	user := registerTestUser(t, a, "unameuser", "uname@example.com", "ValidPass1")
+	user := registerTestUser(t, a, "unameuser", "uname@cassocial.invalid", "ValidPass1")
 
 	got, err := a.GetUserByUsername("unameuser")
 	if err != nil {
@@ -453,9 +684,9 @@ func TestGetUserByUsername_NotFound(t *testing.T) {
 // TestGetUserByEmail_Found verifies retrieval by email.
 func TestGetUserByEmail_Found(t *testing.T) {
 	a := newTestAuth(t)
-	user := registerTestUser(t, a, "emailuser", "emailfind@example.com", "ValidPass1")
+	user := registerTestUser(t, a, "emailuser", "emailfind@cassocial.invalid", "ValidPass1")
 
-	got, err := a.GetUserByEmail("emailfind@example.com")
+	got, err := a.GetUserByEmail("emailfind@cassocial.invalid")
 	if err != nil {
 		t.Fatalf("GetUserByEmail: %v", err)
 	}
@@ -467,7 +698,7 @@ func TestGetUserByEmail_Found(t *testing.T) {
 // TestGetUserByEmail_NotFound verifies missing email returns ErrUserNotFound.
 func TestGetUserByEmail_NotFound(t *testing.T) {
 	a := newTestAuth(t)
-	_, err := a.GetUserByEmail("nobody@example.com")
+	_, err := a.GetUserByEmail("nobody@cassocial.invalid")
 	if err != ErrUserNotFound {
 		t.Errorf("GetUserByEmail missing: got %v, want ErrUserNotFound", err)
 	}
@@ -476,7 +707,7 @@ func TestGetUserByEmail_NotFound(t *testing.T) {
 // TestGetUserByUsernameOrEmail_ByUsername verifies lookup by username field.
 func TestGetUserByUsernameOrEmail_ByUsername(t *testing.T) {
 	a := newTestAuth(t)
-	user := registerTestUser(t, a, "oreuser", "ore@example.com", "ValidPass1")
+	user := registerTestUser(t, a, "oreuser", "ore@cassocial.invalid", "ValidPass1")
 
 	got, err := a.GetUserByUsernameOrEmail("oreuser")
 	if err != nil {
@@ -490,9 +721,9 @@ func TestGetUserByUsernameOrEmail_ByUsername(t *testing.T) {
 // TestGetUserByUsernameOrEmail_ByEmail verifies lookup by email field.
 func TestGetUserByUsernameOrEmail_ByEmail(t *testing.T) {
 	a := newTestAuth(t)
-	user := registerTestUser(t, a, "oreuser2", "ore2@example.com", "ValidPass1")
+	user := registerTestUser(t, a, "oreuser2", "ore2@cassocial.invalid", "ValidPass1")
 
-	got, err := a.GetUserByUsernameOrEmail("ore2@example.com")
+	got, err := a.GetUserByUsernameOrEmail("ore2@cassocial.invalid")
 	if err != nil {
 		t.Fatalf("GetUserByUsernameOrEmail by email: %v", err)
 	}
@@ -513,7 +744,7 @@ func TestGetUserByUsernameOrEmail_NotFound(t *testing.T) {
 // TestUsernameExists verifies that usernameExists returns true for an existing username.
 func TestUsernameExists(t *testing.T) {
 	a := newTestAuth(t)
-	registerTestUser(t, a, "existuser", "exist@example.com", "ValidPass1")
+	registerTestUser(t, a, "existuser", "exist@cassocial.invalid", "ValidPass1")
 
 	exists, err := a.usernameExists("existuser")
 	if err != nil {
@@ -535,9 +766,9 @@ func TestUsernameExists(t *testing.T) {
 // TestEmailExists verifies that emailExists returns true for an existing email.
 func TestEmailExists(t *testing.T) {
 	a := newTestAuth(t)
-	registerTestUser(t, a, "existemail", "existemail@example.com", "ValidPass1")
+	registerTestUser(t, a, "existemail", "existemail@cassocial.invalid", "ValidPass1")
 
-	exists, err := a.emailExists("existemail@example.com")
+	exists, err := a.emailExists("existemail@cassocial.invalid")
 	if err != nil {
 		t.Fatalf("emailExists: %v", err)
 	}
@@ -545,7 +776,7 @@ func TestEmailExists(t *testing.T) {
 		t.Error("emailExists should return true for registered email")
 	}
 
-	exists, err = a.emailExists("notregistered@example.com")
+	exists, err = a.emailExists("notregistered@cassocial.invalid")
 	if err != nil {
 		t.Fatalf("emailExists: %v", err)
 	}
@@ -557,7 +788,7 @@ func TestEmailExists(t *testing.T) {
 // TestUpdateLastLogin verifies that updateLastLogin executes without error.
 func TestUpdateLastLogin(t *testing.T) {
 	a := newTestAuth(t)
-	user := registerTestUser(t, a, "lastloginuser", "lastlogin@example.com", "ValidPass1")
+	user := registerTestUser(t, a, "lastloginuser", "lastlogin@cassocial.invalid", "ValidPass1")
 
 	if err := a.updateLastLogin(user.ID); err != nil {
 		t.Errorf("updateLastLogin: %v", err)
@@ -567,14 +798,11 @@ func TestUpdateLastLogin(t *testing.T) {
 // TestLogin_InactiveUser verifies that a pending/disabled user cannot log in.
 func TestLogin_InactiveUser(t *testing.T) {
 	a := newTestAuth(t)
-	user := registerTestUser(t, a, "inactiveuser", "inactive@example.com", "ValidPass1")
+	user := registerTestUser(t, a, "inactiveuser", "inactive@cassocial.invalid", "ValidPass1")
 
 	// Make user inactive (pending status).
 	if _, err := a.db.Exec("UPDATE users SET status = ? WHERE id = ?", model.StatusPending, user.ID); err != nil {
 		t.Fatalf("setting status pending: %v", err)
-	}
-	if _, err := a.db.Exec("UPDATE settings SET value = 'false' WHERE key = 'email_verification_required'"); err != nil {
-		t.Fatalf("disabling email verification: %v", err)
 	}
 
 	_, _, err := a.Login("inactiveuser", "ValidPass1")
@@ -586,12 +814,10 @@ func TestLogin_InactiveUser(t *testing.T) {
 // TestLogin_EmailNotVerified verifies that unverified email blocks login when required.
 func TestLogin_EmailNotVerified(t *testing.T) {
 	a := newTestAuth(t)
-	user := registerTestUser(t, a, "unverifuser", "unverif@example.com", "ValidPass1")
+	user := registerTestUser(t, a, "unverifuser", "unverif@cassocial.invalid", "ValidPass1")
 
 	// Require email verification and ensure user is not verified.
-	if _, err := a.db.Exec("UPDATE settings SET value = 'true' WHERE key = 'email_verification_required'"); err != nil {
-		t.Fatalf("enabling email verification: %v", err)
-	}
+	a.SetEmailVerificationRequired(true)
 	if _, err := a.db.Exec("UPDATE users SET email_verified = 0 WHERE id = ?", user.ID); err != nil {
 		t.Fatalf("marking email unverified: %v", err)
 	}
@@ -605,15 +831,12 @@ func TestLogin_EmailNotVerified(t *testing.T) {
 // TestLogin_ByEmail verifies that a user can log in using their email address.
 func TestLogin_ByEmail(t *testing.T) {
 	a := newTestAuth(t)
-	user := registerTestUser(t, a, "emailloginuser", "emaillogin@example.com", "ValidPass1")
-	if _, err := a.db.Exec("UPDATE settings SET value = 'false' WHERE key = 'email_verification_required'"); err != nil {
-		t.Fatalf("disabling email verification: %v", err)
-	}
+	user := registerTestUser(t, a, "emailloginuser", "emaillogin@cassocial.invalid", "ValidPass1")
 	if _, err := a.db.Exec("UPDATE users SET email_verified = 1 WHERE id = ?", user.ID); err != nil {
 		t.Fatalf("marking email verified: %v", err)
 	}
 
-	token, gotUser, err := a.Login("emaillogin@example.com", "ValidPass1")
+	token, gotUser, err := a.Login("emaillogin@cassocial.invalid", "ValidPass1")
 	if err != nil {
 		t.Fatalf("Login by email: %v", err)
 	}
@@ -628,12 +851,10 @@ func TestLogin_ByEmail(t *testing.T) {
 // TestLoginWith2FA_ValidCode verifies that a correct TOTP code completes login.
 func TestLoginWith2FA_ValidCode(t *testing.T) {
 	a := newTestAuth(t)
-	user := registerTestUser(t, a, "valid2fauser", "valid2fa@example.com", "ValidPass1")
+	user := registerTestUser(t, a, "valid2fauser", "valid2fa@cassocial.invalid", "ValidPass1")
 
 	const rawSecret = "JBSWY3DPEHPK3PXP"
-	if _, err := a.db.Exec("UPDATE users SET two_factor_enabled = 1, two_factor_secret = ? WHERE id = ?", rawSecret, user.ID); err != nil {
-		t.Fatalf("enabling 2FA: %v", err)
-	}
+	storeActiveTestTOTP(t, a, user.ID, rawSecret)
 
 	// Derive a current TOTP code using the same algorithm as the server.
 	paddedSecret := rawSecret
@@ -662,7 +883,7 @@ func TestLoginWith2FA_ValidCode(t *testing.T) {
 // TestRefreshToken_InactiveUser verifies that refresh fails when the user is no longer active.
 func TestRefreshToken_InactiveUser(t *testing.T) {
 	a := newTestAuth(t)
-	user := registerTestUser(t, a, "inactiverefresh", "inactiverefresh@example.com", "ValidPass1")
+	user := registerTestUser(t, a, "inactiverefresh", "inactiverefresh@cassocial.invalid", "ValidPass1")
 
 	token, err := a.GenerateToken(user)
 	if err != nil {
@@ -702,37 +923,35 @@ func TestRefreshToken_UnknownUser(t *testing.T) {
 	}
 }
 
-// TestRegister_PendingWhenApprovalRequired verifies that users get pending status
-// when registration_requires_approval is true.
-func TestRegister_PendingWhenApprovalRequired(t *testing.T) {
+// TestRegister_ApprovalSettingDoesNotDelayAccounts verifies that the removed
+// approval setting cannot place newly registered accounts into a pending state.
+func TestRegister_ApprovalSettingDoesNotDelayAccounts(t *testing.T) {
 	a := newTestAuth(t)
-	if _, err := a.db.Exec("UPDATE settings SET value = 'true' WHERE key = 'registration_requires_approval'"); err != nil {
-		t.Fatalf("enabling approval: %v", err)
+	if err := a.db.SetSetting("registration_requires_approval", "true"); err != nil {
+		t.Fatalf("adding a legacy approval setting: %v", err)
 	}
 
-	user, err := a.Register("pendinguser", "pending@example.com", "ValidPass1")
+	user, err := a.Register("pendinguser", "pending@cassocial.invalid", "ValidPass1")
 	if err != nil {
 		t.Fatalf("Register: %v", err)
 	}
-	if user.Status != model.StatusPending {
-		t.Errorf("Status = %q, want %q", user.Status, model.StatusPending)
+	if user.Status != model.StatusActive {
+		t.Errorf("Status = %q, want %q", user.Status, model.StatusActive)
 	}
 }
 
 // TestRegister_EmailUnverifiedWhenVerificationRequired verifies that EmailVerified is false
-// when email_verification_required is true.
+// when the configuration requires email verification.
 func TestRegister_EmailUnverifiedWhenVerificationRequired(t *testing.T) {
 	a := newTestAuth(t)
-	if _, err := a.db.Exec("UPDATE settings SET value = 'true' WHERE key = 'email_verification_required'"); err != nil {
-		t.Fatalf("enabling email verification: %v", err)
-	}
+	a.SetEmailVerificationRequired(true)
 
-	user, err := a.Register("verifuser", "verif@example.com", "ValidPass1")
+	user, err := a.Register("verifuser", "verif@cassocial.invalid", "ValidPass1")
 	if err != nil {
 		t.Fatalf("Register: %v", err)
 	}
 	if user.EmailVerified {
-		t.Error("EmailVerified should be false when email_verification_required is true")
+		t.Error("EmailVerified should be false when email verification is required")
 	}
 }
 
@@ -744,7 +963,7 @@ func TestGenerateToken_CustomSessionTimeout(t *testing.T) {
 		t.Fatalf("setting session timeout: %v", err)
 	}
 
-	user := registerTestUser(t, a, "timeoutuser", "timeout@example.com", "ValidPass1")
+	user := registerTestUser(t, a, "timeoutuser", "timeout@cassocial.invalid", "ValidPass1")
 	token, err := a.GenerateToken(user)
 	if err != nil {
 		t.Fatalf("GenerateToken with custom timeout: %v", err)
@@ -792,12 +1011,12 @@ func newTestAuthWithClosedDB(t *testing.T) *Auth {
 	if err != nil {
 		t.Fatalf("store.Connect: %v", err)
 	}
-	if err := db.RunMigrations(); err != nil {
-		t.Fatalf("RunMigrations: %v", err)
+	if err := db.EnsureSchema(); err != nil {
+		t.Fatalf("EnsureSchema: %v", err)
 	}
 	a := NewAuth(db, "test-jwt-secret-12345678")
 	// Close now so all DB operations will fail.
-	db.Close()
+	_ = db.Close()
 	return a
 }
 
@@ -805,7 +1024,7 @@ func newTestAuthWithClosedDB(t *testing.T) *Auth {
 // is propagated as an error from Register.
 func TestRegister_UsernameExistsDBError(t *testing.T) {
 	a := newTestAuthWithClosedDB(t)
-	_, err := a.Register("testuser", "test@example.com", "ValidPass1")
+	_, err := a.Register("testuser", "test@cassocial.invalid", "ValidPass1")
 	if err == nil {
 		t.Error("Register with closed DB should return an error")
 	}
@@ -838,7 +1057,7 @@ func TestGetUserByUsername_DBError(t *testing.T) {
 // TestGetUserByEmail_DBError verifies that a non-not-found database error is returned as-is.
 func TestGetUserByEmail_DBError(t *testing.T) {
 	a := newTestAuthWithClosedDB(t)
-	_, err := a.GetUserByEmail("some@example.com")
+	_, err := a.GetUserByEmail("some@cassocial.invalid")
 	if err == nil {
 		t.Error("GetUserByEmail with closed DB should return an error")
 	}
@@ -871,7 +1090,7 @@ func TestUsernameExists_DBError(t *testing.T) {
 // TestEmailExists_DBError verifies that emailExists propagates a database error.
 func TestEmailExists_DBError(t *testing.T) {
 	a := newTestAuthWithClosedDB(t)
-	_, err := a.emailExists("some@example.com")
+	_, err := a.emailExists("some@cassocial.invalid")
 	if err == nil {
 		t.Error("emailExists with closed DB should return an error")
 	}
@@ -902,11 +1121,10 @@ func TestUpdateLastLogin_DBError(t *testing.T) {
 // is rejected even after the existence checks pass.
 func TestRegister_InvalidUsername(t *testing.T) {
 	a := newTestAuth(t)
-	// "ab" is 2 chars — passes usernameExists (not registered) and emailExists (not registered),
-	// passes ValidatePassword, but user.Validate() rejects username < 3 chars.
-	_, err := a.Register("ab", "short@example.com", "ValidPass1")
+	// "a" is one character, below the specified two-character minimum.
+	_, err := a.Register("a", "short@cassocial.invalid", "ValidPass1")
 	if err == nil {
-		t.Error("Register with username shorter than 3 chars should return an error")
+		t.Error("Register with username shorter than 2 chars should return an error")
 	}
 }
 
@@ -917,7 +1135,7 @@ func TestGenerateToken_ZeroSessionTimeout(t *testing.T) {
 	if _, err := a.db.Exec("UPDATE settings SET value = '0' WHERE key = 'session_timeout_minutes'"); err != nil {
 		t.Fatalf("UPDATE settings: %v", err)
 	}
-	user := registerTestUser(t, a, "zerotimeout", "zerotimeout@example.com", "ValidPass1")
+	user := registerTestUser(t, a, "zerotimeout", "zerotimeout@cassocial.invalid", "ValidPass1")
 	token, err := a.GenerateToken(user)
 	if err != nil {
 		t.Fatalf("GenerateToken with zero timeout: %v", err)
@@ -938,7 +1156,7 @@ func TestGenerateToken_NonNumericSessionTimeout(t *testing.T) {
 	if _, err := a.db.Exec("UPDATE settings SET value = 'notanumber' WHERE key = 'session_timeout_minutes'"); err != nil {
 		t.Fatalf("UPDATE settings: %v", err)
 	}
-	user := registerTestUser(t, a, "nonnumtimeout", "nonnumtimeout@example.com", "ValidPass1")
+	user := registerTestUser(t, a, "nonnumtimeout", "nonnumtimeout@cassocial.invalid", "ValidPass1")
 	token, err := a.GenerateToken(user)
 	if err != nil {
 		t.Fatalf("GenerateToken with non-numeric timeout: %v", err)
@@ -977,13 +1195,13 @@ func TestRegister_EmailExistsDBError(t *testing.T) {
 	// ensuring the duplicate email path triggers the error correctly.
 	a := newTestAuth(t)
 	// Register alice on the live DB.
-	registerTestUser(t, a, "alice2", "alice2@example.com", "ValidPass1")
+	registerTestUser(t, a, "alice2", "alice2@cassocial.invalid", "ValidPass1")
 
 	// Now close the DB and try again with a different username but same email.
 	// With a closed DB, both username and email checks will fail at the first query.
 	// The closed-DB path is already covered by TestRegister_UsernameExistsDBError.
 	// Here we use the live DB to confirm ErrEmailExists is returned (not a DB error).
-	_, err := a.Register("differentuser", "alice2@example.com", "ValidPass1")
+	_, err := a.Register("differentuser", "alice2@cassocial.invalid", "ValidPass1")
 	if err != ErrEmailExists {
 		t.Errorf("Register duplicate email: got %v, want ErrEmailExists", err)
 	}
@@ -996,21 +1214,21 @@ func TestRegister_InsertDBError(t *testing.T) {
 	if err != nil {
 		t.Fatalf("store.Connect: %v", err)
 	}
-	if err := db.RunMigrations(); err != nil {
-		t.Fatalf("RunMigrations: %v", err)
+	if err := db.EnsureSchema(); err != nil {
+		t.Fatalf("EnsureSchema: %v", err)
 	}
 	a := NewAuth(db, "test-secret")
 
 	// Drop the users table to make the INSERT fail while SELECT COUNT(*) still works
 	// on the empty schema — actually with no table, SELECT also fails. Instead, corrupt
-	// the table schema after migration by dropping a required column indirectly via
+	// the table schema after initialization by dropping a required column indirectly via
 	// a unique constraint violation at the INSERT level.
 	// The simplest approach: insert a user manually to cause a unique constraint error
 	// on the INSERT (username conflict after usernameExists returns false — impossible
-	// in a consistent state). Instead, close DB only after migration, re-open with
+	// in a consistent state). Instead, close DB only after initialization, re-open with
 	// a fresh in-memory DB that has no users table.
-	db.Close()
-	_, err = a.Register("testuser", "test@example.com", "ValidPass1")
+	_ = db.Close()
+	_, err = a.Register("testuser", "test@cassocial.invalid", "ValidPass1")
 	if err == nil {
 		t.Error("Register with closed DB should return an error")
 	}
@@ -1057,7 +1275,7 @@ func TestGenerateToken_ClosedDB(t *testing.T) {
 // TestGetUserByID_PostgresBranch exercises the postgres query branch in GetUserByID.
 func TestGetUserByID_PostgresBranch(t *testing.T) {
 	a := newTestAuth(t)
-	user := registerTestUser(t, a, "pgiduser", "pgid@example.com", "ValidPass1")
+	user := registerTestUser(t, a, "pgiduser", "pgid@cassocial.invalid", "ValidPass1")
 	a.db.Driver = "postgres"
 	// SQLite accepts $1 placeholders — should succeed and return the user.
 	got, err := a.GetUserByID(user.ID)
@@ -1072,7 +1290,7 @@ func TestGetUserByID_PostgresBranch(t *testing.T) {
 // TestGetUserByUsername_PostgresBranch exercises the postgres query branch in GetUserByUsername.
 func TestGetUserByUsername_PostgresBranch(t *testing.T) {
 	a := newTestAuth(t)
-	user := registerTestUser(t, a, "pgunameuser", "pguname@example.com", "ValidPass1")
+	user := registerTestUser(t, a, "pgunameuser", "pguname@cassocial.invalid", "ValidPass1")
 	a.db.Driver = "postgres"
 	got, err := a.GetUserByUsername(user.Username)
 	if err != nil {
@@ -1086,7 +1304,7 @@ func TestGetUserByUsername_PostgresBranch(t *testing.T) {
 // TestGetUserByEmail_PostgresBranch exercises the postgres query branch in GetUserByEmail.
 func TestGetUserByEmail_PostgresBranch(t *testing.T) {
 	a := newTestAuth(t)
-	user := registerTestUser(t, a, "pgemailuser", "pgemail@example.com", "ValidPass1")
+	user := registerTestUser(t, a, "pgemailuser", "pgemail@cassocial.invalid", "ValidPass1")
 	a.db.Driver = "postgres"
 	got, err := a.GetUserByEmail(user.Email)
 	if err != nil {
@@ -1100,7 +1318,7 @@ func TestGetUserByEmail_PostgresBranch(t *testing.T) {
 // TestGetUserByUsernameOrEmail_PostgresBranch exercises the postgres query branch.
 func TestGetUserByUsernameOrEmail_PostgresBranch(t *testing.T) {
 	a := newTestAuth(t)
-	user := registerTestUser(t, a, "pgoreuser", "pgore@example.com", "ValidPass1")
+	user := registerTestUser(t, a, "pgoreuser", "pgore@cassocial.invalid", "ValidPass1")
 	a.db.Driver = "postgres"
 	got, err := a.GetUserByUsernameOrEmail(user.Username)
 	if err != nil {
@@ -1114,7 +1332,7 @@ func TestGetUserByUsernameOrEmail_PostgresBranch(t *testing.T) {
 // TestUsernameExists_PostgresBranch exercises the postgres query branch in usernameExists.
 func TestUsernameExists_PostgresBranch(t *testing.T) {
 	a := newTestAuth(t)
-	registerTestUser(t, a, "pgexistuser", "pgexist@example.com", "ValidPass1")
+	registerTestUser(t, a, "pgexistuser", "pgexist@cassocial.invalid", "ValidPass1")
 	a.db.Driver = "postgres"
 	exists, err := a.usernameExists("pgexistuser")
 	if err != nil {
@@ -1128,9 +1346,9 @@ func TestUsernameExists_PostgresBranch(t *testing.T) {
 // TestEmailExists_PostgresBranch exercises the postgres query branch in emailExists.
 func TestEmailExists_PostgresBranch(t *testing.T) {
 	a := newTestAuth(t)
-	registerTestUser(t, a, "pgexistmail", "pgexistmail@example.com", "ValidPass1")
+	registerTestUser(t, a, "pgexistmail", "pgexistmail@cassocial.invalid", "ValidPass1")
 	a.db.Driver = "postgres"
-	exists, err := a.emailExists("pgexistmail@example.com")
+	exists, err := a.emailExists("pgexistmail@cassocial.invalid")
 	if err != nil {
 		t.Fatalf("emailExists postgres branch: %v", err)
 	}
@@ -1142,7 +1360,7 @@ func TestEmailExists_PostgresBranch(t *testing.T) {
 // TestUpdateLastLogin_PostgresBranch exercises the postgres query branch in updateLastLogin.
 func TestUpdateLastLogin_PostgresBranch(t *testing.T) {
 	a := newTestAuth(t)
-	user := registerTestUser(t, a, "pglastlogin", "pglastlogin@example.com", "ValidPass1")
+	user := registerTestUser(t, a, "pglastlogin", "pglastlogin@cassocial.invalid", "ValidPass1")
 	a.db.Driver = "postgres"
 	// SQLite accepts $1/$2 — should succeed.
 	if err := a.updateLastLogin(user.ID); err != nil {
@@ -1158,7 +1376,7 @@ func TestRegister_PostgresBranch(t *testing.T) {
 	a.db.Driver = "postgres"
 	// Either succeeds (SQLite supports RETURNING) or fails with a DB error — both are valid.
 	// We just verify no panic and the branch is entered.
-	_, _ = a.Register("pgreguser", "pgreg@example.com", "ValidPass1")
+	_, _ = a.Register("pgreguser", "pgreg@cassocial.invalid", "ValidPass1")
 }
 
 // TestGenerateToken_GetSettingError verifies the specific error branch where
@@ -1168,12 +1386,12 @@ func TestGenerateToken_GetSettingError(t *testing.T) {
 	if err != nil {
 		t.Fatalf("store.Connect: %v", err)
 	}
-	if err := db.RunMigrations(); err != nil {
-		t.Fatalf("RunMigrations: %v", err)
+	if err := db.EnsureSchema(); err != nil {
+		t.Fatalf("EnsureSchema: %v", err)
 	}
 	a := NewAuth(db, "test-jwt-secret")
 	// Close DB so GetSetting("session_timeout_minutes") fails.
-	db.Close()
+	_ = db.Close()
 
 	user := &model.User{
 		ID:       "test-id",
@@ -1230,5 +1448,21 @@ func TestGenerateUUID(t *testing.T) {
 	u2 := generateUUID()
 	if u == u2 {
 		t.Error("generateUUID produced identical values on consecutive calls")
+	}
+}
+
+func TestValidatePasswordUsesConfiguredPolicy(t *testing.T) {
+	a := newTestAuth(t)
+	a.SetPasswordPolicy(config.PasswordPolicyConfig{
+		MinLength: 10, RequireUpper: true, RequireLower: true,
+		RequireNumber: true, RequireSpecial: true,
+	})
+	for _, password := range []string{"lowercase1!", "UPPERCASE1!", "MixedCase!!", "MixedCase1"} {
+		if err := a.ValidatePassword(password); err == nil {
+			t.Errorf("ValidatePassword(%q) succeeded without meeting the configured policy", password)
+		}
+	}
+	if err := a.ValidatePassword("MixedCase1!"); err != nil {
+		t.Fatalf("ValidatePassword with configured policy: %v", err)
 	}
 }

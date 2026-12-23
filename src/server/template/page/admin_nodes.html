@@ -1,0 +1,74 @@
+{{template "admin" .}}
+
+{{define "content"}}
+<header class="page-header">
+  <h1 class="page-title">{{t "admin.nodes.title"}}</h1>
+  <p class="page-lead">{{t "admin.nodes.description"}}</p>
+</header>
+{{if .FlashSuccess}}<div class="alert alert-success" role="status">{{.FlashSuccess}}</div>{{end}}
+{{if .FlashError}}<div class="alert alert-error" role="alert">{{.FlashError}}</div>{{end}}
+{{if .ShowClusterLeave}}
+{{if .Report}}
+<section class="section-card" aria-labelledby="cluster-leave-report-heading">
+  <h2 id="cluster-leave-report-heading">{{t "admin.nodes.leave.report.title"}}</h2>
+  <h3>{{t "admin.nodes.leave.report.rows"}}</h3>
+  <ul>
+    {{range $name, $count := .Report.Rows}}<li><code>{{$name}}</code>: {{$count}}</li>{{end}}
+  </ul>
+  <h3>{{t "admin.nodes.leave.report.exclusions"}}</h3>
+  <ul>
+    {{range .Report.Exclusions}}<li><code>{{.RemoteName}}</code> → {{.Destination}}</li>{{end}}
+  </ul>
+</section>
+{{end}}
+{{end}}
+
+<section class="section-card" aria-labelledby="node-identity-heading">
+  <h2 id="node-identity-heading">{{t "admin.nodes.identity"}}</h2>
+  <form method="post" action="{{.AdminBase}}/nodes/settings">
+    <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+    <div class="form-group">
+      {{if eq (index .Settings "node_id_locked") "true"}}
+      <label for="node_id_readonly">{{t "admin.nodes.id"}}</label>
+      <input class="input" id="node_id_readonly" value="{{index .Settings "node_id"}}" readonly aria-describedby="node-id-help">
+      <p class="form-group-help" id="node-id-help">{{t "admin.nodes.id_locked"}}</p>
+      {{else}}
+      <label for="node_id">{{t "admin.nodes.id"}}</label>
+      <input class="input" id="node_id" name="node_id" value="{{index .Settings "node_id"}}" required pattern="[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?" minlength="1" maxlength="63" autocomplete="off" aria-describedby="node-id-help">
+      <p class="form-group-help" id="node-id-help">{{t "admin.nodes.id_help"}}</p>
+      {{end}}
+    </div>
+    <div class="form-group">
+      <label for="display_name">{{t "admin.nodes.display_name"}}</label>
+      <input class="input" id="display_name" name="display_name" value="{{index .Settings "display_name"}}" required minlength="1" maxlength="80" aria-describedby="display-name-help">
+      <p class="form-group-help" id="display-name-help">{{t "admin.nodes.display_name_help"}}</p>
+    </div>
+    <div class="form-group">
+      <label for="public_url">{{t "admin.nodes.public_url"}}</label>
+      <input class="input" id="public_url" name="public_url" type="url" value="{{index .Settings "public_url"}}" maxlength="512" autocomplete="url" aria-describedby="public-url-help">
+      <p class="form-group-help long-string" id="public-url-help">{{t "admin.nodes.public_url_help"}} {{t "admin.nodes.public_url_unchanged"}}</p>
+    </div>
+    <div class="form-actions"><button class="btn btn-primary" type="submit">{{t "admin.nodes.save"}}</button></div>
+  </form>
+</section>
+
+{{if .ShowClusterLeave}}
+<section class="section-card" aria-labelledby="cluster-leave-heading">
+  <h2 id="cluster-leave-heading">{{t "admin.nodes.leave.title"}}</h2>
+  <p>{{t "admin.nodes.leave.description"}}</p>
+  <p class="form-group-help long-string">{{.RuntimeNote}}</p>
+  {{if .ClusterReady}}
+  <form method="post" action="{{.AdminBase}}/nodes/remove">
+    <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+    <div class="form-group">
+      <label for="cluster_leave_confirm">{{t "admin.nodes.leave.confirm"}}</label>
+      <input class="input" id="cluster_leave_confirm" name="confirm" autocomplete="off" required pattern="LEAVE" maxlength="5">
+    </div>
+    <div class="form-actions"><button class="btn btn-danger" type="submit">{{t "admin.nodes.leave.submit"}}</button></div>
+  </form>
+  {{else}}
+  <p class="alert alert-error" role="status">{{t "admin.nodes.leave.unavailable"}}</p>
+  {{end}}
+</section>
+{{end}}
+{{end}}

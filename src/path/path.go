@@ -11,6 +11,10 @@ const (
 	projectOrg  = "casapps"
 )
 
+func InternalName() string { return projectName }
+
+func InternalOrg() string { return projectOrg }
+
 // statFn is used to check for /.dockerenv. Overridable in tests.
 var statFn = os.Stat
 
@@ -62,15 +66,24 @@ func Resolve() *Paths {
 // isPrivileged checks if running with elevated privileges
 func isPrivileged() bool {
 	if getGOOS() == "windows" {
-		// On Windows, check if running as Administrator
-		// For now, assume non-privileged
-		return false
+		return windowsIsElevated()
 	}
 	return getEUID() == 0
 }
 
+func IsPrivileged() bool { return isPrivileged() }
+
+// IsContainer reports whether the process is running in an application container.
+func IsContainer() bool { return isRunningInDocker() }
+
 // isRunningInDocker checks if running inside a Docker container
 func isRunningInDocker() bool {
+	for _, marker := range []string{"/run/systemd/system", "/run/openrc"} {
+		if _, err := statFn(marker); err == nil {
+			return false
+		}
+	}
+
 	// Check for .dockerenv file
 	if _, err := statFn("/.dockerenv"); err == nil {
 		return true
@@ -99,7 +112,7 @@ func dockerPaths() *Paths {
 		Cache:    "/data/" + projectName + "/cache",
 		Log:      "/data/log/" + projectName,
 		Backup:   "/data/backups/" + projectName,
-		PID:      "/data/" + projectName + "/" + projectName + ".pid",
+		PID:      "",
 		SSL:      "/config/" + projectName + "/ssl",
 		Security: "/data/" + projectName + "/security",
 		Database: "/data/db/sqlite",
@@ -115,7 +128,7 @@ func linuxPaths(isRoot bool) *Paths {
 			Cache:    "/var/cache/" + projectOrg + "/" + projectName,
 			Log:      "/var/log/" + projectOrg + "/" + projectName,
 			Backup:   "/mnt/Backups/" + projectOrg + "/" + projectName,
-			PID:      "/var/run/" + projectOrg + "/" + projectName + ".pid",
+			PID:      "/var/run/" + projectOrg + "/" + projectName + "/" + projectName + ".pid",
 			SSL:      "/etc/" + projectOrg + "/" + projectName + "/ssl",
 			Security: "/var/lib/" + projectOrg + "/" + projectName + "/security",
 			Database: "/var/lib/" + projectOrg + "/" + projectName + "/db",
@@ -145,7 +158,7 @@ func darwinPaths(isRoot bool) *Paths {
 			Cache:    "/Library/Caches/" + projectOrg + "/" + projectName,
 			Log:      "/Library/Logs/" + projectOrg + "/" + projectName,
 			Backup:   "/Library/Backups/" + projectOrg + "/" + projectName,
-			PID:      "/var/run/" + projectOrg + "/" + projectName + ".pid",
+			PID:      "/var/run/" + projectOrg + "/" + projectName + "/" + projectName + ".pid",
 			SSL:      "/Library/Application Support/" + projectOrg + "/" + projectName + "/ssl",
 			Security: "/Library/Application Support/" + projectOrg + "/" + projectName + "/data/security",
 			Database: "/Library/Application Support/" + projectOrg + "/" + projectName + "/db",
@@ -175,7 +188,7 @@ func bsdPaths(isRoot bool) *Paths {
 			Cache:    "/var/cache/" + projectOrg + "/" + projectName,
 			Log:      "/var/log/" + projectOrg + "/" + projectName,
 			Backup:   "/var/backups/" + projectOrg + "/" + projectName,
-			PID:      "/var/run/" + projectOrg + "/" + projectName + ".pid",
+			PID:      "/var/run/" + projectOrg + "/" + projectName + "/" + projectName + ".pid",
 			SSL:      "/usr/local/etc/" + projectOrg + "/" + projectName + "/ssl",
 			Security: "/var/db/" + projectOrg + "/" + projectName + "/security",
 			Database: "/var/db/" + projectOrg + "/" + projectName + "/db",
@@ -210,7 +223,7 @@ func windowsPaths(isRoot bool) *Paths {
 			Cache:    filepath.Join(programData, projectOrg, projectName, "cache"),
 			Log:      filepath.Join(programData, projectOrg, projectName, "logs"),
 			Backup:   filepath.Join(programData, "Backups", projectOrg, projectName),
-			PID:      filepath.Join(programData, projectOrg, projectName, projectName+".pid"),
+			PID:      "",
 			SSL:      filepath.Join(programData, projectOrg, projectName, "ssl"),
 			Security: filepath.Join(programData, projectOrg, projectName, "data", "security"),
 			Database: filepath.Join(programData, projectOrg, projectName, "db"),
@@ -234,7 +247,7 @@ func windowsPaths(isRoot bool) *Paths {
 		Cache:    filepath.Join(localAppData, projectOrg, projectName, "cache"),
 		Log:      filepath.Join(localAppData, projectOrg, projectName, "logs"),
 		Backup:   filepath.Join(localAppData, "Backups", projectOrg, projectName),
-		PID:      filepath.Join(localAppData, projectOrg, projectName, projectName+".pid"),
+		PID:      "",
 		SSL:      filepath.Join(appData, projectOrg, projectName, "ssl"),
 		Security: filepath.Join(localAppData, projectOrg, projectName, "security"),
 		Database: filepath.Join(localAppData, projectOrg, projectName, "db"),

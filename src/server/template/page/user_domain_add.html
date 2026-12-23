@@ -1,0 +1,19 @@
+{{define "content"}}
+<div class="container container-sm">
+    <header class="page-header"><h1 class="page-title">{{t "domains.add_title"}}</h1><p>{{t "domains.add_description"}}</p></header>
+    {{if eq .Error "limit"}}<p role="alert">{{t "domains.error.limit"}}</p>{{end}}
+    {{if eq .Error "unavailable"}}<p role="alert">{{t "domains.error.unavailable"}}</p>{{end}}
+    {{if eq .Error "invalid"}}<p role="alert">{{t "domains.error.invalid"}}</p>{{end}}
+    {{if eq .Error "unsafe"}}<p role="alert">{{t "domains.error.unsafe"}}</p>{{end}}
+    <section class="section-card" aria-labelledby="domain-form-heading">
+      <h2 id="domain-form-heading">{{t "domains.form_heading"}}</h2>
+      <form method="post" action="/users/domains/add">
+        <label for="domain">{{t "domains.name"}}</label>
+        <input class="input long-string" id="domain" name="domain" type="text" autocomplete="off" autocapitalize="none" spellcheck="false" maxlength="255" required aria-describedby="domain-help">
+        <p id="domain-help">{{t "domains.name_help"}}</p>
+        <button class="btn" type="submit">{{t "domains.add"}}</button>
+        <a class="btn btn-secondary" href="/users/domains">{{t "domains.cancel"}}</a>
+      </form>
+    </section>
+</div>
+{{end}}

@@ -83,6 +83,20 @@ func TestWritePIDFile_Success(t *testing.T) {
 	}
 }
 
+func TestWritePIDFile_UsesRequestedMode(t *testing.T) {
+	pidPath := filepath.Join(t.TempDir(), "server.pid")
+	if err := WritePIDFile(pidPath, 0600); err != nil {
+		t.Fatalf("WritePIDFile: %v", err)
+	}
+	info, err := os.Stat(pidPath)
+	if err != nil {
+		t.Fatalf("Stat: %v", err)
+	}
+	if got := info.Mode().Perm(); got != 0600 {
+		t.Errorf("PID file mode = %04o, want 0600", got)
+	}
+}
+
 func TestWritePIDFile_CreatesDirectory(t *testing.T) {
 	base := t.TempDir()
 	pidPath := filepath.Join(base, "nested", "dir", "server.pid")
@@ -132,7 +146,14 @@ func TestCheckPIDFile_UnreadableFile(t *testing.T) {
 	if err := os.Chmod(pidPath, 0000); err != nil {
 		t.Fatalf("Chmod: %v", err)
 	}
-	t.Cleanup(func() { os.Chmod(pidPath, 0644) })
+	t.Cleanup(func() {
+		if _, err := os.Stat(pidPath); os.IsNotExist(err) {
+			return
+		}
+		if err := os.Chmod(pidPath, 0644); err != nil {
+			t.Errorf("restore PID file permissions: %v", err)
+		}
+	})
 
 	running, pid, err := CheckPIDFile(pidPath)
 	// On Linux running as root this may succeed; as non-root it should error

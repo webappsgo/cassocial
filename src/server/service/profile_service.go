@@ -10,8 +10,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/casapps/cassocial/src/server/store"
-	"github.com/casapps/cassocial/src/server/model"
+	"github.com/webappsgo/cassocial/src/server/model"
+	"github.com/webappsgo/cassocial/src/server/store"
 )
 
 var (
@@ -89,12 +89,12 @@ func (s *ProfileService) Create(userID string, profile *model.Profile) error {
 	query := `
 		INSERT INTO profiles (
 			id, user_id, slug, display_name, bio, avatar_url, header_image_url,
-			theme_id, custom_css, show_usernames, is_public, password_protected,
-			protection_password, custom_domain, domain_verified, analytics_enabled,
+			theme_id, custom_css, show_usernames, is_public,
+			custom_domain, domain_verified, analytics_enabled,
 			meta_title, meta_description, og_image_url, view_count, qr_code_enabled,
 			created_at, updated_at
 		) VALUES (
-			?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+			?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
 		)
 	`
 
@@ -102,8 +102,7 @@ func (s *ProfileService) Create(userID string, profile *model.Profile) error {
 	_, err = s.db.ExecR(query,
 		profile.ID, profile.UserID, profile.Slug, profile.DisplayName, profile.Bio,
 		profile.AvatarURL, profile.HeaderImageURL, profile.ThemeID, profile.CustomCSS,
-		profile.ShowUsernames, profile.IsPublic, profile.PasswordProtected,
-		profile.ProtectionPassword, profile.CustomDomain, profile.DomainVerified,
+		profile.ShowUsernames, profile.IsPublic, profile.CustomDomain, profile.DomainVerified,
 		profile.AnalyticsEnabled, profile.MetaTitle, profile.MetaDescription,
 		profile.OgImageURL, profile.ViewCount, profile.QRCodeEnabled,
 		s.db.BindTime(profile.CreatedAt), s.db.BindTime(profile.UpdatedAt),
@@ -118,14 +117,14 @@ func (s *ProfileService) Create(userID string, profile *model.Profile) error {
 
 // GetByID retrieves a profile by ID
 func (s *ProfileService) GetByID(id string) (*model.Profile, error) {
-	query := `SELECT * FROM profiles WHERE id = ?`
+	query := `SELECT id, user_id, slug, COALESCE(display_name, ''), COALESCE(bio, ''), COALESCE(avatar_url, ''), COALESCE(header_image_url, ''), COALESCE(theme_id, ''), COALESCE(custom_css, ''), show_usernames, is_public, COALESCE(custom_domain, ''), domain_verified, analytics_enabled, COALESCE(meta_title, ''), COALESCE(meta_description, ''), COALESCE(og_image_url, ''), view_count, qr_code_enabled, created_at, updated_at FROM profiles WHERE id = ?`
 
 	var profile model.Profile
 	err := s.db.QueryRowR(query, id).Scan(
 		&profile.ID, &profile.UserID, &profile.Slug, &profile.DisplayName,
 		&profile.Bio, &profile.AvatarURL, &profile.HeaderImageURL, &profile.ThemeID,
 		&profile.CustomCSS, &profile.ShowUsernames, &profile.IsPublic,
-		&profile.PasswordProtected, &profile.ProtectionPassword, &profile.CustomDomain,
+		&profile.CustomDomain,
 		&profile.DomainVerified, &profile.AnalyticsEnabled, &profile.MetaTitle,
 		&profile.MetaDescription, &profile.OgImageURL, &profile.ViewCount,
 		&profile.QRCodeEnabled, &profile.CreatedAt, &profile.UpdatedAt,
@@ -143,14 +142,14 @@ func (s *ProfileService) GetByID(id string) (*model.Profile, error) {
 
 // GetBySlug retrieves a profile by slug
 func (s *ProfileService) GetBySlug(slug string) (*model.Profile, error) {
-	query := `SELECT * FROM profiles WHERE slug = ?`
+	query := `SELECT id, user_id, slug, COALESCE(display_name, ''), COALESCE(bio, ''), COALESCE(avatar_url, ''), COALESCE(header_image_url, ''), COALESCE(theme_id, ''), COALESCE(custom_css, ''), show_usernames, is_public, COALESCE(custom_domain, ''), domain_verified, analytics_enabled, COALESCE(meta_title, ''), COALESCE(meta_description, ''), COALESCE(og_image_url, ''), view_count, qr_code_enabled, created_at, updated_at FROM profiles WHERE slug = ?`
 
 	var profile model.Profile
 	err := s.db.QueryRowR(query, slug).Scan(
 		&profile.ID, &profile.UserID, &profile.Slug, &profile.DisplayName,
 		&profile.Bio, &profile.AvatarURL, &profile.HeaderImageURL, &profile.ThemeID,
 		&profile.CustomCSS, &profile.ShowUsernames, &profile.IsPublic,
-		&profile.PasswordProtected, &profile.ProtectionPassword, &profile.CustomDomain,
+		&profile.CustomDomain,
 		&profile.DomainVerified, &profile.AnalyticsEnabled, &profile.MetaTitle,
 		&profile.MetaDescription, &profile.OgImageURL, &profile.ViewCount,
 		&profile.QRCodeEnabled, &profile.CreatedAt, &profile.UpdatedAt,
@@ -168,13 +167,17 @@ func (s *ProfileService) GetBySlug(slug string) (*model.Profile, error) {
 
 // GetByUserID retrieves all profiles for a user
 func (s *ProfileService) GetByUserID(userID string) ([]*model.Profile, error) {
-	query := `SELECT * FROM profiles WHERE user_id = ? ORDER BY created_at DESC`
+	accountID, err := s.db.AccountIDArg("user", userID)
+	if err != nil {
+		return nil, err
+	}
+	query := `SELECT id, user_id, slug, COALESCE(display_name, ''), COALESCE(bio, ''), COALESCE(avatar_url, ''), COALESCE(header_image_url, ''), COALESCE(theme_id, ''), COALESCE(custom_css, ''), show_usernames, is_public, COALESCE(custom_domain, ''), domain_verified, analytics_enabled, COALESCE(meta_title, ''), COALESCE(meta_description, ''), COALESCE(og_image_url, ''), view_count, qr_code_enabled, created_at, updated_at FROM profiles WHERE user_id = ? ORDER BY created_at DESC`
 
-	rows, err := s.db.QueryR(query, userID)
+	rows, err := s.db.QueryR(query, accountID)
 	if err != nil {
 		return nil, fmt.Errorf("failed to query profiles: %w", err)
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 
 	var profiles []*model.Profile
 	for rows.Next() {
@@ -183,7 +186,7 @@ func (s *ProfileService) GetByUserID(userID string) ([]*model.Profile, error) {
 			&profile.ID, &profile.UserID, &profile.Slug, &profile.DisplayName,
 			&profile.Bio, &profile.AvatarURL, &profile.HeaderImageURL, &profile.ThemeID,
 			&profile.CustomCSS, &profile.ShowUsernames, &profile.IsPublic,
-			&profile.PasswordProtected, &profile.ProtectionPassword, &profile.CustomDomain,
+			&profile.CustomDomain,
 			&profile.DomainVerified, &profile.AnalyticsEnabled, &profile.MetaTitle,
 			&profile.MetaDescription, &profile.OgImageURL, &profile.ViewCount,
 			&profile.QRCodeEnabled, &profile.CreatedAt, &profile.UpdatedAt,
@@ -226,7 +229,7 @@ func (s *ProfileService) Update(profile *model.Profile) error {
 		UPDATE profiles SET
 			slug = ?, display_name = ?, bio = ?, avatar_url = ?, header_image_url = ?,
 			theme_id = ?, custom_css = ?, show_usernames = ?, is_public = ?,
-			password_protected = ?, protection_password = ?, custom_domain = ?,
+			custom_domain = ?,
 			domain_verified = ?, analytics_enabled = ?, meta_title = ?,
 			meta_description = ?, og_image_url = ?, qr_code_enabled = ?, updated_at = ?
 		WHERE id = ?
@@ -235,8 +238,7 @@ func (s *ProfileService) Update(profile *model.Profile) error {
 	_, err = s.db.ExecR(query,
 		profile.Slug, profile.DisplayName, profile.Bio, profile.AvatarURL,
 		profile.HeaderImageURL, profile.ThemeID, profile.CustomCSS,
-		profile.ShowUsernames, profile.IsPublic, profile.PasswordProtected,
-		profile.ProtectionPassword, profile.CustomDomain, profile.DomainVerified,
+		profile.ShowUsernames, profile.IsPublic, profile.CustomDomain, profile.DomainVerified,
 		profile.AnalyticsEnabled, profile.MetaTitle, profile.MetaDescription,
 		profile.OgImageURL, profile.QRCodeEnabled, s.db.BindTime(profile.UpdatedAt), profile.ID,
 	)
@@ -325,10 +327,14 @@ func (s *ProfileService) SlugExists(slug string) (bool, error) {
 
 // CountByUserID counts the number of profiles for a user
 func (s *ProfileService) CountByUserID(userID string) (int, error) {
+	accountID, err := s.db.AccountIDArg("user", userID)
+	if err != nil {
+		return 0, err
+	}
 	query := `SELECT COUNT(*) FROM profiles WHERE user_id = ?`
 
 	var count int
-	err := s.db.QueryRowR(query, userID).Scan(&count)
+	err = s.db.QueryRowR(query, accountID).Scan(&count)
 	if err != nil {
 		return 0, fmt.Errorf("failed to count profiles: %w", err)
 	}
@@ -359,7 +365,7 @@ func (s *ProfileService) VerifyDomain(profileID, domain string) error {
 
 // GetQRCodeSettings retrieves QR code settings for a profile
 func (s *ProfileService) GetQRCodeSettings(profileID string) (*model.QRCodeSettings, error) {
-	query := `SELECT * FROM qr_code_settings WHERE profile_id = ?`
+	query := `SELECT profile_id, size, error_correction, style, dark_color, light_color, logo_enabled, logo_size, format, updated_at FROM qr_code_settings WHERE profile_id = ?`
 
 	var settings model.QRCodeSettings
 	err := s.db.QueryRowR(query, profileID).Scan(

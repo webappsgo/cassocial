@@ -2,13 +2,16 @@ package server
 
 import (
 	"testing"
+	"time"
+
+	"github.com/webappsgo/cassocial/src/server/store"
 )
 
 // TestRequestPasswordReset_UnknownEmail verifies that an unknown email returns no error
 // and no token (security: don't reveal whether email exists).
 func TestRequestPasswordReset_UnknownEmail(t *testing.T) {
 	a := newTestAuth(t)
-	token, err := a.RequestPasswordReset("nobody@example.com")
+	token, err := a.RequestPasswordReset("nobody@cassocial.invalid")
 	if err != nil {
 		t.Fatalf("RequestPasswordReset unknown email: %v", err)
 	}
@@ -19,14 +22,35 @@ func TestRequestPasswordReset_UnknownEmail(t *testing.T) {
 
 func TestRequestPasswordReset_KnownEmail(t *testing.T) {
 	a := newTestAuth(t)
-	registerTestUser(t, a, "alice", "alice@example.com", "ValidPass1!")
+	registerTestUser(t, a, "alice", "alice@cassocial.invalid", "ValidPass1!")
 
-	token, err := a.RequestPasswordReset("alice@example.com")
+	token, err := a.RequestPasswordReset("alice@cassocial.invalid")
 	if err != nil {
 		t.Fatalf("RequestPasswordReset: %v", err)
 	}
 	if token == "" {
 		t.Error("expected non-empty token for known email")
+	}
+}
+
+func TestRequestPasswordResetStoresOnlyHashedTokenAndExpiresInOneHour(t *testing.T) {
+	a := newTestAuth(t)
+	user := registerTestUser(t, a, "reset-hash", "reset-hash@cassocial.invalid", "ValidPass1!")
+	started := time.Now()
+	token, err := a.RequestPasswordReset("reset-hash@cassocial.invalid")
+	if err != nil || token == "" {
+		t.Fatalf("RequestPasswordReset: token present=%t err=%v", token != "", err)
+	}
+	var stored string
+	var expires time.Time
+	if err := a.db.QueryRowR(`SELECT token_hash, expires_at FROM password_resets WHERE user_id = ?`, user.ID).Scan(&stored, &expires); err != nil {
+		t.Fatal(err)
+	}
+	if stored == token || stored != HashToken(token) {
+		t.Fatal("database did not store only the SHA-256 token hash")
+	}
+	if expires.Before(started.Add(59*time.Minute)) || expires.After(started.Add(61*time.Minute)) {
+		t.Fatalf("reset expiry = %s, want about one hour after %s", expires, started)
 	}
 }
 
@@ -43,9 +67,9 @@ func TestValidatePasswordResetToken_Invalid(t *testing.T) {
 
 func TestValidatePasswordResetToken_Valid(t *testing.T) {
 	a := newTestAuth(t)
-	registerTestUser(t, a, "bob", "bob@example.com", "ValidPass1!")
+	registerTestUser(t, a, "bob", "bob@cassocial.invalid", "ValidPass1!")
 
-	token, err := a.RequestPasswordReset("bob@example.com")
+	token, err := a.RequestPasswordReset("bob@cassocial.invalid")
 	if err != nil || token == "" {
 		t.Fatalf("RequestPasswordReset: err=%v token=%q", err, token)
 	}
@@ -69,9 +93,9 @@ func TestResetPassword_InvalidToken(t *testing.T) {
 
 func TestResetPassword_Success(t *testing.T) {
 	a := newTestAuth(t)
-	registerTestUser(t, a, "carol", "carol@example.com", "OldPass1!")
+	registerTestUser(t, a, "carol", "carol@cassocial.invalid", "OldPass1!")
 
-	token, err := a.RequestPasswordReset("carol@example.com")
+	token, err := a.RequestPasswordReset("carol@cassocial.invalid")
 	if err != nil || token == "" {
 		t.Fatalf("RequestPasswordReset: %v / %q", err, token)
 	}
@@ -86,9 +110,34 @@ func TestResetPassword_Success(t *testing.T) {
 	}
 }
 
+func TestResetPasswordInvalidatesExistingUserSessions(t *testing.T) {
+	a := newTestAuth(t)
+	user := registerTestUser(t, a, "reset-session", "reset-session@cassocial.invalid", "OldPass1!")
+	if err := a.db.EnsureWebSessionSchema(); err != nil {
+		t.Fatalf("EnsureWebSessionSchema: %v", err)
+	}
+	now := time.Now().UTC()
+	if err := a.db.CreateWebSession(&store.WebSession{
+		ID: "existing-user-session-row", Token: "existing-user-session", SubjectID: user.ID, SubjectType: "user", Username: user.Username,
+		Role: "user", CreatedAt: now, ExpiresAt: now.Add(time.Hour), LastActivity: now,
+	}); err != nil {
+		t.Fatalf("CreateWebSession: %v", err)
+	}
+	token, err := a.RequestPasswordReset(user.Email)
+	if err != nil || token == "" {
+		t.Fatalf("RequestPasswordReset: token present=%t err=%v", token != "", err)
+	}
+	if err := a.ResetPassword(token, "NewPass2!"); err != nil {
+		t.Fatalf("ResetPassword: %v", err)
+	}
+	if _, err := a.db.GetWebSession("existing-user-session", "user"); err == nil {
+		t.Fatal("password reset left an existing user session valid")
+	}
+}
+
 func TestChangePassword_Success(t *testing.T) {
 	a := newTestAuth(t)
-	user := registerTestUser(t, a, "dave", "dave@example.com", "OldPass1!")
+	user := registerTestUser(t, a, "dave", "dave@cassocial.invalid", "OldPass1!")
 
 	if err := a.ChangePassword(user.ID, "OldPass1!", "NewPass2!"); err != nil {
 		t.Fatalf("ChangePassword: %v", err)
@@ -97,7 +146,7 @@ func TestChangePassword_Success(t *testing.T) {
 
 func TestChangePassword_WrongCurrentPassword(t *testing.T) {
 	a := newTestAuth(t)
-	user := registerTestUser(t, a, "eve", "eve@example.com", "OldPass1!")
+	user := registerTestUser(t, a, "eve", "eve@cassocial.invalid", "OldPass1!")
 
 	err := a.ChangePassword(user.ID, "WrongPass99!", "NewPass2!")
 	if err == nil {
@@ -110,7 +159,7 @@ func TestChangePassword_WrongCurrentPassword(t *testing.T) {
 
 func TestChangePassword_SamePassword(t *testing.T) {
 	a := newTestAuth(t)
-	user := registerTestUser(t, a, "frank", "frank@example.com", "SamePass1!")
+	user := registerTestUser(t, a, "frank", "frank@cassocial.invalid", "SamePass1!")
 
 	err := a.ChangePassword(user.ID, "SamePass1!", "SamePass1!")
 	if err == nil {
@@ -120,7 +169,7 @@ func TestChangePassword_SamePassword(t *testing.T) {
 
 func TestGenerateEmailVerificationToken(t *testing.T) {
 	a := newTestAuth(t)
-	user := registerTestUser(t, a, "grace", "grace@example.com", "ValidPass1!")
+	user := registerTestUser(t, a, "grace", "grace@cassocial.invalid", "ValidPass1!")
 
 	token, err := a.GenerateEmailVerificationToken(user.ID)
 	if err != nil {
@@ -152,21 +201,33 @@ func TestVerifyEmail_InvalidToken(t *testing.T) {
 
 func TestVerifyEmail_Success(t *testing.T) {
 	a := newTestAuth(t)
-	user := registerTestUser(t, a, "hank", "hank@example.com", "ValidPass1!")
+	user := registerTestUser(t, a, "hank", "hank@cassocial.invalid", "ValidPass1!")
 
 	token, err := a.GenerateEmailVerificationToken(user.ID)
 	if err != nil {
 		t.Fatalf("GenerateEmailVerificationToken: %v", err)
 	}
+	valid, err := a.EmailVerificationTokenValid(token)
+	if err != nil || !valid {
+		t.Fatalf("EmailVerificationTokenValid before consume = (%v, %v), want (true, nil)", valid, err)
+	}
+	valid, err = a.EmailVerificationTokenValid(token)
+	if err != nil || !valid {
+		t.Fatalf("read-only validation consumed token: (%v, %v)", valid, err)
+	}
 
 	if err := a.VerifyEmail(token); err != nil {
 		t.Fatalf("VerifyEmail: %v", err)
+	}
+	valid, err = a.EmailVerificationTokenValid(token)
+	if err != nil || valid {
+		t.Fatalf("EmailVerificationTokenValid after consume = (%v, %v), want (false, nil)", valid, err)
 	}
 }
 
 func TestResendVerificationEmail_UnknownEmail(t *testing.T) {
 	a := newTestAuth(t)
-	token, err := a.ResendVerificationEmail("nobody@example.com")
+	token, err := a.ResendVerificationEmail("nobody@cassocial.invalid")
 	if err != nil {
 		t.Fatalf("ResendVerificationEmail unknown: %v", err)
 	}
@@ -177,13 +238,15 @@ func TestResendVerificationEmail_UnknownEmail(t *testing.T) {
 
 func TestResendVerificationEmail_AlreadyVerified(t *testing.T) {
 	a := newTestAuth(t)
-	user := registerTestUser(t, a, "iris", "iris@example.com", "ValidPass1!")
+	user := registerTestUser(t, a, "iris", "iris@cassocial.invalid", "ValidPass1!")
 
 	// Verify first
 	tok, _ := a.GenerateEmailVerificationToken(user.ID)
-	a.VerifyEmail(tok)
+	if err := a.VerifyEmail(tok); err != nil {
+		t.Fatalf("VerifyEmail: %v", err)
+	}
 
-	_, err := a.ResendVerificationEmail("iris@example.com")
+	_, err := a.ResendVerificationEmail("iris@cassocial.invalid")
 	if err == nil {
 		t.Error("ResendVerificationEmail should error for already-verified email")
 	}
@@ -191,10 +254,10 @@ func TestResendVerificationEmail_AlreadyVerified(t *testing.T) {
 
 func TestInvalidateAllPasswordResetTokens(t *testing.T) {
 	a := newTestAuth(t)
-	user := registerTestUser(t, a, "jack", "jack@example.com", "ValidPass1!")
+	user := registerTestUser(t, a, "jack", "jack@cassocial.invalid", "ValidPass1!")
 
 	// Create a token first
-	token, _ := a.RequestPasswordReset("jack@example.com")
+	token, _ := a.RequestPasswordReset("jack@cassocial.invalid")
 	if token == "" {
 		t.Skip("no token generated, skipping invalidation test")
 	}
@@ -264,7 +327,7 @@ func TestCheckPasswordStrength_MaxScore(t *testing.T) {
 
 func TestForcePasswordChange(t *testing.T) {
 	a := newTestAuth(t)
-	user := registerTestUser(t, a, "forcepass", "forcepass@example.com", "ValidPass1")
+	user := registerTestUser(t, a, "forcepass", "forcepass@cassocial.invalid", "ValidPass1")
 	if err := a.ForcePasswordChange(user.ID); err != nil {
 		t.Errorf("ForcePasswordChange returned unexpected error: %v", err)
 	}
@@ -321,19 +384,16 @@ func TestGenerateRandomToken_Unique(t *testing.T) {
 
 func TestValidatePasswordResetToken_Expired(t *testing.T) {
 	a := newTestAuth(t)
-	user := registerTestUser(t, a, "expuser", "expuser@example.com", "ValidPass1!")
+	registerTestUser(t, a, "expuser", "expuser@cassocial.invalid", "ValidPass1!")
 
 	// Create a token
-	token, err := a.RequestPasswordReset("expuser@example.com")
+	token, err := a.RequestPasswordReset("expuser@cassocial.invalid")
 	if err != nil || token == "" {
 		t.Fatalf("RequestPasswordReset: err=%v token=%q", err, token)
 	}
 
 	// Manually expire the token in the database
-	_, err = a.db.Exec(
-		`UPDATE users SET password_reset_expires = ? WHERE id = ?`,
-		"2000-01-01T00:00:00Z", user.ID,
-	)
+	_, err = a.db.ExecR(`UPDATE password_resets SET expires_at = ? WHERE token_hash = ?`, a.db.BindTime(time.Date(2000, 1, 1, 0, 0, 0, 0, time.UTC)), HashToken(token))
 	if err != nil {
 		t.Fatalf("expiring token: %v", err)
 	}
@@ -349,9 +409,9 @@ func TestValidatePasswordResetToken_Expired(t *testing.T) {
 
 func TestResetPassword_WeakPassword(t *testing.T) {
 	a := newTestAuth(t)
-	registerTestUser(t, a, "weakpw", "weakpw@example.com", "ValidPass1!")
+	registerTestUser(t, a, "weakpw", "weakpw@cassocial.invalid", "ValidPass1!")
 
-	token, err := a.RequestPasswordReset("weakpw@example.com")
+	token, err := a.RequestPasswordReset("weakpw@cassocial.invalid")
 	if err != nil || token == "" {
 		t.Fatalf("RequestPasswordReset: %v / %q", err, token)
 	}
@@ -373,18 +433,15 @@ func TestChangePassword_UnknownUser(t *testing.T) {
 
 func TestVerifyEmail_Expired(t *testing.T) {
 	a := newTestAuth(t)
-	user := registerTestUser(t, a, "expmail", "expmail@example.com", "ValidPass1!")
+	user := registerTestUser(t, a, "expmail", "expmail@cassocial.invalid", "ValidPass1!")
 
 	tok, err := a.GenerateEmailVerificationToken(user.ID)
 	if err != nil || tok == "" {
 		t.Fatalf("GenerateEmailVerificationToken: %v / %q", err, tok)
 	}
 
-	// Manually expire the token in the email_verification_tokens table.
-	_, err = a.db.Exec(
-		`UPDATE email_verification_tokens SET expires_at = ? WHERE user_id = ?`,
-		"2000-01-01T00:00:00Z", user.ID,
-	)
+	// Manually expire the canonical token row.
+	_, err = a.db.ExecR(`UPDATE email_verifications SET expires_at = ? WHERE token_hash = ?`, a.db.BindTime(time.Date(2000, 1, 1, 0, 0, 0, 0, time.UTC)), HashToken(tok))
 	if err != nil {
 		t.Fatalf("expiring token: %v", err)
 	}
@@ -401,11 +458,13 @@ func TestVerifyEmail_Expired(t *testing.T) {
 func TestResendVerificationEmail_DBError(t *testing.T) {
 	a := newTestAuth(t)
 	// User exists but is already verified — tests the "already verified" branch
-	user := registerTestUser(t, a, "reverify", "reverify@example.com", "ValidPass1!")
+	user := registerTestUser(t, a, "reverify", "reverify@cassocial.invalid", "ValidPass1!")
 	tok, _ := a.GenerateEmailVerificationToken(user.ID)
-	a.VerifyEmail(tok)
+	if err := a.VerifyEmail(tok); err != nil {
+		t.Fatalf("VerifyEmail: %v", err)
+	}
 
-	_, err := a.ResendVerificationEmail("reverify@example.com")
+	_, err := a.ResendVerificationEmail("reverify@cassocial.invalid")
 	if err == nil {
 		t.Error("ResendVerificationEmail should error when email already verified")
 	}
@@ -415,7 +474,7 @@ func TestResendVerificationEmail_DBError(t *testing.T) {
 func TestRequestPasswordReset_DBError(t *testing.T) {
 	a := newTestAuthWithClosedDB(t)
 	// With closed DB, GetUserByEmail returns a DB error (not ErrUserNotFound).
-	_, err := a.RequestPasswordReset("anyone@example.com")
+	_, err := a.RequestPasswordReset("anyone@cassocial.invalid")
 	if err == nil {
 		t.Error("RequestPasswordReset should error when DB is closed")
 	}
@@ -424,10 +483,12 @@ func TestRequestPasswordReset_DBError(t *testing.T) {
 // TestRequestPasswordReset_ExecError covers the Exec failure in RequestPasswordReset.
 func TestRequestPasswordReset_ExecError(t *testing.T) {
 	a := newTestAuth(t)
-	registerTestUser(t, a, "pwreset2", "pwreset2@example.com", "ValidPass1!")
+	registerTestUser(t, a, "pwreset2", "pwreset2@cassocial.invalid", "ValidPass1!")
 	// Close DB after registering so the UPDATE Exec fails.
-	a.db.Close()
-	_, err := a.RequestPasswordReset("pwreset2@example.com")
+	if err := a.db.Close(); err != nil {
+		t.Fatalf("close DB: %v", err)
+	}
+	_, err := a.RequestPasswordReset("pwreset2@cassocial.invalid")
 	if err == nil {
 		t.Error("RequestPasswordReset should error when DB Exec fails")
 	}
@@ -445,15 +506,17 @@ func TestValidatePasswordResetToken_DBError(t *testing.T) {
 // TestResetPassword_ExecError covers the UPDATE Exec error in ResetPassword.
 func TestResetPassword_ExecError(t *testing.T) {
 	a := newTestAuth(t)
-	registerTestUser(t, a, "execreset", "execreset@example.com", "ValidPass1!")
+	registerTestUser(t, a, "execreset", "execreset@cassocial.invalid", "ValidPass1!")
 
-	token, err := a.RequestPasswordReset("execreset@example.com")
+	token, err := a.RequestPasswordReset("execreset@cassocial.invalid")
 	if err != nil || token == "" {
 		t.Fatalf("RequestPasswordReset: %v / %q", err, token)
 	}
 
 	// Close DB so the UPDATE fails.
-	a.db.Close()
+	if err := a.db.Close(); err != nil {
+		t.Fatalf("close DB: %v", err)
+	}
 
 	err = a.ResetPassword(token, "NewPass1!")
 	if err == nil {
@@ -464,7 +527,7 @@ func TestResetPassword_ExecError(t *testing.T) {
 // TestChangePassword_ValidateError covers the ValidatePassword error branch in ChangePassword.
 func TestChangePassword_ValidateError(t *testing.T) {
 	a := newTestAuth(t)
-	user := registerTestUser(t, a, "changeval", "changeval@example.com", "OldPass1!")
+	user := registerTestUser(t, a, "changeval", "changeval@cassocial.invalid", "OldPass1!")
 
 	// "abc" is too short and will fail ValidatePassword.
 	err := a.ChangePassword(user.ID, "OldPass1!", "abc")
@@ -476,10 +539,10 @@ func TestChangePassword_ValidateError(t *testing.T) {
 // TestChangePassword_ExecError covers the UPDATE Exec error in ChangePassword.
 func TestChangePassword_ExecError(t *testing.T) {
 	a := newTestAuth(t)
-	user := registerTestUser(t, a, "changeexec", "changeexec@example.com", "OldPass1!")
+	user := registerTestUser(t, a, "changeexec", "changeexec@cassocial.invalid", "OldPass1!")
 
 	// Close DB so the UPDATE fails.
-	a.db.Close()
+	_ = a.db.Close()
 
 	err := a.ChangePassword(user.ID, "OldPass1!", "NewPass1!")
 	if err == nil {
@@ -490,10 +553,10 @@ func TestChangePassword_ExecError(t *testing.T) {
 // TestGenerateEmailVerificationToken_ExecError covers the Exec error branch.
 func TestGenerateEmailVerificationToken_ExecError(t *testing.T) {
 	a := newTestAuth(t)
-	user := registerTestUser(t, a, "evtexec", "evtexec@example.com", "ValidPass1!")
+	user := registerTestUser(t, a, "evtexec", "evtexec@cassocial.invalid", "ValidPass1!")
 
 	// Close DB so the UPDATE fails.
-	a.db.Close()
+	_ = a.db.Close()
 
 	_, err := a.GenerateEmailVerificationToken(user.ID)
 	if err == nil {
@@ -513,7 +576,7 @@ func TestVerifyEmail_DBError(t *testing.T) {
 // TestVerifyEmail_UpdateError covers the UPDATE Exec error in VerifyEmail.
 func TestVerifyEmail_UpdateError(t *testing.T) {
 	a := newTestAuth(t)
-	user := registerTestUser(t, a, "verifyupdate", "verifyupdate@example.com", "ValidPass1!")
+	user := registerTestUser(t, a, "verifyupdate", "verifyupdate@cassocial.invalid", "ValidPass1!")
 
 	tok, err := a.GenerateEmailVerificationToken(user.ID)
 	if err != nil || tok == "" {
@@ -523,7 +586,7 @@ func TestVerifyEmail_UpdateError(t *testing.T) {
 	// Close DB so the UPDATE fails (after the SELECT succeeds via closed DB — won't work).
 	// Instead, just verify behavior on a partial DB error: close after token is generated,
 	// then call VerifyEmail which will fail on QueryRow.
-	a.db.Close()
+	_ = a.db.Close()
 
 	err = a.VerifyEmail(tok)
 	if err == nil {
@@ -534,9 +597,10 @@ func TestVerifyEmail_UpdateError(t *testing.T) {
 // TestResendVerificationEmail_Success covers the happy path where a new verification token is issued.
 func TestResendVerificationEmail_Success(t *testing.T) {
 	a := newTestAuth(t)
-	registerTestUser(t, a, "resendok", "resendok@example.com", "ValidPass1!")
+	a.SetEmailVerificationRequired(true)
+	registerTestUser(t, a, "resendok", "resendok@cassocial.invalid", "ValidPass1!")
 	// User is registered but NOT verified — ResendVerificationEmail should return a token.
-	token, err := a.ResendVerificationEmail("resendok@example.com")
+	token, err := a.ResendVerificationEmail("resendok@cassocial.invalid")
 	if err != nil {
 		t.Fatalf("ResendVerificationEmail: %v", err)
 	}
@@ -548,7 +612,7 @@ func TestResendVerificationEmail_Success(t *testing.T) {
 // TestResendVerificationEmail_GetUserError covers the GetUserByEmail non-ErrNotFound error.
 func TestResendVerificationEmail_GetUserError(t *testing.T) {
 	a := newTestAuthWithClosedDB(t)
-	_, err := a.ResendVerificationEmail("anyone@example.com")
+	_, err := a.ResendVerificationEmail("anyone@cassocial.invalid")
 	if err == nil {
 		t.Error("ResendVerificationEmail should error when DB is closed")
 	}
@@ -603,9 +667,9 @@ func TestCheckPasswordStrength_Score2(t *testing.T) {
 // TestRequestPasswordReset_PostgresBranch exercises the postgres UPDATE branch.
 func TestRequestPasswordReset_PostgresBranch(t *testing.T) {
 	a := newTestAuth(t)
-	registerTestUser(t, a, "pgpwreset", "pgpwreset@example.com", "ValidPass1!")
+	registerTestUser(t, a, "pgpwreset", "pgpwreset@cassocial.invalid", "ValidPass1!")
 	a.db.Driver = "postgres"
-	token, err := a.RequestPasswordReset("pgpwreset@example.com")
+	token, err := a.RequestPasswordReset("pgpwreset@cassocial.invalid")
 	if err != nil {
 		t.Fatalf("RequestPasswordReset postgres branch: %v", err)
 	}
@@ -617,9 +681,9 @@ func TestRequestPasswordReset_PostgresBranch(t *testing.T) {
 // TestValidatePasswordResetToken_PostgresBranch exercises the postgres SELECT branch.
 func TestValidatePasswordResetToken_PostgresBranch(t *testing.T) {
 	a := newTestAuth(t)
-	registerTestUser(t, a, "pgvaltok", "pgvaltok@example.com", "ValidPass1!")
+	registerTestUser(t, a, "pgvaltok", "pgvaltok@cassocial.invalid", "ValidPass1!")
 	// Get a token with SQLite driver, then validate with postgres driver.
-	token, _ := a.RequestPasswordReset("pgvaltok@example.com")
+	token, _ := a.RequestPasswordReset("pgvaltok@cassocial.invalid")
 	a.db.Driver = "postgres"
 	// SQLite accepts $1 — should succeed.
 	_, err := a.ValidatePasswordResetToken(token)
@@ -631,8 +695,8 @@ func TestValidatePasswordResetToken_PostgresBranch(t *testing.T) {
 // TestResetPassword_PostgresBranch exercises the postgres UPDATE branch in ResetPassword.
 func TestResetPassword_PostgresBranch(t *testing.T) {
 	a := newTestAuth(t)
-	registerTestUser(t, a, "pgreset", "pgreset@example.com", "ValidPass1!")
-	token, err := a.RequestPasswordReset("pgreset@example.com")
+	registerTestUser(t, a, "pgreset", "pgreset@cassocial.invalid", "ValidPass1!")
+	token, err := a.RequestPasswordReset("pgreset@cassocial.invalid")
 	if err != nil || token == "" {
 		t.Fatalf("RequestPasswordReset: %v / %q", err, token)
 	}
@@ -646,7 +710,7 @@ func TestResetPassword_PostgresBranch(t *testing.T) {
 // TestChangePassword_PostgresBranch exercises the postgres UPDATE branch in ChangePassword.
 func TestChangePassword_PostgresBranch(t *testing.T) {
 	a := newTestAuth(t)
-	user := registerTestUser(t, a, "pgchange", "pgchange@example.com", "OldPass1!")
+	user := registerTestUser(t, a, "pgchange", "pgchange@cassocial.invalid", "OldPass1!")
 	a.db.Driver = "postgres"
 	if err := a.ChangePassword(user.ID, "OldPass1!", "NewPass1!"); err != nil {
 		t.Fatalf("ChangePassword postgres branch: %v", err)
@@ -656,7 +720,7 @@ func TestChangePassword_PostgresBranch(t *testing.T) {
 // TestInvalidateAllPasswordResetTokens_PostgresBranch exercises the postgres UPDATE branch.
 func TestInvalidateAllPasswordResetTokens_PostgresBranch(t *testing.T) {
 	a := newTestAuth(t)
-	user := registerTestUser(t, a, "pginvalidate", "pginvalidate@example.com", "ValidPass1!")
+	user := registerTestUser(t, a, "pginvalidate", "pginvalidate@cassocial.invalid", "ValidPass1!")
 	a.db.Driver = "postgres"
 	if err := a.InvalidateAllPasswordResetTokens(user.ID); err != nil {
 		t.Fatalf("InvalidateAllPasswordResetTokens postgres branch: %v", err)
@@ -666,7 +730,7 @@ func TestInvalidateAllPasswordResetTokens_PostgresBranch(t *testing.T) {
 // TestVerifyEmail_PostgresBranch exercises the postgres SELECT branch in VerifyEmail.
 func TestVerifyEmail_PostgresBranch(t *testing.T) {
 	a := newTestAuth(t)
-	user := registerTestUser(t, a, "pgverify", "pgverify@example.com", "ValidPass1!")
+	user := registerTestUser(t, a, "pgverify", "pgverify@cassocial.invalid", "ValidPass1!")
 	tok, err := a.GenerateEmailVerificationToken(user.ID)
 	if err != nil || tok == "" {
 		t.Fatalf("GenerateEmailVerificationToken: %v / %q", err, tok)
@@ -680,7 +744,7 @@ func TestVerifyEmail_PostgresBranch(t *testing.T) {
 // TestGenerateEmailVerificationToken_PostgresBranch exercises the postgres UPDATE branch.
 func TestGenerateEmailVerificationToken_PostgresBranch(t *testing.T) {
 	a := newTestAuth(t)
-	user := registerTestUser(t, a, "pgevt", "pgevt@example.com", "ValidPass1!")
+	user := registerTestUser(t, a, "pgevt", "pgevt@cassocial.invalid", "ValidPass1!")
 	a.db.Driver = "postgres"
 	_, err := a.GenerateEmailVerificationToken(user.ID)
 	if err != nil {

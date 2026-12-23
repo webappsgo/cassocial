@@ -2,20 +2,30 @@ package handler
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
 
-	"github.com/casapps/cassocial/src/server"
-	"github.com/casapps/cassocial/src/server/model"
-	"github.com/casapps/cassocial/src/server/store"
-	smtpservice "github.com/casapps/cassocial/src/service"
+	"github.com/webappsgo/cassocial/src/config"
+	"github.com/webappsgo/cassocial/src/server"
+	"github.com/webappsgo/cassocial/src/server/model"
+	"github.com/webappsgo/cassocial/src/server/store"
+	smtpservice "github.com/webappsgo/cassocial/src/service"
 )
 
 // AdminHandlers handles admin-related HTTP requests
 type AdminHandlers struct {
-	db   *store.DB
-	auth *Auth
+	db           *store.DB
+	auth         *Auth
+	cfg          *config.Config
+	mailerSetter func(*smtpservice.Mailer)
+}
+
+func (h *AdminHandlers) SetSMTPRuntime(cfg *config.Config, setter func(*smtpservice.Mailer)) {
+	h.cfg = cfg
+	h.mailerSetter = setter
 }
 
 // NewAdminHandlers creates a new AdminHandlers instance
@@ -24,6 +34,84 @@ func NewAdminHandlers(db *store.DB, authService *Auth) *AdminHandlers {
 		db:   db,
 		auth: authService,
 	}
+}
+
+// UpdateUserForm changes a Regular User's status from the browser admin panel.
+// Server Admin records live in a separate table and are never changed here.
+func (h *AdminHandlers) UpdateUserForm(w http.ResponseWriter, r *http.Request) {
+	if err := r.ParseForm(); err != nil {
+		http.Error(w, "Invalid form", http.StatusBadRequest)
+		return
+	}
+	id := r.PathValue("id")
+	accountID, err := h.db.AccountIDArg("user", id)
+	if err != nil {
+		status := http.StatusInternalServerError
+		if errors.Is(err, store.ErrInvalidAccountID) {
+			status = http.StatusNotFound
+		}
+		http.Error(w, http.StatusText(status), status)
+		return
+	}
+	status := r.FormValue("status")
+	if id == "" || (status != "active" && status != "suspended" && status != "pending") {
+		http.Error(w, "Invalid user status", http.StatusBadRequest)
+		return
+	}
+	query := "UPDATE users SET status = ?, updated_at = ? WHERE id = ?"
+	if h.db.Driver == "postgres" {
+		query = "UPDATE users SET status = $1, updated_at = $2 WHERE id = $3"
+	}
+	result, err := h.db.ExecR(query, status, h.db.BindTime(time.Now()), accountID)
+	if err != nil {
+		http.Error(w, "Could not update user", http.StatusInternalServerError)
+		return
+	}
+	if n, err := result.RowsAffected(); err == nil && n == 0 {
+		http.NotFound(w, r)
+		return
+	}
+	http.Redirect(w, r, "/server/"+routeSegmentFromRequest(r)+"/users?saved=1", http.StatusSeeOther)
+}
+
+// DeleteUserForm removes a Regular User through a standard browser form.
+func (h *AdminHandlers) DeleteUserForm(w http.ResponseWriter, r *http.Request) {
+	if err := r.ParseForm(); err != nil {
+		http.Error(w, "Invalid form", http.StatusBadRequest)
+		return
+	}
+	id := r.PathValue("id")
+	accountID, err := h.db.AccountIDArg("user", id)
+	if err != nil {
+		status := http.StatusInternalServerError
+		if errors.Is(err, store.ErrInvalidAccountID) {
+			status = http.StatusNotFound
+		}
+		http.Error(w, http.StatusText(status), status)
+		return
+	}
+	query := "DELETE FROM users WHERE id = ?"
+	if h.db.Driver == "postgres" {
+		query = "DELETE FROM users WHERE id = $1"
+	}
+	result, err := h.db.ExecR(query, accountID)
+	if err != nil {
+		http.Error(w, "Could not delete user", http.StatusInternalServerError)
+		return
+	}
+	if n, err := result.RowsAffected(); err == nil && n == 0 {
+		http.NotFound(w, r)
+		return
+	}
+	http.Redirect(w, r, "/server/"+routeSegmentFromRequest(r)+"/users?deleted=1", http.StatusSeeOther)
+}
+
+func routeSegmentFromRequest(r *http.Request) string {
+	parts := strings.Split(strings.Trim(r.URL.Path, "/"), "/")
+	if len(parts) > 1 && parts[0] == "server" {
+		return parts[1]
+	}
+	return "administration"
 }
 
 // UpdateUserRequest represents a user update request
@@ -36,7 +124,7 @@ type UpdateUserRequest struct {
 // GET /api/admin/users
 func (h *AdminHandlers) ListUsers(w http.ResponseWriter, r *http.Request) {
 	query := `SELECT id, username, email, role, status, created_at, updated_at,
-			  last_login, email_verified, two_factor_enabled
+			  last_login, email_verified
 			  FROM users ORDER BY created_at DESC`
 
 	rows, err := h.db.QueryR(query)
@@ -44,17 +132,27 @@ func (h *AdminHandlers) ListUsers(w http.ResponseWriter, r *http.Request) {
 		respondError(w, http.StatusInternalServerError, "failed to fetch users")
 		return
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 
-	users := []model.User{}
+	users := []map[string]any{}
 	for rows.Next() {
 		var u model.User
 		err := rows.Scan(&u.ID, &u.Username, &u.Email, &u.Role, &u.Status, &u.CreatedAt,
-			&u.UpdatedAt, &u.LastLogin, &u.EmailVerified, &u.TwoFactorEnabled)
+			&u.UpdatedAt, &u.LastLogin, &u.EmailVerified)
 		if err != nil {
 			continue
 		}
-		users = append(users, u)
+		u.TwoFactorEnabled, err = h.db.HasActiveMFA("user", u.ID)
+		if err != nil {
+			continue
+		}
+		u.Email = maskModerationEmail(u.Email)
+		response, err := userJSON(h.db, &u)
+		if err != nil {
+			respondError(w, http.StatusInternalServerError, "failed to encode user ID")
+			return
+		}
+		users = append(users, response)
 	}
 
 	respondJSON(w, http.StatusOK, users)
@@ -64,26 +162,40 @@ func (h *AdminHandlers) ListUsers(w http.ResponseWriter, r *http.Request) {
 // GET /api/admin/users/{id}
 func (h *AdminHandlers) GetUser(w http.ResponseWriter, r *http.Request) {
 	userID := r.PathValue("id")
-	if userID == "" {
-		respondError(w, http.StatusBadRequest, "user ID required")
+	_, idErr := h.db.AccountIDArg("user", userID)
+	if idErr != nil {
+		status := http.StatusInternalServerError
+		if errors.Is(idErr, store.ErrInvalidAccountID) {
+			status = http.StatusNotFound
+		}
+		respondError(w, status, "user not found")
 		return
 	}
-
 	user, err := h.auth.GetUserByID(userID)
 	if err != nil {
 		respondError(w, http.StatusNotFound, "user not found")
 		return
 	}
 
-	respondJSON(w, http.StatusOK, user.SanitizeForJSON())
+	response, err := userJSON(h.db, user)
+	if err != nil {
+		respondError(w, http.StatusInternalServerError, "failed to encode user ID")
+		return
+	}
+	respondJSON(w, http.StatusOK, response)
 }
 
 // UpdateUser updates a user (admin only)
 // PUT /api/admin/users/{id}
 func (h *AdminHandlers) UpdateUser(w http.ResponseWriter, r *http.Request) {
 	userID := r.PathValue("id")
-	if userID == "" {
-		respondError(w, http.StatusBadRequest, "user ID required")
+	accountID, idErr := h.db.AccountIDArg("user", userID)
+	if idErr != nil {
+		status := http.StatusInternalServerError
+		if errors.Is(idErr, store.ErrInvalidAccountID) {
+			status = http.StatusNotFound
+		}
+		respondError(w, status, "user not found")
 		return
 	}
 
@@ -121,21 +233,31 @@ func (h *AdminHandlers) UpdateUser(w http.ResponseWriter, r *http.Request) {
 		query = "UPDATE users SET role = $1, status = $2, updated_at = $3 WHERE id = $4"
 	}
 
-	_, err = h.db.ExecR(query, user.Role, user.Status, h.db.BindTime(user.UpdatedAt), userID)
+	_, err = h.db.ExecR(query, user.Role, user.Status, h.db.BindTime(user.UpdatedAt), accountID)
 	if err != nil {
 		respondError(w, http.StatusInternalServerError, "failed to update user")
 		return
 	}
 
-	respondJSON(w, http.StatusOK, user.SanitizeForJSON())
+	response, err := userJSON(h.db, user)
+	if err != nil {
+		respondError(w, http.StatusInternalServerError, "failed to encode user ID")
+		return
+	}
+	respondJSON(w, http.StatusOK, response)
 }
 
 // DeleteUser deletes a user (admin only)
 // DELETE /api/admin/users/{id}
 func (h *AdminHandlers) DeleteUser(w http.ResponseWriter, r *http.Request) {
 	userID := r.PathValue("id")
-	if userID == "" {
-		respondError(w, http.StatusBadRequest, "user ID required")
+	accountID, idErr := h.db.AccountIDArg("user", userID)
+	if idErr != nil {
+		status := http.StatusInternalServerError
+		if errors.Is(idErr, store.ErrInvalidAccountID) {
+			status = http.StatusNotFound
+		}
+		respondError(w, status, "user not found")
 		return
 	}
 
@@ -152,9 +274,13 @@ func (h *AdminHandlers) DeleteUser(w http.ResponseWriter, r *http.Request) {
 		query = "DELETE FROM users WHERE id = $1"
 	}
 
-	_, err := h.db.ExecR(query, userID)
+	result, err := h.db.ExecR(query, accountID)
 	if err != nil {
 		respondError(w, http.StatusInternalServerError, "failed to delete user")
+		return
+	}
+	if affected, err := result.RowsAffected(); err == nil && affected == 0 {
+		respondError(w, http.StatusNotFound, "user not found")
 		return
 	}
 
@@ -167,68 +293,86 @@ func (h *AdminHandlers) DeleteUser(w http.ResponseWriter, r *http.Request) {
 // GET /api/admin/stats
 func (h *AdminHandlers) GetSystemStats(w http.ResponseWriter, r *http.Request) {
 	stats := map[string]interface{}{}
+	count := func(query string, args ...interface{}) (int, error) {
+		var value int
+		err := h.db.QueryRowR(query, args...).Scan(&value)
+		return value, err
+	}
 
 	// Total users
-	var totalUsers int
-	h.db.QueryRowR("SELECT COUNT(*) FROM users").Scan(&totalUsers)
+	totalUsers, err := count("SELECT COUNT(*) FROM users")
+	if err != nil {
+		respondError(w, http.StatusInternalServerError, "failed to fetch system statistics")
+		return
+	}
 	stats["total_users"] = totalUsers
 
 	// Active users
-	var activeUsers int
 	query := "SELECT COUNT(*) FROM users WHERE status = ?"
 	if h.db.Driver == "postgres" {
 		query = "SELECT COUNT(*) FROM users WHERE status = $1"
 	}
-	h.db.QueryRowR(query, "active").Scan(&activeUsers)
+	activeUsers, err := count(query, "active")
+	if err != nil {
+		respondError(w, http.StatusInternalServerError, "failed to fetch system statistics")
+		return
+	}
 	stats["active_users"] = activeUsers
 
 	// Total profiles
-	var totalProfiles int
-	h.db.QueryRowR("SELECT COUNT(*) FROM profiles").Scan(&totalProfiles)
+	totalProfiles, err := count("SELECT COUNT(*) FROM profiles")
+	if err != nil {
+		respondError(w, http.StatusInternalServerError, "failed to fetch system statistics")
+		return
+	}
 	stats["total_profiles"] = totalProfiles
 
 	// Public profiles
-	var publicProfiles int
 	query = "SELECT COUNT(*) FROM profiles WHERE is_public = ?"
 	if h.db.Driver == "postgres" {
 		query = "SELECT COUNT(*) FROM profiles WHERE is_public = $1"
 	}
-	h.db.QueryRowR(query, true).Scan(&publicProfiles)
+	publicProfiles, err := count(query, true)
+	if err != nil {
+		respondError(w, http.StatusInternalServerError, "failed to fetch system statistics")
+		return
+	}
 	stats["public_profiles"] = publicProfiles
 
 	// Total links
-	var totalLinks int
-	h.db.QueryRowR("SELECT COUNT(*) FROM links").Scan(&totalLinks)
+	totalLinks, err := count("SELECT COUNT(*) FROM links")
+	if err != nil {
+		respondError(w, http.StatusInternalServerError, "failed to fetch system statistics")
+		return
+	}
 	stats["total_links"] = totalLinks
 
 	// Total views (last 30 days)
-	var recentViews int
 	query = "SELECT COUNT(*) FROM analytics WHERE event_type = ? AND created_at >= ?"
 	if h.db.Driver == "postgres" {
 		query = "SELECT COUNT(*) FROM analytics WHERE event_type = $1 AND created_at >= $2"
 	}
 	thirtyDaysAgo := time.Now().AddDate(0, 0, -30)
-	h.db.QueryRowR(query, "view", thirtyDaysAgo).Scan(&recentViews)
+	recentViews, err := count(query, "view", thirtyDaysAgo)
+	if err != nil {
+		respondError(w, http.StatusInternalServerError, "failed to fetch system statistics")
+		return
+	}
 	stats["recent_views"] = recentViews
 
 	// Total clicks (last 30 days)
-	var recentClicks int
 	query = "SELECT COUNT(*) FROM analytics WHERE event_type = ? AND created_at >= ?"
 	if h.db.Driver == "postgres" {
 		query = "SELECT COUNT(*) FROM analytics WHERE event_type = $1 AND created_at >= $2"
 	}
-	h.db.QueryRowR(query, "click", thirtyDaysAgo).Scan(&recentClicks)
+	recentClicks, err := count(query, "click", thirtyDaysAgo)
+	if err != nil {
+		respondError(w, http.StatusInternalServerError, "failed to fetch system statistics")
+		return
+	}
 	stats["recent_clicks"] = recentClicks
 
 	respondJSON(w, http.StatusOK, stats)
-}
-
-// TriggerBackup triggers a manual backup (admin only)
-// POST /api/admin/backup
-func (h *AdminHandlers) TriggerBackup(w http.ResponseWriter, r *http.Request) {
-	respondJSON(w, http.StatusOK, map[string]interface{}{
-		"message": "backup triggered successfully",
-	})
 }
 
 // GetSettings retrieves all system settings (admin only)
@@ -241,7 +385,7 @@ func (h *AdminHandlers) GetSettings(w http.ResponseWriter, r *http.Request) {
 		respondError(w, http.StatusInternalServerError, "failed to fetch settings")
 		return
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 
 	settings := []map[string]interface{}{}
 	for rows.Next() {
@@ -360,98 +504,108 @@ func (h *AdminHandlers) ClearCache(w http.ResponseWriter, r *http.Request) {
 }
 
 // GetSMTPConfig retrieves SMTP configuration (admin only)
-// GET /api/admin/smtp/config
+// GET /api/{api_version}/server/{admin_path}/email/config
 func (h *AdminHandlers) GetSMTPConfig(w http.ResponseWriter, r *http.Request) {
-	config := map[string]interface{}{}
-
-	smtpSettings := []string{
-		"smtp_provider", "smtp_host", "smtp_port", "smtp_security",
-		"smtp_user", "smtp_from_name", "smtp_from_address",
-		"admin_email", "smtp_enabled",
+	if h.cfg == nil {
+		respondError(w, http.StatusServiceUnavailable, "canonical SMTP configuration is unavailable")
+		return
 	}
-
-	for _, key := range smtpSettings {
-		value, _ := h.db.GetSetting(key)
-		// Don't return password
-		if key != "smtp_password" {
-			config[key] = value
-		}
-	}
-
-	respondJSON(w, http.StatusOK, config)
+	smtp := h.cfg.Server.Notifications.Email.SMTP
+	from := h.cfg.Server.Notifications.Email.From
+	respondJSON(w, http.StatusOK, map[string]interface{}{"smtp_host": smtp.Host, "smtp_port": smtp.Port,
+		"smtp_security": smtp.TLS, "smtp_user": smtp.Username, "smtp_from_name": from.Name,
+		"smtp_from_address": from.Email, "password_configured": smtp.Password != ""})
 }
 
 // UpdateSMTPConfig updates SMTP configuration (admin only)
-// PUT /api/admin/smtp/config
+// PUT /api/{api_version}/server/{admin_path}/email/config
 func (h *AdminHandlers) UpdateSMTPConfig(w http.ResponseWriter, r *http.Request) {
-	var config map[string]string
-	if err := json.NewDecoder(r.Body).Decode(&config); err != nil {
-		respondError(w, http.StatusBadRequest, "invalid request body")
-		return
-	}
-
-	// Update SMTP settings
-	for key, value := range config {
-		err := h.db.SetSetting(key, value)
-		if err != nil {
-			respondError(w, http.StatusInternalServerError, "failed to update SMTP setting: "+key)
+	var values map[string]string
+	jsonRequest := strings.HasPrefix(r.Header.Get("Content-Type"), "application/json")
+	if jsonRequest {
+		if err := json.NewDecoder(r.Body).Decode(&values); err != nil {
+			respondError(w, http.StatusBadRequest, "invalid request body")
 			return
 		}
+	} else {
+		if err := r.ParseForm(); err != nil {
+			respondError(w, http.StatusBadRequest, "invalid form body")
+			return
+		}
+		values = map[string]string{"smtp_host": r.FormValue("smtp_host"), "smtp_port": r.FormValue("smtp_port"), "smtp_security": r.FormValue("smtp_security"), "smtp_user": r.FormValue("smtp_user"), "smtp_password": r.FormValue("smtp_password"), "smtp_from_name": r.FormValue("smtp_from_name"), "smtp_from_address": r.FormValue("smtp_from_address")}
 	}
-
-	respondJSON(w, http.StatusOK, map[string]interface{}{
-		"message": "SMTP configuration updated successfully",
-	})
+	if h.cfg == nil {
+		respondError(w, http.StatusServiceUnavailable, "canonical SMTP configuration is unavailable")
+		return
+	}
+	port, err := strconv.Atoi(values["smtp_port"])
+	if err != nil || port < 1 || port > 65535 {
+		respondError(w, http.StatusBadRequest, "SMTP port must be between 1 and 65535")
+		return
+	}
+	settings := &h.cfg.Server.Notifications.Email
+	settings.SMTP.Host = strings.TrimSpace(values["smtp_host"])
+	settings.SMTP.Port = port
+	settings.SMTP.TLS = strings.TrimSpace(values["smtp_security"])
+	settings.SMTP.Username = strings.TrimSpace(values["smtp_user"])
+	if password := values["smtp_password"]; password != "" {
+		settings.SMTP.Password = password
+	}
+	settings.From.Name = strings.TrimSpace(values["smtp_from_name"])
+	settings.From.Email = strings.TrimSpace(values["smtp_from_address"])
+	if err := server.SMTPConfigFromAppConfig(h.cfg).Validate(); err != nil {
+		respondError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	if err := h.cfg.Save(); err != nil {
+		respondError(w, http.StatusInternalServerError, "failed to save canonical SMTP configuration")
+		return
+	}
+	if h.mailerSetter != nil {
+		siteURL, _ := config.BuildStartupURL(h.cfg, "")
+		h.mailerSetter(server.NewMailerFromConfig(h.cfg, h.cfg.Cassocial.SiteName, siteURL))
+	}
+	if !jsonRequest {
+		http.Redirect(w, r, "/server/"+routeSegmentFromRequest(r)+"/email?saved=1", http.StatusSeeOther)
+		return
+	}
+	respondJSON(w, http.StatusOK, map[string]interface{}{"message": "SMTP configuration saved", "password_configured": settings.SMTP.Password != ""})
 }
 
 // TestSMTPConnection tests SMTP connection (admin only)
-// POST /api/admin/smtp/test
+// POST /api/{api_version}/server/{admin_path}/email/test
 func (h *AdminHandlers) TestSMTPConnection(w http.ResponseWriter, r *http.Request) {
-	host, _ := h.db.GetSetting("smtp_host")
-	portStr, _ := h.db.GetSetting("smtp_port")
-	security, _ := h.db.GetSetting("smtp_security")
-	user, _ := h.db.GetSetting("smtp_user")
-	password, _ := h.db.GetSetting("smtp_password")
-	fromName, _ := h.db.GetSetting("smtp_from_name")
-	fromAddress, _ := h.db.GetSetting("smtp_from_address")
-
-	port, err := strconv.Atoi(portStr)
-	if err != nil || port <= 0 {
-		port = 587
+	if h.cfg == nil {
+		respondError(w, http.StatusServiceUnavailable, "canonical SMTP configuration is unavailable")
+		return
 	}
-
-	cfg := &model.SMTPConfig{
-		Host:        host,
-		Port:        port,
-		Security:    security,
-		User:        user,
-		Password:    password,
-		FromName:    fromName,
-		FromAddress: fromAddress,
-		Enabled:     true,
+	cfg := server.SMTPConfigFromAppConfig(h.cfg)
+	cfg.Enabled = true
+	jsonRequest := strings.HasPrefix(r.Header.Get("Content-Type"), "application/json")
+	finish := func(success bool, message string, code int) {
+		if !jsonRequest {
+			status := "failed"
+			if success {
+				status = "ok"
+			}
+			http.Redirect(w, r, "/server/"+routeSegmentFromRequest(r)+"/email?test="+status, http.StatusSeeOther)
+			return
+		}
+		respondJSON(w, code, map[string]interface{}{"success": success, "message": message})
 	}
 
 	client, err := smtpservice.NewClient(cfg)
 	if err != nil {
-		respondJSON(w, http.StatusBadRequest, map[string]interface{}{
-			"success": false,
-			"message": "Invalid SMTP configuration: " + err.Error(),
-		})
+		finish(false, "Invalid SMTP configuration: "+err.Error(), http.StatusBadRequest)
 		return
 	}
 
 	if err := client.TestConnection(); err != nil {
-		respondJSON(w, http.StatusOK, map[string]interface{}{
-			"success": false,
-			"message": "Connection failed: " + err.Error(),
-		})
+		finish(false, "Connection failed: "+err.Error(), http.StatusOK)
 		return
 	}
 
-	respondJSON(w, http.StatusOK, map[string]interface{}{
-		"success": true,
-		"message": "SMTP connection successful",
-	})
+	finish(true, "SMTP connection successful", http.StatusOK)
 }
 
 // GetNotificationPreferences retrieves notification preferences (admin only)

@@ -1,6 +1,7 @@
 package model
 
 import (
+	"encoding/json"
 	"strings"
 	"testing"
 	"time"
@@ -12,7 +13,7 @@ func validUser() *User {
 	return &User{
 		ID:       "u1",
 		Username: "alice",
-		Email:    "alice@example.com",
+		Email:    "alice@cassocial.invalid",
 		Role:     RoleUser,
 		Status:   StatusActive,
 	}
@@ -27,7 +28,7 @@ func TestUser_Validate_Valid(t *testing.T) {
 
 func TestUser_Validate_ShortUsername(t *testing.T) {
 	u := validUser()
-	u.Username = "ab"
+	u.Username = "a"
 	if err := u.Validate(); err != ErrInvalidUsername {
 		t.Errorf("short username Validate() = %v, want ErrInvalidUsername", err)
 	}
@@ -35,7 +36,7 @@ func TestUser_Validate_ShortUsername(t *testing.T) {
 
 func TestUser_Validate_LongUsername(t *testing.T) {
 	u := validUser()
-	u.Username = strings.Repeat("a", 31)
+	u.Username = strings.Repeat("a", 40)
 	if err := u.Validate(); err != ErrInvalidUsername {
 		t.Errorf("long username Validate() = %v, want ErrInvalidUsername", err)
 	}
@@ -51,7 +52,7 @@ func TestUser_Validate_InvalidEmail(t *testing.T) {
 
 func TestUser_Validate_InvalidRole(t *testing.T) {
 	u := validUser()
-	u.Role = "superuser"
+	u.Role = "invalid role"
 	if err := u.Validate(); err != ErrInvalidRole {
 		t.Errorf("invalid role Validate() = %v, want ErrInvalidRole", err)
 	}
@@ -149,7 +150,6 @@ func TestUser_UpdateLastLogin(t *testing.T) {
 func TestUser_SanitizeForJSON(t *testing.T) {
 	u := validUser()
 	u.PasswordHash = "secret-hash"
-	u.TwoFactorSecret = "secret-2fa"
 	u.PasswordResetToken = "reset-token"
 
 	safe := u.SanitizeForJSON()
@@ -158,9 +158,6 @@ func TestUser_SanitizeForJSON(t *testing.T) {
 	}
 	if safe.PasswordHash != "" {
 		t.Error("SanitizeForJSON() exposed PasswordHash")
-	}
-	if safe.TwoFactorSecret != "" {
-		t.Error("SanitizeForJSON() exposed TwoFactorSecret")
 	}
 	if safe.PasswordResetToken != "" {
 		t.Error("SanitizeForJSON() exposed PasswordResetToken")
@@ -248,9 +245,9 @@ func TestProfile_Validate_MetaDescriptionTooLong(t *testing.T) {
 func TestProfile_GetPublicURL_NoCustomDomain(t *testing.T) {
 	p := validProfile()
 	p.Slug = "alice"
-	url := p.GetPublicURL("https://example.com")
-	if url != "https://example.com/alice" {
-		t.Errorf("GetPublicURL() = %q, want https://example.com/alice", url)
+	url := p.GetPublicURL("https://cassocial.invalid")
+	if url != "https://cassocial.invalid/alice" {
+		t.Errorf("GetPublicURL() = %q, want https://cassocial.invalid/alice", url)
 	}
 }
 
@@ -259,9 +256,9 @@ func TestProfile_GetPublicURL_CustomDomain_Unverified(t *testing.T) {
 	p.Slug = "alice"
 	p.CustomDomain = "alice.io"
 	p.DomainVerified = false
-	url := p.GetPublicURL("https://example.com")
-	if url != "https://example.com/alice" {
-		t.Errorf("GetPublicURL() with unverified custom domain = %q, want https://example.com/alice", url)
+	url := p.GetPublicURL("https://cassocial.invalid")
+	if url != "https://cassocial.invalid/alice" {
+		t.Errorf("GetPublicURL() with unverified custom domain = %q, want https://cassocial.invalid/alice", url)
 	}
 }
 
@@ -269,7 +266,7 @@ func TestProfile_GetPublicURL_CustomDomain_Verified(t *testing.T) {
 	p := validProfile()
 	p.CustomDomain = "alice.io"
 	p.DomainVerified = true
-	url := p.GetPublicURL("https://example.com")
+	url := p.GetPublicURL("https://cassocial.invalid")
 	if url != "https://alice.io" {
 		t.Errorf("GetPublicURL() with verified custom domain = %q, want https://alice.io", url)
 	}
@@ -278,18 +275,11 @@ func TestProfile_GetPublicURL_CustomDomain_Verified(t *testing.T) {
 func TestProfile_IsAccessible(t *testing.T) {
 	p := validProfile()
 	p.IsPublic = true
-	p.PasswordProtected = false
 	if !p.IsAccessible() {
-		t.Error("IsAccessible() = false for public unprotected profile, want true")
-	}
-
-	p.PasswordProtected = true
-	if p.IsAccessible() {
-		t.Error("IsAccessible() = true for password-protected profile, want false")
+		t.Error("IsAccessible() = false for public profile, want true")
 	}
 
 	p.IsPublic = false
-	p.PasswordProtected = false
 	if p.IsAccessible() {
 		t.Error("IsAccessible() = true for private profile, want false")
 	}
@@ -370,7 +360,7 @@ func TestLink_Validate_Valid(t *testing.T) {
 }
 
 func TestLink_Validate_TitleTooLong(t *testing.T) {
-	l := &Link{Title: strings.Repeat("x", 101), URL: "https://example.com"}
+	l := &Link{Title: strings.Repeat("x", 101), URL: "https://cassocial.invalid"}
 	if err := l.Validate(); err != ErrTitleTooLong {
 		t.Errorf("long title Validate() = %v, want ErrTitleTooLong", err)
 	}
@@ -387,6 +377,28 @@ func TestLink_Validate_EmptyURL(t *testing.T) {
 	l := &Link{Title: "Empty", URL: ""}
 	if err := l.Validate(); err != ErrInvalidURL {
 		t.Errorf("empty URL Validate() = %v, want ErrInvalidURL", err)
+	}
+}
+
+func TestLink_Validate_RejectsUnsafeURL(t *testing.T) {
+	for _, testCase := range []struct {
+		name string
+		url  string
+	}{
+		{name: "javascript scheme", url: "javascript://cassocial.invalid"},
+		{name: "file scheme", url: "file://cassocial.invalid/path"},
+		{name: "loopback", url: "http://127.0.0.1"},
+		{name: "private IPv4", url: "https://192.168.1.10"},
+		{name: "private IPv6", url: "https://[fc00::1]"},
+		{name: "single label hostname", url: "http://database"},
+		{name: "local hostname", url: "https://service.internal"},
+	} {
+		t.Run(testCase.name, func(t *testing.T) {
+			link := &Link{Title: "unsafe", URL: testCase.url}
+			if err := link.Validate(); err != ErrInvalidURL {
+				t.Errorf("Validate() with URL %q = %v, want ErrInvalidURL", testCase.url, err)
+			}
+		})
 	}
 }
 
@@ -458,6 +470,15 @@ func TestShortlink_Validate_InvalidURL(t *testing.T) {
 	}
 }
 
+func TestShortlink_Validate_RejectsUnsafeURL(t *testing.T) {
+	for _, targetURL := range []string{"javascript://cassocial.invalid", "http://127.0.0.1", "https://server.local"} {
+		s := &Shortlink{TargetURL: targetURL}
+		if err := s.Validate(); err != ErrInvalidURL {
+			t.Errorf("Validate() with URL %q = %v, want ErrInvalidURL", targetURL, err)
+		}
+	}
+}
+
 func TestShortlink_IncrementClickCount(t *testing.T) {
 	s := &Shortlink{ClickCount: 5}
 	s.IncrementClickCount()
@@ -486,6 +507,17 @@ func TestShortlink_IsExpired_Past(t *testing.T) {
 	s := &Shortlink{ExpiresAt: &past}
 	if !s.IsExpired() {
 		t.Error("IsExpired() = false for past expiry, want true")
+	}
+}
+
+func TestProfileMaintenance_JSONOmitsBypassToken(t *testing.T) {
+	maintenance := ProfileMaintenance{BypassToken: "secret-token"}
+	encoded, err := json.Marshal(maintenance)
+	if err != nil {
+		t.Fatalf("json.Marshal() error = %v", err)
+	}
+	if strings.Contains(string(encoded), maintenance.BypassToken) || strings.Contains(string(encoded), "bypass_token") {
+		t.Fatalf("JSON exposed the bypass token: %s", encoded)
 	}
 }
 

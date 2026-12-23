@@ -1,0 +1,43 @@
+{{template "base" .}}
+
+{{define "content"}}
+<div class="container container-md">
+  <header class="page-header">
+    <h1 id="page-title" class="page-title">{{if .Chooser}}Contact and reports{{else}}{{if .Security}}Security report{{else}}{{.Type}} report{{end}}{{end}}</h1>
+    <p class="page-lead">This form is only for security reports, terms violations at a URL on this site, DMCA notices and privacy requests. It cannot be used for support, bug reports, feature requests or general questions.</p>
+  </header>
+  {{if .Error}}<div class="alert alert-error" role="alert">{{.Error}}</div>{{end}}
+  {{if .Chooser}}
+  <section class="section-card" aria-labelledby="report-types"><h2 id="report-types">Report type</h2>
+    <nav aria-label="Report type"><ul class="hub-list">{{range .Choices}}<li class="hub-item"><a class="hub-link" href="{{.URL}}"><span class="hub-title">{{.Label}}</span></a></li>{{end}}</ul></nav>
+  </section>
+  <section class="section-card" aria-labelledby="security-issues"><h2 id="security-issues">Security Issues</h2><p>To report a security vulnerability, consult our <a href="/server/security">security policy</a>.</p></section>
+  <section class="section-card" aria-labelledby="abuse-reports"><h2 id="abuse-reports">Abuse Reports</h2><p>To report abusive content or a terms violation, choose the type Abuse above. To send a DMCA notice, choose the type DMCA. {{if .AbuseEmail}}You may also email <a href="mailto:{{.AbuseEmail}}">{{.AbuseEmail}}</a>.{{end}}</p></section>
+  {{else}}
+  <section class="section-card" aria-labelledby="report-form-heading">
+  <h2 id="report-form-heading">Report details</h2>
+  <form class="stack" method="post" action="/server/contact">
+    <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+    <input type="hidden" name="step" value="submit">
+    {{range .Hidden}}<input type="hidden" name="{{.Name}}" value="{{.Value}}">{{end}}
+    {{range .Fields}}
+      {{if eq .Type "checkbox"}}
+      <div class="form-group"><label><input class="check-box" type="checkbox" name="{{.Name}}" value="true"{{if .Required}} required{{end}}{{if eq .Value "true"}} checked{{end}}> {{.Label}}{{if .Required}} <span>required</span>{{else}} <span>(optional)</span>{{end}}</label></div>
+      {{else}}
+      <div class="form-group"><label for="field-{{.Name}}">{{.Label}}{{if .Required}} <span>required</span>{{else}} <span>(optional)</span>{{end}}</label>
+        {{if eq .Type "select"}}{{$field := .}}<select class="input" id="field-{{$field.Name}}" name="{{$field.Name}}"{{if $field.Required}} required{{end}}><option value="">Choose one</option>{{range $field.Options}}<option value="{{.}}"{{if eq $field.Value .}} selected{{end}}>{{.}}</option>{{end}}</select>
+        {{else if eq .Type "textarea"}}<textarea class="input" id="field-{{.Name}}" name="{{.Name}}"{{if .Required}} required{{end}}{{if .MaxLength}} maxlength="{{.MaxLength}}"{{end}}>{{.Value}}</textarea>
+        {{else}}<input class="input" id="field-{{.Name}}" type="{{.Type}}" name="{{.Name}}" value="{{.Value}}"{{if .Required}} required{{end}}{{if .MaxLength}} maxlength="{{.MaxLength}}"{{end}}>{{end}}
+        {{if .Help}}<small>{{.Help}}</small>{{end}}
+      </div>
+      {{end}}
+    {{end}}
+    <fieldset><legend>Spam prevention</legend><p id="captcha-question">{{.Captcha.Question}}</p><label for="captcha-answer">Answer</label><input class="input" id="captcha-answer" name="captcha_answer" inputmode="numeric" required></fieldset>
+    <div class="contact-honeypot" aria-hidden="true"><label for="website">Leave this field empty</label><input id="website" name="website" tabindex="-1" autocomplete="off" value=""></div>
+    <button class="btn" type="submit">Send report</button>
+  </form>
+  </section>
+  <section class="section-card" aria-labelledby="security-policy-heading"><h2 id="security-policy-heading">Security reports</h2><p>To report a security vulnerability, see <a href="/server/security">/server/security</a>.</p></section>
+  {{end}}
+</div>
+{{end}}

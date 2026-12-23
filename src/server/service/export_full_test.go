@@ -8,29 +8,26 @@ import (
 	"testing"
 	"time"
 
-	"github.com/casapps/cassocial/src/server/model"
-	"github.com/casapps/cassocial/src/server/store"
+	"github.com/webappsgo/cassocial/src/server/model"
+	"github.com/webappsgo/cassocial/src/server/store"
 )
 
 // newTestExportDB creates an in-memory DB with a user and profile seeded.
 func newTestExportDB(t *testing.T) (*store.DB, string, string) {
 	t.Helper()
 
-	db, err := store.Connect("sqlite", ":memory:")
-	if err != nil {
-		t.Fatalf("store.Connect: %v", err)
-	}
-	t.Cleanup(func() { db.Close() })
+	db := connectLegacyTextUserDB(t)
+	var err error
 
-	if err := db.RunMigrations(); err != nil {
-		t.Fatalf("RunMigrations: %v", err)
+	if err := db.EnsureSchema(); err != nil {
+		t.Fatalf("EnsureSchema: %v", err)
 	}
 
 	userID := "export-user-001"
 	_, err = db.Exec(
-		`INSERT INTO users (id, username, email, password_hash, role, status, email_verified, two_factor_enabled, created_at, updated_at)
+		`INSERT INTO users (id, username, email, password_hash, role, status, email_verified, created_at, updated_at)
 		 VALUES (?, 'exportowner', 'export@example.com',
-		         '$argon2id$v=19$m=65536,t=3,p=4$s$h', 'user', 'active', 1, 0,
+		         '$argon2id$v=19$m=65536,t=3,p=4$s$h', 'user', 'active', 1,
 		         CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)`,
 		userID,
 	)

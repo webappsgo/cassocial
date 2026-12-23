@@ -1,0 +1,66 @@
+/* Light documentation theme for MkDocs Material. */
+
+:root {
+  --light-bg: #ffffff;
+  --light-bg-alt: #f6f8fa;
+  --light-bg-elevated: #d1d9e0;
+  --light-text: #1f2328;
+  --light-text-muted: #59636e;
+  --light-accent-blue: #0969da;
+  --light-accent-green: #1a7f37;
+  --light-accent-orange: #9a6700;
+  --light-accent-red: #d1242f;
+  --light-accent-purple: #8250df;
+}
+
+[data-md-color-scheme="default"] {
+  --md-default-bg-color: var(--light-bg);
+  --md-default-fg-color: var(--light-text);
+  --md-default-fg-color--light: var(--light-text-muted);
+  --md-default-fg-color--lighter: var(--light-bg-elevated);
+  --md-default-fg-color--lightest: var(--light-bg-alt);
+  --md-primary-fg-color: var(--light-accent-purple);
+  --md-primary-fg-color--light: var(--light-accent-blue);
+  --md-primary-fg-color--dark: var(--light-accent-purple);
+  --md-primary-bg-color: var(--light-bg);
+  --md-primary-bg-color--light: var(--light-bg-alt);
+  --md-accent-fg-color: var(--light-accent-blue);
+  --md-accent-fg-color--transparent: rgb(9 105 218 / 10%);
+  --md-accent-bg-color: var(--light-accent-blue);
+  --md-code-fg-color: var(--light-text);
+  --md-code-bg-color: var(--light-bg-alt);
+  --md-typeset-a-color: var(--light-accent-blue);
+  --md-typeset-mark-color: rgb(255 235 59 / 50%);
+}
+
+[data-md-color-scheme="default"] .md-nav__link:hover {
+  color: var(--light-accent-blue);
+}
+
+[data-md-color-scheme="default"] .md-nav__link--active {
+  color: var(--light-accent-purple);
+}
+
+[data-md-color-scheme="default"] .md-typeset .admonition.note,
+[data-md-color-scheme="default"] .md-typeset details.note {
+  border-color: var(--light-accent-blue);
+}
+
+[data-md-color-scheme="default"] .md-typeset .admonition.warning,
+[data-md-color-scheme="default"] .md-typeset details.warning {
+  border-color: var(--light-accent-orange);
+}
+
+[data-md-color-scheme="default"] .md-typeset .admonition.danger,
+[data-md-color-scheme="default"] .md-typeset .admonition.error,
+[data-md-color-scheme="default"] .md-typeset details.danger,
+[data-md-color-scheme="default"] .md-typeset details.error {
+  border-color: var(--light-accent-red);
+}
+
+[data-md-color-scheme="default"] .md-typeset .admonition.tip,
+[data-md-color-scheme="default"] .md-typeset .admonition.success,
+[data-md-color-scheme="default"] .md-typeset details.tip,
+[data-md-color-scheme="default"] .md-typeset details.success {
+  border-color: var(--light-accent-green);
+}

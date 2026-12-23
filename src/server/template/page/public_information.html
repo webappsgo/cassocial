@@ -1,0 +1,84 @@
+{{template "base" .}}
+
+{{define "content"}}
+<div class="container container-md">
+  <header class="page-header">
+    <h1 class="page-title">{{.MetaTitle}}</h1>
+    {{if .Tagline}}<p class="page-lead">{{.Tagline}}</p>{{else if .MetaDescription}}<p class="page-lead">{{.MetaDescription}}</p>{{end}}
+  </header>
+  {{range $index, $section := .Sections}}
+  <section class="section-card" aria-labelledby="information-section-{{$index}}">
+    <h2 id="information-section-{{$index}}">{{$section.Title}}</h2>
+    {{if $section.HTML}}<div class="markdown-content">{{$section.HTML}}</div>{{else if $section.Markdown}}<div class="markdown-content">{{markdownSection $section.Body}}</div>{{else}}<p>{{$section.Body}}</p>{{end}}
+  </section>
+  {{end}}
+  {{if .ShowInstallSection}}
+  <section class="section-card" id="install" aria-labelledby="install-heading">
+    <h2 id="install-heading">{{t "help.install.title"}}</h2>
+    <ul>
+      <li>{{t "help.install.reason.window"}}</li>
+      <li>{{t "help.install.reason.launcher"}}</li>
+      <li>{{t "help.install.reason.faster"}}</li>
+      <li>{{t "help.install.reason.offline"}}</li>
+    </ul>
+    <p>{{t "help.install.reason.limits"}}</p>
+    <h3>{{t "help.install.steps.title"}}</h3>
+    <ul class="install-steps">
+      <li>{{t "help.install.steps.chrome_edge"}}</li>
+      <li>{{t "help.install.steps.safari_ios"}}</li>
+      <li>{{t "help.install.steps.safari_macos"}}</li>
+      <li>{{t "help.install.steps.firefox_android"}}</li>
+      <li>{{t "help.install.steps.firefox_desktop"}}</li>
+    </ul>
+    <button type="button" class="btn btn-primary" data-install-action hidden>{{t "help.install.action"}}</button>
+  </section>
+  {{end}}
+  {{if .CCPAAvailable}}
+  <section class="section-card" id="ccpa-opt-out" aria-labelledby="ccpa-opt-out-heading">
+    <h2 id="ccpa-opt-out-heading">{{t "privacy.ccpa.title"}}</h2>
+    <form method="POST" action="/server/ccpa">
+      <div class="form-group">
+        <input class="check-box" type="checkbox" id="ccpa-opt-out-control" name="ccpa_opt_out" value="true" {{if .CCPAOptOut}}checked{{end}}>
+        <label for="ccpa-opt-out-control">{{t "privacy.ccpa.opt_out"}}</label>
+      </div>
+      <button type="submit" class="btn btn-primary">{{t "button.save"}}</button>
+    </form>
+  </section>
+  {{end}}
+  {{if .ShowConsentControls}}
+  <section class="section-card" id="cookie-preferences" aria-labelledby="cookie-preferences-heading">
+    <h2 id="cookie-preferences-heading">{{t "preferences.privacy"}}</h2>
+    <form method="POST" action="/server/consent">
+      <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+      <input type="hidden" name="choice" value="save">
+      <input type="hidden" name="redirect" value="/server/privacy#cookie-preferences">
+      {{if .PreferencesOffered}}<label><input class="check-box" type="checkbox" name="consent_preferences" value="on" {{if .PreferencesAllowed}}checked{{end}}> {{t "preferences.cookies.preferences"}}</label>{{end}}
+      {{if .AnalyticsOffered}}<label><input class="check-box" type="checkbox" name="consent_analytics" value="on" {{if .AnalyticsAllowed}}checked{{end}}> {{t "preferences.cookies.analytics"}}</label>{{end}}
+      <button type="submit" class="btn btn-primary">{{t "button.save"}}</button>
+    </form>
+  </section>
+  {{end}}
+  {{if .OperatorPrivacyHTML}}
+  <section class="section-card" aria-labelledby="additional-privacy-heading">
+    <h2 id="additional-privacy-heading">{{t "admin.privacy.additional_text"}}</h2>
+    <div class="markdown-content">{{.OperatorPrivacyHTML}}</div>
+  </section>
+  {{end}}
+  {{if .Links}}
+  <section class="section-card" aria-labelledby="related-resources-heading">
+    <h2 id="related-resources-heading">{{t "page.related_resources"}}</h2>
+    <ul>{{range .Links}}<li><a href="{{.URL}}">{{.Label}}</a></li>{{end}}</ul>
+  </section>
+  {{end}}
+  {{if .HubPages}}
+  <section class="section-card" aria-labelledby="more-help-heading">
+    <h2 id="more-help-heading">{{t "help.more"}}</h2>
+    <ul class="hub-list">
+      {{range .HubPages}}
+      <li><a class="hub-link" href="{{.Path}}"><span class="hub-title">{{t .TitleKey}}</span><span class="hub-desc">{{t .DescriptionKey}}</span></a></li>
+      {{end}}
+    </ul>
+  </section>
+  {{end}}
+</div>
+{{end}}

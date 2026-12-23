@@ -1,0 +1,62 @@
+{{template "admin" .}}
+
+{{define "content"}}
+<header class="page-header">
+  <h1 class="page-title">{{t "admin.scheduler.title"}}</h1>
+  <p class="page-lead">{{t "admin.scheduler.description"}}</p>
+</header>
+{{if .Available}}
+  {{if .Tasks}}
+  <div class="table-wrapper">
+    <table class="data-table">
+      <caption>Scheduled tasks</caption>
+      <thead>
+        <tr>
+          <th scope="col">{{t "admin.scheduler.task"}}</th>
+          <th scope="col">{{t "admin.scheduler.schedule"}}</th>
+          <th scope="col">{{t "admin.scheduler.enabled"}}</th>
+          <th scope="col">{{t "admin.scheduler.status"}}</th>
+          <th scope="col">{{t "admin.scheduler.last_run"}}</th>
+          <th scope="col">{{t "admin.scheduler.next_run"}}</th>
+          <th scope="col">{{t "admin.scheduler.runs"}}</th>
+          <th scope="col">{{t "admin.scheduler.failures"}}</th>
+          <th scope="col">{{t "admin.scheduler.actions"}}</th>
+        </tr>
+      </thead>
+      <tbody>
+        {{range .Tasks}}
+        <tr>
+          <th scope="row">{{.Name}}</th>
+          <td><code class="break-anywhere">{{.Schedule}}</code></td>
+          <td>{{if .Enabled}}{{t "admin.scheduler.enabled"}}{{else}}{{t "admin.scheduler.disabled"}}{{end}}</td>
+          <td>{{.Status}}{{if .LastError}}<details><summary>{{t "admin.scheduler.last_error"}}</summary><p class="break-anywhere">{{.LastError}}</p></details>{{end}}</td>
+          <td>{{.LastRun}}</td>
+          <td>{{.NextRun}}</td>
+          <td>{{.RunCount}}</td>
+          <td>{{.ErrorCount}}</td>
+          <td>
+            <form method="post" action="{{$.AdminBase}}/scheduler/{{.Name}}">
+              <input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
+              <label for="schedule-{{.Name}}">{{t "admin.scheduler.schedule"}}</label>
+              <input class="input" id="schedule-{{.Name}}" name="schedule" value="{{.Schedule}}" required>
+              <button class="btn btn-secondary" type="submit" name="action" value="schedule">{{t "admin.scheduler.save_schedule"}}</button>
+              {{if .Enabled}}
+              <button class="btn btn-secondary" type="submit" name="action" value="disable">{{t "admin.scheduler.disable"}}</button>
+              {{else}}
+              <button class="btn btn-secondary" type="submit" name="action" value="enable">{{t "admin.scheduler.enable"}}</button>
+              {{end}}
+              <button class="btn btn-primary" type="submit" name="action" value="run">{{t "admin.scheduler.run_now"}}</button>
+            </form>
+          </td>
+        </tr>
+        {{end}}
+      </tbody>
+    </table>
+  </div>
+  {{else}}
+  <p class="empty-state">{{t "admin.scheduler.empty"}} <a href="{{.AdminBase}}/info">{{t "admin.dashboard"}}</a></p>
+  {{end}}
+{{else}}
+<p class="alert alert-warning" role="status">{{t "admin.scheduler.unavailable"}}</p>
+{{end}}
+{{end}}

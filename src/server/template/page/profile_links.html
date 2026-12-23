@@ -1,0 +1,39 @@
+{{template "base" .}}
+
+{{define "content"}}
+<div class="container container-md">
+  <header class="page-header">
+    <h1 class="page-title">{{t "profile.links_for"}} {{if .Profile.DisplayName}}{{.Profile.DisplayName}}{{else}}@{{.Profile.Slug}}{{end}}</h1>
+    <p class="page-lead"><a href="{{.UserBase}}/">{{t "nav.dashboard"}}</a></p>
+  </header>
+  {{if .FlashError}}<div class="alert alert-error" role="alert">{{.FlashError}}</div>{{end}}
+  {{if .FlashSuccess}}<div class="alert alert-success" role="status">{{t "profile.link_saved"}}</div>{{end}}
+  <section class="section-card" aria-labelledby="links-heading">
+    <h2 id="links-heading">{{t "profile.your_links"}}</h2>
+    {{if .Links}}
+    <ol>{{range .Links}}<li>
+      <form method="post" action="{{$.UserBase}}/links/{{.ID}}">
+        <input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
+        <div class="form-group"><label for="title-{{.ID}}">{{t "profile.link_title"}}</label><input class="input" id="title-{{.ID}}" name="title" required maxlength="100" value="{{.Title}}"></div>
+        <div class="form-group"><label for="url-{{.ID}}">{{t "profile.destination"}}</label><input class="input" id="url-{{.ID}}" name="url" type="url" required value="{{.URL}}"></div>
+        <div class="form-group"><label for="username-{{.ID}}">{{t "auth.username"}}</label><input class="input" id="username-{{.ID}}" name="username" value="{{.Username}}"></div>
+        <button class="btn" type="submit">{{t "profile.save_link"}}</button>
+      </form>
+      <form method="post" action="{{$.UserBase}}/links/{{.ID}}/delete"><input type="hidden" name="csrf_token" value="{{$.CSRFToken}}"><details><summary class="btn btn-danger">{{t "profile.delete_link"}}</summary><button class="btn btn-danger" type="submit">{{t "button.confirm"}}: {{t "profile.delete_link"}}</button></details></form>
+      <p><a href="{{.URL}}" rel="nofollow noopener noreferrer">{{t "profile.open_destination"}}</a> ({{if .IsActive}}{{t "link.active"}}{{else}}{{t "link.hidden"}}{{end}})</p>
+    </li>{{end}}</ol>
+    {{else}}<p>{{t "profile.no_links"}}</p>{{end}}
+  </section>
+  <section class="section-card" aria-labelledby="add-link-heading">
+    <h2 id="add-link-heading">{{t "profile.add_link"}}</h2>
+    <form method="post" action="{{.UserBase}}/profiles/{{.Profile.ID}}/links">
+      <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+      <div class="form-group"><label for="title">{{t "profile.link_title"}}</label><input class="input" id="title" name="title" required maxlength="100"></div>
+      <div class="form-group"><label for="url">{{t "profile.destination_url"}}</label><input class="input" id="url" name="url" type="url" required></div>
+      <div class="form-group"><label for="username">{{t "profile.username_optional"}}</label><input class="input" id="username" name="username" maxlength="100"></div>
+      <div class="form-group"><label for="icon_url">{{t "profile.icon_url_optional"}}</label><input class="input" id="icon_url" name="icon_url" type="url"></div>
+      <button class="btn btn-primary" type="submit">{{t "profile.add_link"}}</button>
+    </form>
+  </section>
+</div>
+{{end}}

@@ -11,6 +11,8 @@ ARG BUILD_DATE
 ARG BUILD_EPOCH=0
 ARG COMMIT_ID
 ARG OFFICIAL_SITE=
+ARG PROJECT_ORG
+ARG INTERNAL_NAME
 
 WORKDIR /build
 
@@ -20,7 +22,19 @@ RUN go mod download
 
 # Copy source and build
 COPY . .
-RUN CGO_ENABLED=0 GOOS=linux GOARCH=${TARGETARCH} GOFLAGS=-buildvcs=false go build \
+RUN MODULE_PATH=$(go list -m) && \
+    PROJECT_ORG=${PROJECT_ORG:-$(basename "$(dirname "$MODULE_PATH")")} && \
+    INTERNAL_NAME=${INTERNAL_NAME:-$(basename "$MODULE_PATH")} && \
+    export PROJECT_TMP_DIR="/tmp/${PROJECT_ORG}/${INTERNAL_NAME}" && \
+    mkdir -p "$PROJECT_TMP_DIR/runs" && \
+    RUN_DIR=$(mktemp -d "$PROJECT_TMP_DIR/runs/${INTERNAL_NAME}-XXXXXX") && \
+    trap 'rm -r -- "$RUN_DIR"' EXIT && \
+    mkdir -p "$RUN_DIR/generated-api" && \
+    go run ./src/cmd/graphql-schema "$RUN_DIR/generated-api/schema.graphql" && \
+    cmp src/graphql/schema.graphql "$RUN_DIR/generated-api/schema.graphql" && \
+    go run ./src/cmd/openapi-schema "$RUN_DIR/generated-api/openapi.json" && \
+    cmp src/swagger/openapi.json "$RUN_DIR/generated-api/openapi.json" && \
+    CGO_ENABLED=0 GOOS=linux GOARCH=${TARGETARCH} GOFLAGS=-buildvcs=false go build \
     -trimpath \
     -ldflags "-s -w -X 'main.Version=${VERSION}' -X 'main.CommitID=${COMMIT_ID}' -X 'main.BuildEpoch=${BUILD_EPOCH}' -X 'main.OfficialSite=${OFFICIAL_SITE}'" \
     -o /build/binary/cassocial ./src
@@ -34,7 +48,7 @@ FROM alpine:latest
 # (labels:/annotations: on the docker/build-push-action step), never baked in here
 
 # Install required packages including Tor and I2P.
-RUN apk add --no-cache \
+RUN apk upgrade --no-cache && apk add --no-cache \
     git \
     curl \
     bash \
@@ -59,8 +73,7 @@ RUN chmod 755 /usr/local/bin/*
 
 # Set environment
 # Note: Tor auto-enabled because tor binary is installed above
-ENV MODE=development \
-    TZ=America/New_York \
+ENV TZ=America/New_York \
     DATABASE_DIR=/data/db/sqlite
 
 # Expose internal port (always 80)

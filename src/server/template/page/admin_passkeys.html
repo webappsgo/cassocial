@@ -1,0 +1,121 @@
+{{template "admin" .}}
+
+{{define "content"}}
+<main class="container container-md">
+  <header class="page-header">
+    <h1 class="page-title">{{t "users.passkeys.title"}}</h1>
+    <p class="page-lead">{{t "users.passkeys.description"}}</p>
+  </header>
+
+  {{if .FlashError}}<p class="alert alert-error" role="alert">{{.FlashError}}</p>{{end}}
+  {{if .FlashSuccess}}<p class="alert alert-success" role="status">{{.FlashSuccess}}</p>{{end}}
+
+  {{if .RecoveryKeys}}
+  <section class="section-card" aria-labelledby="admin-passkey-recovery-heading">
+    <h2 id="admin-passkey-recovery-heading">{{t "users.passkeys.recovery_title"}}</h2>
+    <p>{{t "users.passkeys.recovery_notice"}}</p>
+    <ul class="recovery-key-list">{{range .RecoveryKeys}}<li><code class="long-string">{{.}}</code></li>{{end}}</ul>
+    {{if .AcknowledgementID}}
+    <form method="post" action="{{.BaseURL}}/recovery-keys/ack">
+      <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+      <input type="hidden" name="acknowledgement_id" value="{{.AcknowledgementID}}">
+      <input type="hidden" name="acknowledged" value="true">
+      <button class="btn btn-primary" type="submit">{{t "users.passkeys.acknowledge"}}</button>
+    </form>
+    {{end}}
+  </section>
+  {{else if .RegistrationJSON}}
+  <section class="section-card" aria-labelledby="admin-passkey-progress-heading" data-passkey-registration data-options="{{.RegistrationJSON}}" data-challenge-id="{{.ChallengeID}}" data-csrf-token="{{.CSRFToken}}" data-unsupported="{{t "users.passkeys.javascript_required"}}" data-start-error="{{t "error.server"}}" data-waiting="{{t "users.passkeys.registration_progress"}}" data-failed="{{t "users.passkeys.javascript_required"}}">
+    <h2 id="admin-passkey-progress-heading">{{t "users.passkeys.registration_title"}}</h2>
+    <p>{{t "users.passkeys.registration_progress"}}</p>
+    <form method="post" action="{{.BaseURL}}/passkey/register" data-passkey-complete hidden>
+      <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+      <input type="hidden" name="challenge_id" value="{{.ChallengeID}}">
+      <input type="hidden" name="name" value="{{.PasskeyName}}">
+      <input type="hidden" name="credential">
+    </form>
+    <p data-passkey-status role="status" aria-live="polite"></p>
+    <noscript><p>{{t "users.passkeys.javascript_required"}}</p></noscript>
+  </section>
+  {{else}}
+  <section class="section-card" aria-labelledby="admin-totp-heading">
+    <h2 id="admin-totp-heading">{{t "users.security.totp_title"}}</h2>
+    {{if .TOTPEnabled}}
+    <p role="status">{{t "users.security.enabled"}}</p>
+    <form method="post" action="{{.BaseURL}}/totp/disable">
+      <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+      <div class="form-group"><label for="admin-totp-disable-password">{{t "users.passkeys.current_password"}}</label><input class="input" id="admin-totp-disable-password" name="current_password" type="password" autocomplete="current-password" required></div>
+      <div class="form-group"><label for="admin-totp-disable-code">{{t "users.security.totp_code"}}</label><input class="input" id="admin-totp-disable-code" name="totp_code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6"></div>
+      <div class="form-group"><label for="admin-totp-disable-recovery">{{t "users.security.recovery_key"}}</label><input class="input" id="admin-totp-disable-recovery" name="recovery_key" autocomplete="off"></div>
+      <button class="btn btn-danger" type="submit">{{t "users.security.disable_totp"}}</button>
+    </form>
+    {{else if .TOTPSecret}}
+    <p>{{t "users.security.setup_instructions"}}</p>
+    <p><img src="{{.TOTPQRCode}}" alt="{{t "users.security.qr_alt"}}"></p>
+    <p>{{t "users.security.secret"}}: <code class="long-string">{{.TOTPSecret}}</code></p>
+    <form method="post" action="{{.BaseURL}}/totp/verify">
+      <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+      <div class="form-group">
+        <label for="admin-totp-code">{{t "users.security.totp_code"}}</label>
+        <input class="input" id="admin-totp-code" name="code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6" required>
+      </div>
+      <button class="btn btn-primary" type="submit">{{t "users.security.verify"}}</button>
+    </form>
+    {{else}}
+    <form method="post" action="{{.BaseURL}}/totp/setup">
+      <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+      <div class="form-group">
+        <label for="admin-totp-current-password">{{t "users.passkeys.current_password"}}</label>
+        <input class="input" id="admin-totp-current-password" name="current_password" type="password" autocomplete="current-password" required>
+      </div>
+      <button class="btn btn-primary" type="submit">{{t "users.security.totp_enrollment"}}</button>
+    </form>
+    {{end}}
+    {{if .TOTPConfigured}}<p>{{.RecoveryRemaining}} {{t "users.security.recovery_remaining"}}</p>
+    <form method="post" action="{{.BaseURL}}/totp/recovery-keys" data-recovery-regenerate data-passkey-only="{{.PasskeyOnly}}" data-challenge-url="{{.BaseURL}}/passkey/reauth/challenge" data-unsupported="{{t "users.passkeys.javascript_required"}}" data-waiting="{{t "users.passkeys.registration_progress"}}" data-processing="{{t "users.security.recovery_regenerating"}}" data-failed="{{t "users.passkeys.javascript_required"}}">
+      <input type="hidden" name="csrf_token" value="{{.CSRFToken}}"><input type="hidden" name="challenge_id" value=""><input type="hidden" name="credential" value="">
+      <div class="form-group"><label for="admin-recovery-current-password">{{t "users.passkeys.current_password"}}</label><input class="input" id="admin-recovery-current-password" name="current_password" type="password" autocomplete="current-password" required></div>
+      <div class="form-group"><label for="admin-recovery-totp-code">{{t "users.security.totp_when_enabled"}}</label><input class="input" id="admin-recovery-totp-code" name="totp_code" inputmode="numeric" autocomplete="one-time-code"></div>
+      <button class="btn btn-secondary" type="submit">{{t "users.security.regenerate"}}</button><p data-recovery-status role="status" aria-live="polite"></p>
+    </form>{{end}}
+  </section>
+  <section class="section-card" aria-labelledby="admin-passkey-register-heading">
+    <h2 id="admin-passkey-register-heading">{{t "users.passkeys.register_title"}}</h2>
+    <p>{{t "users.passkeys.register_description"}}</p>
+    <form method="post" action="{{.BaseURL}}/passkey/setup">
+      <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+      <div class="form-group">
+        <label for="admin-passkey-name">{{t "users.passkeys.name"}}</label>
+        <input class="input" id="admin-passkey-name" name="name" maxlength="64" required>
+      </div>
+      <div class="form-group">
+        <label for="admin-passkey-current-password">{{t "users.passkeys.current_password"}}</label>
+        <input class="input" id="admin-passkey-current-password" name="current_password" type="password" autocomplete="current-password" required>
+      </div>
+      <button class="btn btn-primary" type="submit">{{t "users.passkeys.register"}}</button>
+    </form>
+  </section>
+  {{end}}
+
+  <section class="section-card" aria-labelledby="admin-passkeys-heading">
+    <h2 id="admin-passkeys-heading">{{t "users.passkeys.title"}}</h2>
+    {{if .Passkeys}}
+    <ul class="stack-list">
+      {{range .Passkeys}}
+      <li class="section-card">
+        <h3>{{.Name}}</h3>
+        <p>{{t "users.passkeys.created"}}: <time datetime="{{.CreatedAt.UTC.Format "2006-01-02T15:04:05Z07:00"}}">{{formatTime .CreatedAt}}</time></p>
+        <form method="post" action="{{$.BaseURL}}/passkey/{{.ID}}/revoke">
+          <input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
+          <div class="form-group"><label for="admin-passkey-revoke-password-{{.ID}}">{{t "users.passkeys.current_password"}}</label><input class="input" id="admin-passkey-revoke-password-{{.ID}}" name="current_password" type="password" autocomplete="current-password" required></div>
+          <button class="btn btn-danger" type="submit">{{t "users.passkeys.revoke"}}</button>
+        </form>
+      </li>
+      {{end}}
+    </ul>
+    {{else}}
+    <p class="empty-state">{{t "users.passkeys.empty"}}</p>
+    {{end}}
+  </section>
+</main>
+{{end}}

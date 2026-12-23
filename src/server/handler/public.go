@@ -2,11 +2,12 @@ package handler
 
 import (
 	"encoding/json"
+	"html"
 	"net/http"
 	"strings"
 
-	"github.com/casapps/cassocial/src/config"
-	"github.com/casapps/cassocial/src/server/store"
+	"github.com/webappsgo/cassocial/src/config"
+	"github.com/webappsgo/cassocial/src/server/store"
 )
 
 // PublicHandler handles public-facing pages
@@ -33,9 +34,9 @@ func (h *PublicHandler) HandleHomepage(w http.ResponseWriter, r *http.Request) {
 
 	// Render homepage
 	data := map[string]interface{}{
-		"site_name":        h.config.Cassocial.SiteName,
-		"site_description": h.config.Cassocial.SiteDescription,
-		"allow_registration": h.config.Cassocial.AllowRegistration,
+		"site_name":          h.config.Cassocial.SiteName,
+		"site_description":   h.config.Cassocial.SiteDescription,
+		"allow_registration": h.config.Server.Users.Enabled && h.config.Server.Users.Registration.Mode == "open",
 	}
 
 	h.renderJSON(w, http.StatusOK, data)
@@ -84,45 +85,48 @@ func (h *PublicHandler) HandleProfilePreview(w http.ResponseWriter, r *http.Requ
 
 // HandleSitemap generates a sitemap.xml
 func (h *PublicHandler) HandleSitemap(w http.ResponseWriter, r *http.Request) {
+	sitemapURL := buildPublicURL(r, h.config.Server.BaseURL, "/")
+	var entries string
+	if sitemapURL != "" {
+		entries = "    <url>\n        <loc>" + html.EscapeString(sitemapURL) + "</loc>\n        <changefreq>daily</changefreq>\n        <priority>1.0</priority>\n    </url>\n"
+	}
 	sitemap := `<?xml version="1.0" encoding="UTF-8"?>
 <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
-    <url>
-        <loc>https://example.com/</loc>
-        <changefreq>daily</changefreq>
-        <priority>1.0</priority>
-    </url>
-</urlset>`
+` + entries + `</urlset>`
 
 	w.Header().Set("Content-Type", "application/xml")
-	w.Write([]byte(sitemap))
+	_, _ = w.Write([]byte(sitemap))
 }
 
 // HandleRobotsTxt generates robots.txt
 func (h *PublicHandler) HandleRobotsTxt(w http.ResponseWriter, r *http.Request) {
-	robots := `User-agent: *
-Allow: /
-Disallow: /admin
-Disallow: /api
+	var robots strings.Builder
+	robots.WriteString("User-agent: *\nAllow: /\nDisallow: /admin\nDisallow: /api\n")
+	if siteURL := buildPublicURL(r, h.config.Server.BaseURL, ""); siteURL != "" {
+		robots.WriteString("\nSitemap: " + siteURL + "/sitemap.xml\n")
+	}
 
-Sitemap: https://` + r.Host + `/sitemap.xml`
-
-	w.Header().Set("Content-Type", "text/plain")
-	w.Write([]byte(robots))
+	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+	_, _ = w.Write([]byte(robots.String()))
 }
 
 // HandleSecurityTxt generates security.txt
 func (h *PublicHandler) HandleSecurityTxt(w http.ResponseWriter, r *http.Request) {
-	security := `Contact: https://github.com/casapps/cassocial/security
-Preferred-Languages: en
-Canonical: https://` + r.Host + `/.well-known/security.txt`
-
-	w.Header().Set("Content-Type", "text/plain")
-	w.Write([]byte(security))
+	var security strings.Builder
+	security.WriteString("Contact: https://github.com/webappsgo/cassocial/security\n")
+	if languages := preferredSecurityLanguages(h.config.Server.I18N.AvailableLanguages, h.config.Server.I18N.DefaultLanguage, r.Host); languages != "" {
+		security.WriteString("Preferred-Languages: " + languages + "\n")
+	}
+	if siteURL := buildPublicURL(r, h.config.Server.BaseURL, ""); siteURL != "" {
+		security.WriteString("Canonical: " + siteURL + "/.well-known/security.txt\n")
+	}
+	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+	_, _ = w.Write([]byte(security.String()))
 }
 
 // renderJSON renders a JSON response
 func (h *PublicHandler) renderJSON(w http.ResponseWriter, status int, data interface{}) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
-	json.NewEncoder(w).Encode(data)
+	_ = json.NewEncoder(w).Encode(data)
 }

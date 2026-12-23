@@ -10,8 +10,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/casapps/cassocial/src/server/store"
-	"github.com/casapps/cassocial/src/server/model"
+	"github.com/webappsgo/cassocial/src/server/model"
+	"github.com/webappsgo/cassocial/src/server/store"
 )
 
 // AnalyticsService handles analytics tracking and aggregation
@@ -38,7 +38,7 @@ func (s *AnalyticsService) TrackView(profileID, ipAddress, userAgent, referrer s
 	// Parse device type from user agent
 	deviceType := s.parseDeviceType(userAgent)
 
-	// Get country from IP (simplified - in production use GeoIP database)
+	// Get optional country attribution
 	country := s.getCountryFromIP(ipAddress)
 
 	// Create analytics event
@@ -307,7 +307,7 @@ func (s *AnalyticsService) GetSummary(profileID string, startDate, endDate time.
 	if err != nil {
 		return nil, fmt.Errorf("failed to get referrers: %w", err)
 	}
-	defer rows.Close()
+	defer func(rows *sql.Rows) { _ = rows.Close() }(rows)
 
 	for rows.Next() {
 		var stat model.ReferrerStat
@@ -331,7 +331,7 @@ func (s *AnalyticsService) GetSummary(profileID string, startDate, endDate time.
 	if err != nil {
 		return nil, fmt.Errorf("failed to get countries: %w", err)
 	}
-	defer rows.Close()
+	defer func(rows *sql.Rows) { _ = rows.Close() }(rows)
 
 	for rows.Next() {
 		var stat model.CountryStat
@@ -353,7 +353,7 @@ func (s *AnalyticsService) GetSummary(profileID string, startDate, endDate time.
 	if err != nil {
 		return nil, fmt.Errorf("failed to get device breakdown: %w", err)
 	}
-	defer rows.Close()
+	defer func(rows *sql.Rows) { _ = rows.Close() }(rows)
 
 	for rows.Next() {
 		var deviceType string
@@ -380,7 +380,7 @@ func (s *AnalyticsService) GetSummary(profileID string, startDate, endDate time.
 	if err != nil {
 		return nil, fmt.Errorf("failed to get link stats: %w", err)
 	}
-	defer rows.Close()
+	defer func(rows *sql.Rows) { _ = rows.Close() }(rows)
 
 	for rows.Next() {
 		var stat model.LinkClickStat
@@ -392,7 +392,7 @@ func (s *AnalyticsService) GetSummary(profileID string, startDate, endDate time.
 
 	// Get hourly stats
 	hourlyQuery := `
-		SELECT *
+		SELECT profile_id, hour, views, unique_visitors, total_clicks, avg_duration_seconds, top_referrer, top_country
 		FROM analytics_hourly
 		WHERE profile_id = ? AND hour >= ? AND hour < ?
 		ORDER BY hour ASC
@@ -402,7 +402,7 @@ func (s *AnalyticsService) GetSummary(profileID string, startDate, endDate time.
 	if err != nil {
 		return nil, fmt.Errorf("failed to get hourly stats: %w", err)
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 
 	for rows.Next() {
 		var stat model.AnalyticsHourly
@@ -476,7 +476,7 @@ func (s *AnalyticsService) parseDeviceType(userAgent string) string {
 }
 
 func (s *AnalyticsService) getCountryFromIP(ipAddress string) string {
-	// Simplified - in production use a GeoIP database like MaxMind
+	// Public request tracking obtains country codes from the server GeoIP service.
 	ip := net.ParseIP(ipAddress)
 	if ip == nil {
 		return "Unknown"
@@ -487,7 +487,7 @@ func (s *AnalyticsService) getCountryFromIP(ipAddress string) string {
 		return "Local"
 	}
 
-	// Default to unknown - implement proper GeoIP lookup
+	// A public address without a configured lookup has no country attribution.
 	return "Unknown"
 }
 

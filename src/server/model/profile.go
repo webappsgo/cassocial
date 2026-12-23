@@ -9,67 +9,87 @@ import (
 
 // Profile represents a user's public profile/landing page
 type Profile struct {
-	ID                  string       `json:"id" db:"id"`
-	UserID              string       `json:"user_id" db:"user_id"`
-	Slug                string       `json:"slug" db:"slug"`
-	DisplayName         string       `json:"display_name" db:"display_name"`
-	Bio                 string       `json:"bio" db:"bio"`
-	AvatarURL           string       `json:"avatar_url" db:"avatar_url"`
-	HeaderImageURL      string       `json:"header_image_url" db:"header_image_url"`
-	ThemeID             string       `json:"theme_id" db:"theme_id"`
-	CustomCSS           string       `json:"custom_css,omitempty" db:"custom_css"`
-	ShowUsernames       bool         `json:"show_usernames" db:"show_usernames"`
-	IsPublic            bool         `json:"is_public" db:"is_public"`
-	PasswordProtected   bool         `json:"password_protected" db:"password_protected"`
-	ProtectionPassword  string       `json:"-" db:"protection_password"`
-	CustomDomain        string       `json:"custom_domain" db:"custom_domain"`
-	DomainVerified      bool         `json:"domain_verified" db:"domain_verified"`
-	AnalyticsEnabled    bool         `json:"analytics_enabled" db:"analytics_enabled"`
-	MetaTitle           string       `json:"meta_title" db:"meta_title"`
-	MetaDescription     string       `json:"meta_description" db:"meta_description"`
-	OgImageURL          string       `json:"og_image_url" db:"og_image_url"`
-	ViewCount           int          `json:"view_count" db:"view_count"`
-	QRCodeEnabled       bool         `json:"qr_code_enabled" db:"qr_code_enabled"`
-	CreatedAt           time.Time    `json:"created_at" db:"created_at"`
-	UpdatedAt           time.Time    `json:"updated_at" db:"updated_at"`
+	ID               string    `json:"id" db:"id"`
+	UserID           string    `json:"user_id" db:"user_id"`
+	Slug             string    `json:"slug" db:"slug"`
+	DisplayName      string    `json:"display_name" db:"display_name"`
+	Bio              string    `json:"bio" db:"bio"`
+	AvatarURL        string    `json:"avatar_url" db:"avatar_url"`
+	HeaderImageURL   string    `json:"header_image_url" db:"header_image_url"`
+	ThemeID          string    `json:"theme_id" db:"theme_id"`
+	CustomCSS        string    `json:"custom_css,omitempty" db:"custom_css"`
+	ShowUsernames    bool      `json:"show_usernames" db:"show_usernames"`
+	IsPublic         bool      `json:"is_public" db:"is_public"`
+	CustomDomain     string    `json:"custom_domain" db:"custom_domain"`
+	DomainVerified   bool      `json:"domain_verified" db:"domain_verified"`
+	AnalyticsEnabled bool      `json:"analytics_enabled" db:"analytics_enabled"`
+	MetaTitle        string    `json:"meta_title" db:"meta_title"`
+	MetaDescription  string    `json:"meta_description" db:"meta_description"`
+	OgImageURL       string    `json:"og_image_url" db:"og_image_url"`
+	ViewCount        int       `json:"view_count" db:"view_count"`
+	QRCodeEnabled    bool      `json:"qr_code_enabled" db:"qr_code_enabled"`
+	CreatedAt        time.Time `json:"created_at" db:"created_at"`
+	UpdatedAt        time.Time `json:"updated_at" db:"updated_at"`
+}
+
+// PublicProfile is the allowlisted profile data returned without owner authentication.
+type PublicProfile struct {
+	Slug           string `json:"slug"`
+	DisplayName    string `json:"display_name"`
+	Bio            string `json:"bio"`
+	AvatarURL      string `json:"avatar_url"`
+	HeaderImageURL string `json:"header_image_url"`
+	ShowUsernames  bool   `json:"show_usernames"`
+}
+
+// PublicView returns only fields approved for an unauthenticated profile response.
+func (p Profile) PublicView() PublicProfile {
+	return PublicProfile{
+		Slug:           p.Slug,
+		DisplayName:    p.DisplayName,
+		Bio:            p.Bio,
+		AvatarURL:      p.AvatarURL,
+		HeaderImageURL: p.HeaderImageURL,
+		ShowUsernames:  p.ShowUsernames,
+	}
 }
 
 // ProfileTheme represents custom theme settings for a profile
 type ProfileTheme struct {
-	ProfileID              string    `json:"profile_id" db:"profile_id"`
-	BackgroundType         string    `json:"background_type" db:"background_type"`
-	BackgroundValue        string    `json:"background_value" db:"background_value"`
-	ButtonStyle            string    `json:"button_style" db:"button_style"`
-	ButtonAnimation        string    `json:"button_animation" db:"button_animation"`
-	ButtonShadow           string    `json:"button_shadow" db:"button_shadow"`
-	FontOverride           string    `json:"font_override" db:"font_override"`
-	CustomCSS              string    `json:"custom_css" db:"custom_css"`
-	LinkThumbnailPosition  string    `json:"link_thumbnail_position" db:"link_thumbnail_position"`
-	UpdatedAt              time.Time `json:"updated_at" db:"updated_at"`
+	ProfileID             string    `json:"profile_id" db:"profile_id"`
+	BackgroundType        string    `json:"background_type" db:"background_type"`
+	BackgroundValue       string    `json:"background_value" db:"background_value"`
+	ButtonStyle           string    `json:"button_style" db:"button_style"`
+	ButtonAnimation       string    `json:"button_animation" db:"button_animation"`
+	ButtonShadow          string    `json:"button_shadow" db:"button_shadow"`
+	FontOverride          string    `json:"font_override" db:"font_override"`
+	CustomCSS             string    `json:"custom_css" db:"custom_css"`
+	LinkThumbnailPosition string    `json:"link_thumbnail_position" db:"link_thumbnail_position"`
+	UpdatedAt             time.Time `json:"updated_at" db:"updated_at"`
 }
 
 // ProfileMaintenance represents maintenance mode settings for a profile
 type ProfileMaintenance struct {
-	ProfileID    string         `json:"profile_id" db:"profile_id"`
-	Status       string         `json:"status" db:"status"`
-	Message      string         `json:"message" db:"message"`
-	BypassToken  string         `json:"bypass_token,omitempty" db:"bypass_token"`
-	StartedAt    time.Time      `json:"started_at" db:"started_at"`
-	EstimatedEnd sql.NullTime   `json:"estimated_end,omitempty" db:"estimated_end"`
+	ProfileID    string       `json:"profile_id" db:"profile_id"`
+	Status       string       `json:"status" db:"status"`
+	Message      string       `json:"message" db:"message"`
+	BypassToken  string       `json:"-" db:"bypass_token"`
+	StartedAt    time.Time    `json:"started_at" db:"started_at"`
+	EstimatedEnd sql.NullTime `json:"estimated_end,omitempty" db:"estimated_end"`
 }
 
 // QRCodeSettings represents QR code generation settings for a profile
 type QRCodeSettings struct {
-	ProfileID        string    `json:"profile_id" db:"profile_id"`
-	Size             int       `json:"size" db:"size"`
-	ErrorCorrection  string    `json:"error_correction" db:"error_correction"`
-	Style            string    `json:"style" db:"style"`
-	DarkColor        string    `json:"dark_color" db:"dark_color"`
-	LightColor       string    `json:"light_color" db:"light_color"`
-	LogoEnabled      bool      `json:"logo_enabled" db:"logo_enabled"`
-	LogoSize         int       `json:"logo_size" db:"logo_size"`
-	Format           string    `json:"format" db:"format"`
-	UpdatedAt        time.Time `json:"updated_at" db:"updated_at"`
+	ProfileID       string    `json:"profile_id" db:"profile_id"`
+	Size            int       `json:"size" db:"size"`
+	ErrorCorrection string    `json:"error_correction" db:"error_correction"`
+	Style           string    `json:"style" db:"style"`
+	DarkColor       string    `json:"dark_color" db:"dark_color"`
+	LightColor      string    `json:"light_color" db:"light_color"`
+	LogoEnabled     bool      `json:"logo_enabled" db:"logo_enabled"`
+	LogoSize        int       `json:"logo_size" db:"logo_size"`
+	Format          string    `json:"format" db:"format"`
+	UpdatedAt       time.Time `json:"updated_at" db:"updated_at"`
 }
 
 // ProfileTag represents a tag associated with a profile
@@ -80,20 +100,20 @@ type ProfileTag struct {
 
 // FeaturedProfile represents a featured profile
 type FeaturedProfile struct {
-	ProfileID    string       `json:"profile_id" db:"profile_id"`
-	FeaturedAt   time.Time    `json:"featured_at" db:"featured_at"`
+	ProfileID     string       `json:"profile_id" db:"profile_id"`
+	FeaturedAt    time.Time    `json:"featured_at" db:"featured_at"`
 	FeaturedUntil sql.NullTime `json:"featured_until,omitempty" db:"featured_until"`
-	Reason       string       `json:"reason" db:"reason"`
+	Reason        string       `json:"reason" db:"reason"`
 }
 
 // ProfileVerification represents verification status of a profile
 type ProfileVerification struct {
-	ProfileID        string         `json:"profile_id" db:"profile_id"`
-	Verified         bool           `json:"verified" db:"verified"`
-	VerificationType string         `json:"verification_type" db:"verification_type"`
-	VerificationData string         `json:"verification_data,omitempty" db:"verification_data"`
-	VerifiedAt       sql.NullTime   `json:"verified_at,omitempty" db:"verified_at"`
-	VerifiedBy       string         `json:"verified_by,omitempty" db:"verified_by"`
+	ProfileID        string       `json:"profile_id" db:"profile_id"`
+	Verified         bool         `json:"verified" db:"verified"`
+	VerificationType string       `json:"verification_type" db:"verification_type"`
+	VerificationData string       `json:"verification_data,omitempty" db:"verification_data"`
+	VerifiedAt       sql.NullTime `json:"verified_at,omitempty" db:"verified_at"`
+	VerifiedBy       string       `json:"verified_by,omitempty" db:"verified_by"`
 }
 
 var (
@@ -146,9 +166,9 @@ func (p *Profile) GetPublicURL(baseURL string) string {
 	return baseURL + "/" + p.Slug
 }
 
-// IsAccessible checks if the profile is accessible without password
+// IsAccessible reports whether the profile is public.
 func (p *Profile) IsAccessible() bool {
-	return p.IsPublic && !p.PasswordProtected
+	return p.IsPublic
 }
 
 // IncrementViewCount increments the view count

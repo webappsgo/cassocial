@@ -1,0 +1,29 @@
+{{template "admin" .}}
+
+{{define "content"}}
+<header class="page-header" aria-labelledby="footer-heading">
+  <h1 id="footer-heading" class="page-title">{{t "admin.footer.title"}}</h1>
+  <p>{{t "admin.footer.description"}}</p>
+</header>
+{{if .FlashError}}<p class="alert alert-error" role="alert">{{.FlashError}}</p>{{end}}
+{{if .FlashSuccess}}<p class="alert alert-success" role="status">{{.FlashSuccess}}</p>{{end}}
+<form method="post" action="{{.AdminBase}}/footer">
+  <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+  <div class="form-group">
+    <label for="footer-html">{{t "admin.footer.html"}}</label>
+    <textarea class="input" id="footer-html" name="html" rows="12" maxlength="262144">{{.RawHTML}}</textarea>
+    <p class="form-help">{{t "admin.footer.limits"}}</p>
+  </div>
+  <div class="form-actions"><button class="btn btn-primary" type="submit">{{t "admin.footer.save"}}</button></div>
+</form>
+<section class="section-card" aria-labelledby="footer-preview-heading">
+  <h2 id="footer-preview-heading">{{t "admin.footer.preview"}}</h2>
+  <h3>{{t "admin.footer.raw_input"}}</h3>
+  <pre class="code-block"><code>{{.RawHTML}}</code></pre>
+  <h3>{{t "admin.footer.sanitized_output"}}</h3>
+  {{if .WasSanitized}}<p class="alert alert-warning" role="status">{{t "admin.footer.unsafe_removed"}}</p>{{end}}
+  <pre class="code-block"><code>{{.SanitizedHTML}}</code></pre>
+  <h3>{{t "admin.footer.rendered_preview"}}</h3>
+  <div class="custom-footer-brand">{{.PreviewHTML}}</div>
+</section>
+{{end}}

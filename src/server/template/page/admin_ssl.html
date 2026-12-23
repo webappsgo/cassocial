@@ -1,0 +1,92 @@
+{{template "admin" .}}
+
+{{define "content"}}
+<div class="page-header">
+  <h1 class="page-title">{{t "admin.ssl.title"}}</h1>
+  <p class="text-muted">{{t "admin.ssl.description"}}</p>
+</div>
+{{if .Saved}}<div class="alert alert-success" role="status">{{t "admin.ssl.saved"}}</div>{{end}}
+{{if .Renewed}}<div class="alert alert-success" role="status">{{t "admin.ssl.renewed"}}</div>{{end}}
+{{if .RestartRequired}}<div class="alert alert-warning" role="status">{{t "admin.ssl.restart_notice"}}</div>{{end}}
+{{if .Warnings}}<div class="alert alert-warning" role="status"><p>{{t "admin.ssl.provider_needs"}}</p><ul>{{range .Warnings}}<li><code>{{.}}</code></li>{{end}}</ul></div>{{end}}
+<section class="section-card" aria-labelledby="ssl-status-heading">
+  <h2 id="ssl-status-heading">{{t "admin.ssl.status"}}</h2>
+  <dl>
+    <dt>{{t "admin.ssl.source"}}</dt><dd>{{t (printf "admin.ssl.source.%s" .Status.CertificateSource)}}</dd>
+    <dt>{{t "admin.ssl.expires"}}</dt><dd>{{if .Status.ExpiresAt}}<time datetime="{{.Status.ExpiresAt}}">{{.ExpiresAtDisplay}}</time>{{else}}{{t "admin.ssl.not_available"}}{{end}}</dd>
+    <dt>{{t "admin.ssl.last_attempt"}}</dt><dd>{{if .Status.LastAttemptAt}}<time datetime="{{.Status.LastAttemptAt}}">{{.LastAttemptDisplay}}</time>{{else}}{{t "admin.ssl.not_available"}}{{end}}</dd>
+    <dt>{{t "admin.ssl.last_error"}}</dt><dd>{{if .Status.LastErrorCode}}{{.Status.LastErrorCode}}{{else}}{{t "admin.ssl.none"}}{{end}}</dd>
+  </dl>
+  <form method="post" action="{{.AdminBase}}/ssl/renew">
+    <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+    <button class="btn btn-secondary" type="submit">{{t "admin.ssl.renew_now"}}</button>
+  </form>
+</section>
+<section class="section-card" aria-labelledby="ssl-settings-heading">
+  <h2 id="ssl-settings-heading">{{t "admin.ssl.tls"}}</h2>
+  <form method="post" action="{{.AdminBase}}/ssl">
+    <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+    <div class="form-group"><label><input class="check-box" type="checkbox" name="enabled" value="true"{{if .SSL.Enabled}} checked{{end}}> {{t "admin.ssl.enable_https"}} ({{t "admin.ssl.restart_required"}})</label></div>
+    <p>{{t "admin.ssl.manual_help"}}</p>
+    <div class="form-group"><label for="ssl-cert-path">{{t "admin.ssl.cert_path"}}</label><input class="input" id="ssl-cert-path" name="cert_file" value="{{.SSL.CertFile}}" autocomplete="off"><p class="form-help">{{t "admin.ssl.cert_path_help"}}</p></div>
+    <div class="form-group"><label for="ssl-key-path">{{t "admin.ssl.key_path"}}</label><input class="input" id="ssl-key-path" name="key_file" value="{{.SSL.KeyFile}}" autocomplete="off"><p class="form-help">{{t "admin.ssl.key_path_help"}}</p></div>
+    <div class="form-group"><label for="ssl-min-version">{{t "admin.ssl.min_tls_version"}}</label><select class="input" id="ssl-min-version" name="min_version"><option value="TLS1.2"{{if eq .SSL.MinVersion "TLS1.2"}} selected{{end}}>TLS 1.2</option><option value="TLS1.3"{{if eq .SSL.MinVersion "TLS1.3"}} selected{{end}}>TLS 1.3</option></select><p class="form-help">{{t "admin.ssl.min_tls_version_help"}}</p></div>
+    <fieldset><legend>{{t "admin.ssl.domains"}}</legend>
+      {{range $index, $domain := .SSL.Domains}}<div class="form-group"><label for="ssl-domain-{{$index}}">{{t "admin.ssl.domain"}}</label><input class="input" id="ssl-domain-{{$index}}" name="domains" value="{{$domain}}"></div>{{end}}
+      {{range $index := .ExtraRows}}<div class="form-group"><label for="ssl-domain-extra-{{$index}}">{{t "admin.ssl.additional_domain"}}</label><input class="input" id="ssl-domain-extra-{{$index}}" name="domains"></div>{{end}}
+    </fieldset>
+    <div class="form-group"><label><input class="check-box" type="checkbox" name="letsencrypt_enabled" value="true"{{if .SSL.LetsEncrypt.Enabled}} checked{{end}}> {{t "admin.ssl.enable_letsencrypt"}}</label></div>
+    <div class="form-group"><label for="ssl-email">{{t "admin.ssl.acme_email"}}</label><input class="input" id="ssl-email" name="letsencrypt_email" type="email" value="{{.SSL.LetsEncrypt.Email}}"></div>
+    <div class="form-group"><label for="ssl-challenge">{{t "admin.ssl.challenge_type"}}</label><select class="input" id="ssl-challenge" name="challenge"><option value="http-01"{{if eq .SSL.LetsEncrypt.Challenge "http-01"}} selected{{end}}>HTTP-01</option><option value="tls-alpn-01"{{if eq .SSL.LetsEncrypt.Challenge "tls-alpn-01"}} selected{{end}}>TLS-ALPN-01</option><option value="dns-01"{{if eq .SSL.LetsEncrypt.Challenge "dns-01"}} selected{{end}}>DNS-01</option></select></div>
+    <div class="form-group"><label><input class="check-box" type="checkbox" name="staging" value="true"{{if .SSL.LetsEncrypt.Staging}} checked{{end}}> {{t "admin.ssl.use_staging"}}</label></div>
+    <div class="form-group"><label for="ssl-dns-provider">{{t "admin.ssl.dns_provider"}}</label><select class="input" id="ssl-dns-provider" name="dns_provider"><option value="">{{t "admin.ssl.select_provider"}}</option>{{range .Providers}}<option value="{{.}}"{{if eq . $.SSL.LetsEncrypt.DNSProvider}} selected{{end}}>{{.}}</option>{{end}}</select></div>
+    <button class="btn btn-primary" type="submit">{{t "admin.ssl.save_settings"}}</button>
+  </form>
+</section>
+<section class="section-card" aria-labelledby="ssl-provider-heading">
+  <h2 id="ssl-provider-heading">{{t "admin.ssl.dns_fields"}}</h2>
+  <form method="get" action="{{.AdminBase}}/ssl">
+    <div class="form-group">
+      <label for="dns-provider">{{t "admin.ssl.dns_provider"}}</label>
+      <select class="input" id="dns-provider" name="provider" required>
+        <option value="">{{t "admin.ssl.choose_provider"}}</option>
+        {{range .Providers}}<option value="{{.}}"{{if eq . $.SelectedProvider}} selected{{end}}>{{.}}</option>{{end}}
+      </select>
+    </div>
+    <button class="btn btn-secondary" type="submit">{{t "admin.ssl.load_fields"}}</button>
+  </form>
+</section>
+{{if .SelectedProvider}}
+<section class="section-card" aria-labelledby="ssl-credentials-heading">
+  <h2 id="ssl-credentials-heading">{{.SelectedProvider}} {{t "admin.ssl.credentials"}}</h2>
+  <p>{{t "admin.ssl.credential_help"}}</p>
+  <p><a href="{{.ProviderDocsURL}}" rel="noreferrer">{{t "admin.ssl.provider_docs"}}</a></p>
+  {{if .Configured}}<ul>{{range .Configured}}<li><code>{{.}}</code> {{t "admin.ssl.configured"}}</li>{{end}}</ul>{{else}}<p>{{t "admin.ssl.no_credentials"}}</p>{{end}}
+  <form method="post" action="{{.AdminBase}}/ssl/dns-credentials" autocomplete="off">
+    <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+    <input type="hidden" name="dns_provider" value="{{.SelectedProvider}}">
+    {{range .Variables}}
+    <div class="form-group">
+      <label for="credential-{{.}}">{{.}}</label>
+      <input type="hidden" name="variable_name" value="{{.}}">
+      <input class="input" id="credential-{{.}}" name="variable_value" type="password" autocomplete="new-password" maxlength="4096">
+    </div>
+    {{end}}
+    <fieldset>
+      <legend>{{t "admin.ssl.additional_variables"}}</legend>
+      {{range $index := .ExtraRows}}
+      <div class="form-group">
+        <label for="custom-name-{{$index}}">{{t "admin.ssl.variable_name"}}</label>
+        <input class="input" id="custom-name-{{$index}}" name="variable_name" pattern="[A-Z][A-Z0-9_]{0,63}" maxlength="64">
+        <label for="custom-value-{{$index}}">{{t "admin.ssl.value"}}</label>
+        <input class="input" id="custom-value-{{$index}}" name="variable_value" type="password" autocomplete="new-password" maxlength="4096">
+      </div>
+      {{end}}
+    </fieldset>
+    <div class="form-group"><label for="current-password">{{t "admin.ssl.current_password"}}</label><input class="input" id="current-password" name="current_password" type="password" autocomplete="current-password" required></div>
+    <div class="form-group"><label><input class="check-box" type="checkbox" name="clear" value="true"> {{t "admin.ssl.clear_credentials"}}</label></div>
+    <button class="btn btn-primary" type="submit">{{t "admin.ssl.save_credentials"}}</button>
+  </form>
+</section>
+{{end}}
+{{end}}

@@ -1,0 +1,23 @@
+{{define "content"}}
+<div class="container container-sm">
+  <header class="page-header"><h1 class="page-title">{{.MetaTitle}}</h1></header>
+  {{if .Request}}
+  <section class="section-card" aria-labelledby="request-result-heading">
+    <h2 id="request-result-heading">{{t "privacy.request.status.result"}}</h2>
+    <p>{{t "privacy.request.status.state"}}: <strong>{{.Request.Status}}</strong></p>
+    <p>{{t "privacy.request.status.updated"}}: <time datetime="{{.Request.UpdatedAt.UTC.Format "2006-01-02T15:04:05Z07:00"}}">{{formatTime .Request.UpdatedAt}}</time></p>
+  </section>
+  {{else}}
+  <section class="section-card" aria-labelledby="request-status-heading">
+    <h2 id="request-status-heading">{{t "privacy.request.status.heading"}}</h2>
+    <p>{{t "privacy.request.status.help"}}</p>
+    <form method="post" action="/users/data/requests/{{.RequestID}}/status">
+      <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+      <label for="capability">{{t "privacy.request.status.capability"}}</label>
+      <input class="input" id="capability" name="capability" type="password" autocomplete="off" required>
+      <button class="btn" type="submit">{{t "privacy.request.status.submit"}}</button>
+    </form>
+  </section>
+  {{end}}
+</div>
+{{end}}

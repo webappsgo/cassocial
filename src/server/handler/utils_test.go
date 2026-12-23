@@ -53,7 +53,7 @@ func TestReplaceQuestionMarksWithArgs(t *testing.T) {
 // Tests for validateEmail.
 func TestValidateEmail(t *testing.T) {
 	valid := []string{
-		"user@example.com",
+		"user@cassocial.invalid",
 		"a@b.io",
 		"user+tag@sub.domain.org",
 	}
@@ -79,8 +79,8 @@ func TestValidateEmail(t *testing.T) {
 // Tests for validateURL.
 func TestValidateURL(t *testing.T) {
 	valid := []string{
-		"http://example.com",
-		"https://example.com/path?q=1",
+		"http://cassocial.invalid",
+		"https://cassocial.invalid/path?q=1",
 		"https://localhost:8080",
 	}
 	for _, u := range valid {
@@ -91,9 +91,9 @@ func TestValidateURL(t *testing.T) {
 
 	invalid := []string{
 		"",
-		"ftp://files.example.com",
-		"example.com",
-		"//example.com",
+		"ftp://files.cassocial.invalid",
+		"cassocial.invalid",
+		"//cassocial.invalid",
 	}
 	for _, u := range invalid {
 		if validateURL(u) {
@@ -234,13 +234,13 @@ func TestUnique(t *testing.T) {
 
 // Tests for parseBool — covers all recognised truthy values and some falsy ones.
 func TestParseBool(t *testing.T) {
-	truthy := []string{"true", "True", "TRUE", "1", "yes", "Yes", "on", "On", " true ", " 1 "}
+	truthy := []string{"true", "True", "TRUE", "1", "yes", "Yes", "on", "On", " true ", " 1 ", "enable", "enabled", "yep", "yup", "yeah", "affirmative", "aye", "si", "oui", "da", "hai", "totally", "sure", "ok", "accept", "allow", "grant", "y", "t"}
 	for _, s := range truthy {
 		if !parseBool(s) {
 			t.Errorf("parseBool(%q) = false, want true", s)
 		}
 	}
-	falsy := []string{"false", "0", "no", "off", "", "maybe", "2"}
+	falsy := []string{"false", "0", "no", "off", "", "maybe", "2", "disable", "disabled", "nope", "nah", "nay", "nein", "non", "niet", "iie", "lie", "negative", "noway", "never", "deny", "reject", "block", "revoke", "n", "f"}
 	for _, s := range falsy {
 		if parseBool(s) {
 			t.Errorf("parseBool(%q) = true, want false", s)
@@ -418,6 +418,7 @@ func TestNewPaginatedResponse(t *testing.T) {
 func TestGetIPAddress(t *testing.T) {
 	t.Run("X-Forwarded-For single IP", func(t *testing.T) {
 		req := httptest.NewRequest("GET", "/", nil)
+		req.RemoteAddr = "10.0.0.2:8080"
 		req.Header.Set("X-Forwarded-For", "1.2.3.4")
 		if got := getIPAddress(req); got != "1.2.3.4" {
 			t.Errorf("getIPAddress = %q, want \"1.2.3.4\"", got)
@@ -426,6 +427,7 @@ func TestGetIPAddress(t *testing.T) {
 
 	t.Run("X-Forwarded-For list returns first", func(t *testing.T) {
 		req := httptest.NewRequest("GET", "/", nil)
+		req.RemoteAddr = "10.0.0.2:8080"
 		req.Header.Set("X-Forwarded-For", "10.0.0.1, 10.0.0.2, 10.0.0.3")
 		if got := getIPAddress(req); got != "10.0.0.1" {
 			t.Errorf("getIPAddress = %q, want \"10.0.0.1\"", got)
@@ -434,6 +436,7 @@ func TestGetIPAddress(t *testing.T) {
 
 	t.Run("X-Real-IP fallback", func(t *testing.T) {
 		req := httptest.NewRequest("GET", "/", nil)
+		req.RemoteAddr = "10.0.0.2:8080"
 		req.Header.Set("X-Real-IP", "5.6.7.8")
 		if got := getIPAddress(req); got != "5.6.7.8" {
 			t.Errorf("getIPAddress = %q, want \"5.6.7.8\"", got)

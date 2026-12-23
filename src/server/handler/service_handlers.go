@@ -3,8 +3,8 @@ package handler
 import (
 	"net/http"
 
-	"github.com/casapps/cassocial/src/server/store"
-	"github.com/casapps/cassocial/src/server/model"
+	"github.com/webappsgo/cassocial/src/server/model"
+	"github.com/webappsgo/cassocial/src/server/store"
 )
 
 // ServiceHandlers handles service-related HTTP requests
@@ -58,7 +58,7 @@ func (h *ServiceHandlers) ListServices(w http.ResponseWriter, r *http.Request) {
 		respondError(w, http.StatusInternalServerError, "failed to fetch services")
 		return
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 
 	services := []model.Service{}
 	for rows.Next() {
@@ -104,7 +104,7 @@ func (h *ServiceHandlers) SearchServices(w http.ResponseWriter, r *http.Request)
 		respondError(w, http.StatusInternalServerError, "failed to search services")
 		return
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 
 	services := []model.Service{}
 	for rows.Next() {
@@ -139,7 +139,7 @@ func (h *ServiceHandlers) ListCategories(w http.ResponseWriter, r *http.Request)
 		respondError(w, http.StatusInternalServerError, "failed to fetch categories")
 		return
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 
 	categories := []map[string]interface{}{}
 	for rows.Next() {
@@ -185,7 +185,7 @@ func (h *ServiceHandlers) ListPopularServices(w http.ResponseWriter, r *http.Req
 		respondError(w, http.StatusInternalServerError, "failed to fetch popular services")
 		return
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 
 	services := []model.Service{}
 	for rows.Next() {

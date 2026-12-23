@@ -3,17 +3,15 @@
 .gitignore
 .gitattributes
 
-# GitHub/Gitea workflows
+# CI/CD workflows
 .github/
 .gitea/
-
-# Docker compose files (not needed in image; Dockerfile and rootfs/ are required)
-docker/docker-compose.yml
-docker/docker-compose.dev.yml
-docker/docker-compose.test.yml
+.forgejo/
+.gitlab-ci.yml
+Jenkinsfile
 
 # Runtime volume data (NEVER include in image)
-rootfs/
+volumes/
 
 # Build output
 binaries/
@@ -25,14 +23,24 @@ releases/
 *.swp
 *.swo
 
+# AI configuration
+.claude/
+.cursor/
+.aider/
+.ai/
+.windsurf/
+
 # Docs
+docs/
 *.md
+# Builds and embedded tests read the root README, so keep it
+!README.md
+
+# Build files
+Makefile
 
 # Tests
 tests/
-
-# CI/CD
-Jenkinsfile
 
 # Scripts
 scripts/

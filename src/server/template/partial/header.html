@@ -1,38 +1,136 @@
 {{define "header"}}
-<header role="banner">
-  <div class="container">
-    <div class="header-content">
-      <a href="/" class="brand-link" aria-label="{{.SiteName}} home">
-        <img src="/static/images/logo.svg" alt="{{.SiteName}}" class="logo" width="160" height="48">
-      </a>
+<header class="site-header" role="banner">
+  <a href="/" class="site-brand" aria-label="{{.SiteName}} home">
+    <img src="{{asset "images/logo.svg"}}" alt="{{.SiteName}}" width="160" height="48">
+  </a>
 
-      <button class="mobile-menu-toggle" aria-expanded="false" aria-controls="main-nav" aria-label="Toggle navigation">
-        <span aria-hidden="true">&#9776;</span>
-      </button>
+  <nav id="navigation" class="nav-links" aria-label="{{t "navigation.main"}}">
+    {{if or .IsAuthenticated .MultiUserEnabled}}
+    <a class="nav-link" href="/"{{if eq .ActiveNav "home"}} aria-current="page"{{end}}>{{t "nav.home"}}</a>
+    {{if .IsAuthenticated}}
+    <a class="nav-link" href="{{if .IsAdmin}}{{.AdminBase}}{{else}}{{.UserBase}}{{end}}"{{if eq .ActiveNav "dashboard"}} aria-current="page"{{end}}>{{t "nav.dashboard"}}</a>
+    {{else if .MultiUserEnabled}}
+    <a class="nav-link" href="{{.AuthBase}}/login"{{if eq .ActiveNav "login"}} aria-current="page"{{end}}>{{t "nav.login"}}</a>
+    {{if .RegistrationEnabled}}<a class="nav-link" href="{{.AuthBase}}/register"{{if eq .ActiveNav "register"}} aria-current="page"{{end}}>{{t "nav.register"}}</a>{{end}}
+    {{end}}
+    {{else if ne .ActiveNav "home"}}
+    <a class="nav-link" href="/">{{t "nav.home"}}</a>
+    {{end}}
+  </nav>
+  {{if or .IsAuthenticated .MultiUserEnabled}}
+  <label for="nav-toggle" class="nav-toggle btn btn-icon" aria-label="{{t "navigation.toggle"}}"><span aria-hidden="true">☰</span></label>
+  {{end}}
 
-      <nav id="main-nav" aria-label="Main navigation">
-        <ul>
-          <li><a href="/">Home</a></li>
-          {{if .IsAuthenticated}}
-          <li><a href="/dashboard">Dashboard</a></li>
-          {{if .IsAdmin}}
-          <li><a href="/admin">Admin</a></li>
-          {{end}}
-          <li><a href="/auth/logout">Logout</a></li>
-          {{else}}
-          <li><a href="/auth/login">Login</a></li>
-          {{if .RegistrationEnabled}}
-          <li><a href="/auth/register">Register</a></li>
-          {{end}}
-          {{end}}
-          <li>
-            <button class="theme-toggle" aria-label="Toggle dark/light theme" title="Toggle theme">
-              <span class="theme-toggle-slider" aria-hidden="true"></span>
-            </button>
+  <div class="site-header-actions">
+    {{if and .IsAuthenticated .MultiUserEnabled}}
+    {{if .NotificationCenterURL}}
+    <details class="notification-bell">
+      <summary class="btn btn-icon bell-button" aria-label="{{t "notifications.center.bell_label"}}">
+        <span aria-hidden="true">&#128276;</span>
+        {{if gt .UnreadNotifications 0}}<span class="badge badge-error">{{if gt .UnreadNotifications 9}}9+{{else}}{{.UnreadNotifications}}{{end}}</span>{{end}}
+      </summary>
+      <section class="section-card" aria-label="{{t "notifications.center.title"}}">
+        <h2>{{t "notifications.center.title"}}</h2>
+        {{if .NotificationItems}}
+        <ol class="notification-history">
+          {{range .NotificationItems}}
+          <li class="{{if not .Read}}notification-unread{{end}}">
+            <p><strong>{{.Title}}</strong></p>
+            <p>{{.Message}}</p>
+            <p><time datetime="{{.CreatedAt.UTC.Format "2006-01-02T15:04:05Z07:00"}}">{{formatTime .CreatedAt}}</time></p>
+            {{if not .Read}}
+            <form method="post" action="{{$.NotificationCenterURL}}/{{.ID}}/read">
+              <input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
+              <input type="hidden" name="redirect" value="{{$.NotificationCenterURL}}">
+              <button class="btn" type="submit">{{t "notifications.center.mark_read"}}</button>
+            </form>
+            {{end}}
+            {{if .Link}}<a class="site-header-link" href="{{.Link}}">{{t "notifications.center.related_page"}}</a>{{end}}
           </li>
+          {{end}}
+        </ol>
+        <form method="post" action="{{.NotificationReadAllURL}}">
+          <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+          <input type="hidden" name="redirect" value="{{.NotificationCenterURL}}">
+          <button class="btn" type="submit">{{t "notifications.center.mark_all_read"}}</button>
+        </form>
+        {{else}}
+        <p>{{t "notifications.center.empty"}}</p>
+        {{end}}
+        <a class="site-header-link" href="{{.NotificationCenterURL}}">{{t "notifications.center.view_all"}}</a>
+      </section>
+    </details>
+    {{end}}
+    <details class="profile-menu">
+      <summary class="profile-button" aria-label="{{t "navigation.user_menu"}}">
+        <span class="avatar" aria-hidden="true">&#128100;</span>
+        <span class="visually-hidden">{{.Username}}</span>
+      </summary>
+      <div class="profile-dropdown">
+        <span class="dropdown-header">{{.Username}}</span>
+        <a href="/users" class="dropdown-item">{{t "nav.profile"}}</a>
+        <a href="/users/settings" class="dropdown-item">{{t "nav.settings"}}</a>
+        <a href="/users/security" class="dropdown-item">{{t "navigation.security"}}</a>
+        <a href="/users/tokens" class="dropdown-item">{{t "users.settings.nav.tokens"}}</a>
+        <a href="/server/preferences" class="dropdown-item">{{t "navigation.preferences"}}</a>
+        {{if not $.PreferencesPage}}<form action="/server/preferences" method="POST" class="theme-toggle-form dropdown-item profile-dropdown-form">
+          <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+          <input type="hidden" name="theme" value="{{nextTheme .Theme}}">
+          <button type="submit" class="theme-button" data-js-theme-toggle aria-label="{{t "navigation.switch_theme"}}">{{t "preferences.theme"}}: {{t (printf "theme.%s" .Theme)}}</button>
+        </form>{{end}}
+        <a href="/server/help" class="dropdown-item">{{t "navigation.help"}}</a>
+        <form action="{{.LogoutURL}}" method="POST" class="dropdown-item profile-dropdown-form">
+          <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+          <button type="submit" class="btn btn-ghost">{{t "nav.logout"}}</button>
+        </form>
+      </div>
+    </details>
+    {{else}}
+    <a href="/server/preferences" class="site-header-link" aria-label="{{t "navigation.preferences"}}"><span aria-hidden="true">⚙</span></a>
+    {{if not .PreferencesPage}}<form action="/server/preferences" method="POST" class="theme-toggle-form">
+      <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+      <input type="hidden" name="theme" value="{{nextTheme .Theme}}">
+      <button type="submit" class="theme-button" data-js-theme-toggle aria-label="{{t "preferences.theme"}}: {{t (printf "theme.%s" .Theme)}}">◐</button>
+    </form>{{end}}
+    {{end}}
+  </div>
+  {{.HeaderHTML}}
+</header>
+{{end}}
+
+{{define "admin_header"}}
+<header class="topbar" role="banner">
+  <a href="{{.AdminBase}}" class="site-brand" aria-label="{{.SiteName}} administration">
+    <img src="{{asset "images/logo.svg"}}" alt="{{.SiteName}}" width="160" height="48">
+  </a>
+  <label for="admin-nav-toggle" class="nav-toggle btn btn-icon" aria-label="{{t "navigation.toggle"}}"><span aria-hidden="true">☰</span></label>
+  <div class="site-header-actions">
+    <span class="text-muted">{{.AdminUsername}}</span>
+    <details>
+      <summary class="btn">{{len .OnlineAdminUsernames}} {{t "admin.online.count"}}</summary>
+      <section class="section-card" aria-label="{{t "admin.online.title"}}">
+        <h2>{{t "admin.online.title"}}</h2>
+        <ul>
+          {{range .OnlineAdminUsernames}}<li>{{.}}</li>{{else}}<li>{{t "admin.online.empty"}}</li>{{end}}
         </ul>
-      </nav>
-    </div>
+      </section>
+    </details>
+    <a class="site-header-link" href="{{.AdminBase}}/info">{{t "admin.dashboard"}}</a>
+    {{if .AdminUsername}}
+    <form action="{{.AdminBase}}/{{.AdminUsername}}/preferences" method="POST" class="theme-toggle-form">
+      <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+      <input type="hidden" name="theme" value="{{nextTheme .AdminTheme}}">
+      <input type="hidden" name="font_size" value="{{.AdminFontSize}}">
+      {{if .AdminReduceMotion}}<input type="hidden" name="reduce_motion" value="on">{{end}}
+      <input type="hidden" name="date_format" value="{{.AdminDateFormat}}">
+      <input type="hidden" name="time_format" value="{{.AdminTimeFormat}}">
+      <button type="submit" class="btn theme-button" data-js-theme-toggle aria-label="{{t "navigation.switch_theme"}}">{{t "preferences.theme"}}: {{t (printf "theme.%s" .AdminTheme)}}</button>
+    </form>
+    {{end}}
+    <form action="/server/auth/logout" method="POST">
+      <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+      <button class="btn btn-secondary" type="submit">{{t "nav.logout"}}</button>
+    </form>
   </div>
 </header>
 {{end}}

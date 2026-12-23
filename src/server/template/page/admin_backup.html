@@ -1,0 +1,73 @@
+{{template "admin" .}}
+
+{{define "content"}}
+<div class="page-header"><h1 class="page-title">{{t "admin.backup.title"}}</h1><p class="text-muted">{{t "admin.backup.description"}}</p></div>
+{{if .FlashSuccess}}<div class="alert alert-success" role="status">{{.FlashSuccess}}</div>{{end}}
+{{if .FlashError}}<div class="alert alert-error" role="alert">{{.FlashError}}</div>{{end}}
+{{if not .EncryptionActive}}<div class="alert alert-warning" role="status">{{t "admin.backup.encryption_warning"}}</div>{{end}}
+<section class="section-card" aria-labelledby="backup-settings-title">
+  <h2 id="backup-settings-title">{{t "admin.backup.settings"}}</h2>
+  <form method="post" action="{{.AdminBase}}/backup/test">
+    <input type="hidden" name="csrf_token" value="{{.CSRFToken}}"><input type="hidden" name="action" value="save">
+    <div class="form-group"><label><input class="check-box" name="daily_enabled" type="checkbox"{{if .DailyEnabled}} checked{{end}}> {{t "admin.backup.daily_enabled"}}</label></div>
+    <div class="form-group"><label><input class="check-box" name="hourly_enabled" type="checkbox"{{if .HourlyEnabled}} checked{{end}}> {{t "admin.backup.hourly_enabled"}}</label></div>
+    <div class="form-group"><label for="daily_schedule">{{t "admin.backup.schedule"}}</label><input class="input" id="daily_schedule" name="daily_schedule" required value="{{.DailySchedule}}"></div>
+    <div class="grid">
+      <div class="form-group"><label for="max_backups">{{t "admin.backup.max_backups"}}</label><input class="input" id="max_backups" name="max_backups" type="number" min="1" required value="{{.Retention.MaxBackups}}"></div>
+      <div class="form-group"><label for="keep_weekly">{{t "admin.backup.keep_weekly"}}</label><input class="input" id="keep_weekly" name="keep_weekly" type="number" min="0" required value="{{.Retention.KeepWeekly}}"></div>
+      <div class="form-group"><label for="keep_monthly">{{t "admin.backup.keep_monthly"}}</label><input class="input" id="keep_monthly" name="keep_monthly" type="number" min="0" required value="{{.Retention.KeepMonthly}}"></div>
+      <div class="form-group"><label for="keep_yearly">{{t "admin.backup.keep_yearly"}}</label><input class="input" id="keep_yearly" name="keep_yearly" type="number" min="0" required value="{{.Retention.KeepYearly}}"></div>
+    </div>
+    <div class="form-group"><label for="max_total_size">{{t "admin.backup.max_total_size"}}</label><input class="input" id="max_total_size" name="max_total_size" required value="{{.Retention.MaxTotalSize}}"><span class="form-group-help">{{t "admin.backup.max_total_size_help"}}</span></div>
+    {{if .ConfirmHighRetention}}<div class="alert alert-warning" role="alert"><p>{{t "admin.backup.confirm_retention"}}</p><label><input class="check-box" name="confirm_high" type="checkbox" required> {{t "admin.backup.confirm_retention_check"}}</label></div>{{end}}
+    <fieldset class="stack"><legend>{{t "admin.backup.encryption"}}</legend>
+      <div class="form-group"><label><input class="check-box" name="encryption_enabled" type="checkbox"{{if .EncryptionActive}} checked{{end}}> {{t "admin.backup.encryption_enabled"}}</label></div>
+      <div class="form-group"><label for="encryption_password">{{t "admin.backup.encryption_password"}}</label><input class="input" id="encryption_password" name="encryption_password" type="password" autocomplete="new-password"></div>
+      <div class="form-group"><label for="encryption_password_confirm">{{t "admin.backup.encryption_password_confirm"}}</label><input class="input" id="encryption_password_confirm" name="encryption_password_confirm" type="password" autocomplete="new-password"></div>
+    </fieldset>
+    <fieldset class="stack"><legend>{{t "admin.backup.restore_limits"}}</legend>
+      <div class="grid">
+        <div class="form-group"><label for="max_archive_size">{{t "admin.backup.max_archive_size"}}</label><input class="input" id="max_archive_size" name="max_archive_size" required value="{{.RestoreLimits.MaxArchiveSize}}"></div>
+        <div class="form-group"><label for="max_expanded_size">{{t "admin.backup.max_expanded_size"}}</label><input class="input" id="max_expanded_size" name="max_expanded_size" required value="{{.RestoreLimits.MaxExpandedSize}}"></div>
+        <div class="form-group"><label for="max_files">{{t "admin.backup.max_files"}}</label><input class="input" id="max_files" name="max_files" type="number" min="1" required value="{{.RestoreLimits.MaxFiles}}"></div>
+        <div class="form-group"><label for="max_file_size">{{t "admin.backup.max_file_size"}}</label><input class="input" id="max_file_size" name="max_file_size" required value="{{.RestoreLimits.MaxFileSize}}"></div>
+        <div class="form-group"><label for="max_ratio">{{t "admin.backup.max_ratio"}}</label><input class="input" id="max_ratio" name="max_ratio" type="number" min="1" required value="{{.RestoreLimits.MaxRatio}}"></div>
+      </div>
+    </fieldset>
+    <button class="btn btn-primary" type="submit">{{t "admin.backup.save"}}</button>
+  </form>
+  {{if .BackupTestResults}}<div class="table-wrapper"><table class="data-table"><caption>{{t "admin.backup.verify_title"}}</caption><thead><tr><th scope="col">{{t "admin.backup.filename"}}</th><th scope="col">{{t "admin.backup.result"}}</th><th scope="col">{{t "admin.backup.details"}}</th></tr></thead><tbody>{{range .BackupTestResults}}<tr><td class="break-anywhere"><code>{{.Filename}}</code></td><td>{{if .Passed}}{{t "status.success"}}{{else}}{{t "status.error"}}{{end}}</td><td class="break-anywhere">{{if .Reason}}{{.Reason}}{{else}}<ul>{{range .Checks}}<li>{{t (printf "admin.backup.check.%s" .Name)}}: {{if eq .Status "passed"}}{{t "status.success"}}{{else if eq .Status "failed"}}{{t "status.error"}}{{else if eq .Status "not_run"}}{{t "admin.backup.not_run"}}{{else}}{{t "admin.backup.not_applicable"}}{{end}}{{if .Reason}} — {{.Reason}}{{end}}</li>{{end}}{{range .Files}}<li class="break-anywhere"><code>{{.Path}}</code>: {{if .Passed}}{{t "status.success"}}{{else}}{{t "status.error"}} {{.Reason}}{{end}}</li>{{end}}</ul>{{end}}</td></tr>{{end}}</tbody></table></div>{{end}}
+</section>
+<section class="section-card" aria-labelledby="backup-create-title">
+  <h2 id="backup-create-title">{{t "admin.backup.create"}}</h2>
+  <form method="post" action="{{.AdminBase}}/backup"><input type="hidden" name="csrf_token" value="{{.CSRFToken}}"><input type="hidden" name="action" value="create"><button class="btn btn-primary" type="submit">{{t "admin.backup.create"}}</button></form>
+</section>
+<section class="section-card" aria-labelledby="backup-verify-title">
+  <h2 id="backup-verify-title">{{t "admin.backup.verify_title"}}</h2>
+  <form method="post" action="{{.AdminBase}}/backup">
+    <input type="hidden" name="csrf_token" value="{{.CSRFToken}}"><input type="hidden" name="action" value="verify">
+    <div class="form-group"><label for="backup_filename">{{t "admin.backup.verify_file"}}</label><select class="input" id="backup_filename" name="backup_filename"><option value="">{{t "admin.backup.verify_newest"}}</option>{{range .Backups}}<option value="{{.Filename}}">{{.Filename}}</option>{{end}}</select></div>
+    <div class="form-group"><label for="backup_password">{{t "admin.backup.verify_password"}}</label><input class="input" id="backup_password" name="backup_password" type="password" autocomplete="current-password"></div>
+    <button class="btn btn-secondary" type="submit">{{t "admin.backup.verify"}}</button>
+  </form>
+</section>
+<section class="section-card" aria-labelledby="backup-restore-title">
+  <h2 id="backup-restore-title">{{t "admin.backup.restore.title"}}</h2>
+  {{if .Backups}}
+  <form method="post" action="{{.AdminBase}}/backup/restore">
+    <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+    <div class="form-group"><label for="restore_backup_file">{{t "admin.backup.verify_file"}}</label><select class="input" id="restore_backup_file" name="backup_file" required><option value="" disabled selected>{{t "admin.backup.verify_newest"}}</option>{{range .Backups}}<option value="{{.Filename}}">{{.Filename}}</option>{{end}}</select></div>
+    <div class="form-group"><label for="restore_password">{{t "admin.backup.verify_password"}}</label><input class="input" id="restore_password" name="password" type="password" autocomplete="current-password"></div>
+    <div class="form-group"><label for="restore_scheduled_password">{{t "admin.backup.scheduled_password"}}</label><input class="input" id="restore_scheduled_password" name="scheduled_backup_password" type="password" autocomplete="new-password"></div>
+    <div class="form-group"><label for="restore_confirm">{{t "admin.backup.restore.confirm"}}</label><input class="input" id="restore_confirm" name="confirm" type="text" required pattern="RESTORE" minlength="7" maxlength="7" autocomplete="off"></div>
+    <button class="btn btn-danger" type="submit">{{t "admin.backup.restore.submit"}}</button>
+  </form>
+  {{else}}<p>{{t "admin.backup.empty"}}</p>{{end}}
+</section>
+<section class="section-card" aria-labelledby="backup-list-title">
+  <h2 id="backup-list-title">{{t "admin.backup.list"}}</h2>
+  {{if .Backups}}<div class="table-wrapper"><table class="data-table"><caption>{{t "admin.backup.list"}}</caption><thead><tr><th scope="col">{{t "admin.backup.filename"}}</th><th scope="col">{{t "admin.backup.created_at"}}</th><th scope="col">{{t "admin.backup.size"}}</th><th scope="col">{{t "admin.backup.type"}}</th><th scope="col">{{t "admin.backup.download"}}</th></tr></thead><tbody>
+  {{range .Backups}}<tr><td class="break-anywhere"><code>{{.Filename}}</code></td><td>{{formatTime .CreatedAt}}</td><td data-size-bytes="{{.Size}}">{{.SizeDisplay}}</td><td>{{.Type}}</td><td><a href="{{$.APIBase}}/server/{{$.AdminPath}}/backup/{{.ID}}/download">{{t "admin.backup.download"}}</a></td></tr>{{end}}
+  </tbody></table></div>{{else}}<p>{{t "admin.backup.empty"}}</p>{{end}}
+</section>
+{{end}}

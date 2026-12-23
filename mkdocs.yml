@@ -1,59 +1,124 @@
-site_name: Cassocial Documentation
-site_description: Self-hosted link aggregator and social profile landing page
-site_author: casapps
-site_url: https://casapps-cassocial.readthedocs.io
+site_name: Cassocial
+site_url: https://webappsgo-cassocial.readthedocs.io
+site_description: Self-hosted link aggregator and social profile platform
+site_author: webappsgo
 
-repo_name: casapps/cassocial
-repo_url: https://github.com/casapps/cassocial
+repo_name: webappsgo/cassocial
+repo_url: https://github.com/webappsgo/cassocial
 edit_uri: edit/main/docs/
 
 theme:
   name: material
   palette:
-    # Dark mode (default)
-    - media: "(prefers-color-scheme: dark)"
-      scheme: slate
+    - scheme: slate
       primary: deep purple
-      accent: purple
+      accent: pink
       toggle:
         icon: material/brightness-4
         name: Switch to light mode
-    # Light mode
-    - media: "(prefers-color-scheme: light)"
-      scheme: default
-      primary: deep purple
-      accent: purple
+    - scheme: default
+      primary: indigo
+      accent: indigo
       toggle:
         icon: material/brightness-7
+        name: Switch to auto mode
+    - media: "(prefers-color-scheme)"
+      toggle:
+        icon: material/brightness-auto
         name: Switch to dark mode
   features:
+    - navigation.instant
+    - navigation.tracking
     - navigation.tabs
     - navigation.sections
+    - navigation.expand
     - navigation.top
+    - search.suggest
     - search.highlight
-    - search.share
     - content.code.copy
+    - content.action.edit
+  font:
+    text: Roboto
+    code: Roboto Mono
+  icon:
+    repo: fontawesome/brands/github
 
 extra_css:
   - stylesheets/dark.css
+  - stylesheets/light.css
+
+plugins:
+  - search
+  - minify:
+      minify_html: true
 
 markdown_extensions:
+  - abbr
   - admonition
-  - codehilite
+  - attr_list
+  - def_list
+  - footnotes
+  - meta
+  - md_in_html
+  - tables
   - toc:
       permalink: true
-  - pymdownx.highlight
-  - pymdownx.superfences
-  - pymdownx.tabbed
+      toc_depth: 3
+  - pymdownx.arithmatex:
+      generic: true
+  - pymdownx.betterem:
+      smart_enable: all
+  - pymdownx.caret
   - pymdownx.details
+  - pymdownx.emoji:
+      emoji_index: !!python/name:material.extensions.emoji.twemoji
+      emoji_generator: !!python/name:material.extensions.emoji.to_svg
+  - pymdownx.highlight:
+      anchor_linenums: true
+      line_spans: __span
+      pygments_lang_class: true
+  - pymdownx.inlinehilite
+  - pymdownx.keys
+  - pymdownx.magiclink:
+      repo_url_shorthand: true
+      user: webappsgo
+      repo: cassocial
+  - pymdownx.mark
+  - pymdownx.smartsymbols
+  - pymdownx.superfences:
+      custom_fences:
+        - name: mermaid
+          class: mermaid
+          format: !!python/name:pymdownx.superfences.fence_code_format
+  - pymdownx.tabbed:
+      alternate_style: true
+  - pymdownx.tasklist:
+      custom_checkbox: true
+  - pymdownx.tilde
+
+exclude_docs: |
+  /requirements.txt
 
 nav:
   - Home: index.md
-  - Installation: installation.md
-  - Configuration: configuration.md
-  - Admin Panel: admin.md
-  - API Reference: api.md
-  - CLI Reference: cli.md
-  - Security: security.md
-  - Integrations: integrations.md
-  - Development: development.md
+  - Getting Started:
+      - Installation: installation.md
+      - Configuration: configuration.md
+  - Usage:
+      - API Reference: api.md
+      - Model Context Protocol: mcp.md
+      - CLI Reference: cli.md
+      - Admin Panel: admin.md
+      - User Guide: users.md
+      - Security: security.md
+      - Integrations: integrations.md
+      - SMTP example: examples/smtp.md
+  - Development:
+      - Contributing: development.md
+      - Translating: translating.md
+
+extra:
+  social:
+    - icon: fontawesome/brands/git-alt
+      link: https://github.com/webappsgo/cassocial
+  generator: false

@@ -23,13 +23,22 @@ func TestCurrent_Production(t *testing.T) {
 }
 
 func TestCurrent_Development(t *testing.T) {
-	for _, val := range []string{"development", "dev", "debug", "DEVELOPMENT", "DEV", "DEBUG"} {
+	for _, val := range []string{"development", "dev", "DEVELOPMENT", "DEV"} {
 		t.Run(val, func(t *testing.T) {
 			t.Setenv("MODE", val)
 			if Current() != Development {
 				t.Errorf("Current() with MODE=%q = %q, want %q", val, Current(), Development)
 			}
 		})
+	}
+}
+
+func TestCurrent_Debug(t *testing.T) {
+	for _, val := range []string{"debug", "DEBUG"} {
+		t.Setenv("MODE", val)
+		if Current() != Debug {
+			t.Errorf("Current() with MODE=%q = %q, want %q", val, Current(), Debug)
+		}
 	}
 }
 
@@ -57,6 +66,10 @@ func TestIsDevelopment(t *testing.T) {
 	if !IsDevelopment() {
 		t.Error("IsDevelopment() = false, want true in dev mode")
 	}
+	t.Setenv("MODE", "debug")
+	if !IsDevelopment() {
+		t.Error("IsDevelopment() = false, want true in debug mode")
+	}
 
 	t.Setenv("MODE", "production")
 	if IsDevelopment() {
@@ -65,6 +78,7 @@ func TestIsDevelopment(t *testing.T) {
 }
 
 func TestIsDebug(t *testing.T) {
+	t.Setenv("MODE", "")
 	for _, val := range []string{"1", "yes", "true", "on", "enable", "enabled", "y", "t"} {
 		t.Run("truthy_"+val, func(t *testing.T) {
 			t.Setenv("DEBUG", val)
@@ -81,6 +95,16 @@ func TestIsDebug(t *testing.T) {
 				t.Errorf("IsDebug() = true with DEBUG=%q, want false", val)
 			}
 		})
+	}
+
+	t.Setenv("MODE", "debug")
+	t.Setenv("DEBUG", "")
+	if !IsDebug() {
+		t.Error("IsDebug() = false with MODE=debug and empty DEBUG, want true")
+	}
+	t.Setenv("DEBUG", "false")
+	if IsDebug() {
+		t.Error("IsDebug() = true with MODE=debug and DEBUG=false, want false")
 	}
 }
 
@@ -100,10 +124,10 @@ func TestFromString(t *testing.T) {
 	}{
 		{"development", Development},
 		{"dev", Development},
-		{"debug", Development},
+		{"debug", Debug},
 		{"DEVELOPMENT", Development},
 		{"DEV", Development},
-		{"DEBUG", Development},
+		{"DEBUG", Debug},
 		{"production", Production},
 		{"prod", Production},
 		{"PRODUCTION", Production},

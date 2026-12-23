@@ -6,8 +6,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
-	ossignal "os/signal"
 	"os/exec"
+	ossignal "os/signal"
 	"sync/atomic"
 	"syscall"
 	"testing"
@@ -114,24 +114,22 @@ func TestKillProcess_InvalidPID(t *testing.T) {
 	}
 }
 
-// TestKillProcess_Graceful_CurrentProcess exercises the graceful=true path by
-// sending SIGTERM to the current process. We mask the signal so the process is
-// not actually terminated.
+// TestKillProcess_Graceful_CurrentProcess exercises the graceful=true path
+// without delivering a terminating signal to the test process.
 func TestKillProcess_Graceful_CurrentProcess(t *testing.T) {
-	// Mask SIGTERM before sending it so the process survives.
-	sigChan := make(chan os.Signal, 1)
-	ossignal.Notify(sigChan, syscall.SIGTERM)
-	defer ossignal.Reset(syscall.SIGTERM)
-
+	originalSignal := processSignalFn
+	var received os.Signal
+	processSignalFn = func(_ *os.Process, signal os.Signal) error {
+		received = signal
+		return nil
+	}
+	defer func() { processSignalFn = originalSignal }()
 	err := killProcess(os.Getpid(), true)
 	if err != nil {
 		t.Errorf("killProcess(self, graceful=true) returned error: %v", err)
 	}
-
-	// Drain the channel so the masked signal doesn't linger.
-	select {
-	case <-sigChan:
-	default:
+	if received != syscall.SIGTERM {
+		t.Errorf("killProcess(self, graceful=true) sent %v, want SIGTERM", received)
 	}
 }
 

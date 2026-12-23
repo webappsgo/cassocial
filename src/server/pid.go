@@ -23,21 +23,27 @@ func CheckPIDFile(pidPath string) (bool, int, error) {
 	pid, err := strconv.Atoi(strings.TrimSpace(string(data)))
 	if err != nil {
 		// Corrupt PID file - remove it
-		os.Remove(pidPath)
+		if removeErr := os.Remove(pidPath); removeErr != nil && !os.IsNotExist(removeErr) {
+			return false, 0, fmt.Errorf("remove corrupt PID file: %w", removeErr)
+		}
 		return false, 0, nil
 	}
 
 	// Check if process is running
 	if !isProcessRunning(pid) {
 		// Stale PID file - remove it
-		os.Remove(pidPath)
+		if removeErr := os.Remove(pidPath); removeErr != nil && !os.IsNotExist(removeErr) {
+			return false, 0, fmt.Errorf("remove stale PID file: %w", removeErr)
+		}
 		return false, 0, nil
 	}
 
 	// Process exists - verify it's actually our process (not PID reuse)
 	if !isOurProcess(pid) {
 		// PID was reused by another process - remove stale file
-		os.Remove(pidPath)
+		if removeErr := os.Remove(pidPath); removeErr != nil && !os.IsNotExist(removeErr) {
+			return false, 0, fmt.Errorf("remove reused PID file: %w", removeErr)
+		}
 		return false, 0, nil
 	}
 
@@ -45,7 +51,7 @@ func CheckPIDFile(pidPath string) (bool, int, error) {
 }
 
 // WritePIDFile writes current process PID to file
-func WritePIDFile(pidPath string) error {
+func WritePIDFile(pidPath string, fileModes ...os.FileMode) error {
 	// Check for existing running instance first
 	running, existingPID, err := CheckPIDFile(pidPath)
 	if err != nil {
@@ -63,7 +69,11 @@ func WritePIDFile(pidPath string) error {
 
 	// Write our PID
 	pid := os.Getpid()
-	return os.WriteFile(pidPath, []byte(strconv.Itoa(pid)), 0644)
+	mode := os.FileMode(0644)
+	if len(fileModes) > 0 {
+		mode = fileModes[0]
+	}
+	return os.WriteFile(pidPath, []byte(strconv.Itoa(pid)), mode)
 }
 
 // RemovePIDFile removes PID file on shutdown

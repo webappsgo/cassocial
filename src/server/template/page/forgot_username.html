@@ -1,0 +1,20 @@
+{{template "base" .}}
+
+{{define "content"}}
+<div class="container">
+  <section class="section-card container-sm" aria-labelledby="forgot-username-title">
+    <div class="page-header"><h1 id="forgot-username-title" class="text-center page-title">{{t "auth.username_reminder.title"}}</h1></div>
+    <div class="stack">
+      {{if .FlashError}}<p class="alert alert-error" role="alert">{{.FlashError}}</p>{{end}}
+      {{if .FlashSuccess}}<p class="alert alert-success" role="status">{{.FlashSuccess}}</p>{{else}}
+      <form method="POST" action="{{.AuthBase}}/username/forgot">
+        <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+        <div class="form-group"><label for="email">Email address</label><input class="input" id="email" name="email" type="email" autocomplete="email" required value="{{.FormEmail}}"></div>
+        <button class="btn btn-primary btn--block" type="submit">{{t "auth.username_reminder.submit"}}</button>
+      </form>
+      {{end}}
+      <p class="text-center mt-2"><a href="{{.AuthBase}}/login">Sign in</a></p>
+    </div>
+  </section>
+</div>
+{{end}}

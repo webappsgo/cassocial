@@ -1,0 +1,66 @@
+{{template "admin" .}}
+
+{{define "content"}}
+<header class="page-header">
+  <h1 class="page-title">{{t "admin.ip_block.title"}}</h1>
+  <p class="text-muted">{{t "admin.ip_block.description"}}</p>
+</header>
+{{if .Error}}<p class="alert alert-error" role="alert">{{.Error}}</p>{{end}}
+{{if .Success}}<p class="alert alert-success" role="status">{{.Success}}</p>{{end}}
+
+{{if .Detail}}
+<section class="section-card" aria-labelledby="ip-block-detail-title">
+  <h2 id="ip-block-detail-title">{{t "admin.ip_block.details"}}</h2>
+  <dl class="stats-grid mt-2">
+    <div><dt>{{t "admin.ip_block.cidr"}}</dt><dd class="break-anywhere">{{if .Detail.CIDR}}{{.Detail.CIDR}}{{else}}{{.Detail.IP}}{{end}}</dd></div>
+    <div><dt>{{t "admin.ip_block.type"}}</dt><dd>{{t .DetailTypeKey}}</dd></div>
+    <div><dt>{{t "admin.ip_block.reason"}}</dt><dd>{{.Detail.Reason}}</dd></div>
+    <div><dt>{{t "admin.ip_block.blocked_at"}}</dt><dd>{{formatTime .Detail.BlockedAt}}</dd></div>
+    <div><dt>{{t "admin.ip_block.expires_at"}}</dt><dd>{{if .Detail.ExpiresAt}}{{formatTime .Detail.ExpiresAt}}{{else}}{{t "admin.ip_block.never"}}{{end}}</dd></div>
+    <div><dt>{{t "admin.ip_block.offense_count"}}</dt><dd>{{.Detail.OffenseCount}}</dd></div>
+  </dl>
+  <form method="post" action="{{.AdminBase}}/security/blocked-ips/{{.DetailPath}}/unblock">
+    <button class="btn btn-danger" type="submit">{{t "admin.ip_block.unblock"}}</button>
+  </form>
+  <form method="post" action="{{.AdminBase}}/security/blocked-ips/{{.DetailPath}}/update">
+    <div class="form-group"><label for="ip-block-update-reason">{{t "admin.ip_block.reason"}}</label><input class="input" id="ip-block-update-reason" name="reason" maxlength="255" value="{{.Detail.Reason}}"></div>
+    <button class="btn btn-secondary" name="operation" value="extend" type="submit">{{t "admin.ip_block.extend"}}</button>
+    <button class="btn btn-danger" name="operation" value="permanent" type="submit">{{t "admin.ip_block.make_permanent"}}</button>
+  </form>
+  <p><a href="{{.AdminBase}}/security/blocked-ips">{{t "button.back"}}</a></p>
+</section>
+{{end}}
+
+<section class="section-card" aria-labelledby="ip-block-add-title">
+  <h2 id="ip-block-add-title">{{t "admin.ip_block.add"}}</h2>
+  <form method="post" action="{{.AdminBase}}/security/blocked-ips">
+    <div class="form-group"><label for="ip-block-cidr">{{t "admin.ip_block.cidr"}}</label><input class="input" id="ip-block-cidr" name="cidr" required maxlength="128" autocomplete="off" aria-describedby="ip-block-cidr-help"><small id="ip-block-cidr-help">{{t "admin.ip_block.cidr_help"}}</small></div>
+    <div class="form-group"><label for="ip-block-type">{{t "admin.ip_block.type"}}</label><select class="input" id="ip-block-type" name="type" required><option value="temporary">{{t "admin.ip_block.temporary"}}</option><option value="extended">{{t "admin.ip_block.extended"}}</option><option value="permanent">{{t "admin.ip_block.permanent"}}</option></select></div>
+    <div class="form-group"><label for="ip-block-duration">{{t "admin.ip_block.duration"}}</label><input class="input" id="ip-block-duration" name="duration" maxlength="32"><small>{{t "admin.ip_block.duration_help"}}</small></div>
+    <div class="form-group"><label for="ip-block-reason">{{t "admin.ip_block.reason"}}</label><input class="input" id="ip-block-reason" name="reason" required maxlength="255"></div>
+    <button class="btn btn-primary" type="submit">{{t "admin.ip_block.block"}}</button>
+  </form>
+</section>
+
+<section class="section-card" aria-labelledby="ip-block-active-title">
+  <div class="cluster"><h2 id="ip-block-active-title">{{t "admin.ip_block.active"}}</h2><a class="btn btn-secondary" href="{{.AdminBase}}/security/blocked-ips/export">{{t "admin.ip_block.export"}}</a></div>
+  {{if .Blocks}}
+  <form method="post" action="{{.AdminBase}}/security/blocked-ips/bulk-unblock">
+    <div class="table-wrapper"><table class="data-table"><caption>{{t "admin.ip_block.active"}}</caption><thead><tr><th scope="col">{{t "admin.ip_block.select"}}</th><th scope="col">{{t "admin.ip_block.cidr"}}</th><th scope="col">{{t "admin.ip_block.type"}}</th><th scope="col">{{t "admin.ip_block.reason"}}</th><th scope="col">{{t "admin.ip_block.expires_at"}}</th><th scope="col">{{t "admin.ip_block.offense_count"}}</th><th scope="col">{{t "admin.ip_block.actions"}}</th></tr></thead><tbody>
+      {{range .Blocks}}<tr><td><input type="checkbox" name="cidr" value="{{.Target}}" aria-label="{{t "admin.ip_block.select"}} {{.Target}}"></td><td class="break-anywhere"><a href="{{$.AdminBase}}/security/blocked-ips/{{.Path}}">{{.Target}}</a></td><td>{{t .TypeKey}}</td><td class="break-anywhere">{{.Block.Reason}}</td><td>{{if .Never}}{{t "admin.ip_block.never"}}{{else}}{{.Expiry}}{{end}}</td><td>{{.Block.OffenseCount}}</td><td><a href="{{$.AdminBase}}/security/blocked-ips/{{.Path}}">{{t "admin.ip_block.details"}}</a></td></tr>{{end}}
+    </tbody></table></div>
+    <button class="btn btn-danger" type="submit">{{t "admin.ip_block.unblock_selected"}}</button>
+  </form>
+  {{else}}<p>{{t "admin.ip_block.empty"}}</p>{{end}}
+</section>
+
+<section class="section-card" aria-labelledby="ip-block-history-title">
+  <div class="cluster"><h2 id="ip-block-history-title">{{t "admin.ip_block.history"}}</h2><form method="post" action="{{.AdminBase}}/security/blocked-ips/expired"><button class="btn btn-secondary" type="submit">{{t "admin.ip_block.purge_expired"}}</button></form></div>
+  {{if .History}}
+  <div class="table-wrapper"><table class="data-table"><caption>{{t "admin.ip_block.history"}}</caption><thead><tr><th scope="col">{{t "admin.ip_block.cidr"}}</th><th scope="col">{{t "admin.ip_block.type"}}</th><th scope="col">{{t "admin.ip_block.reason"}}</th><th scope="col">{{t "admin.ip_block.blocked_at"}}</th><th scope="col">{{t "admin.ip_block.released_at"}}</th><th scope="col">{{t "admin.ip_block.released_by"}}</th></tr></thead><tbody>
+    {{range .History}}<tr><td class="break-anywhere">{{.Target}}</td><td>{{t .TypeKey}}</td><td class="break-anywhere">{{.Record.Reason}}</td><td>{{formatTime .Record.BlockedAt}}</td><td>{{if .Record.ReleasedAt}}{{formatTime .Record.ReleasedAt}}{{else}}{{t "admin.ip_block.active"}}{{end}}</td><td>{{.Record.ReleasedBy}}</td></tr>{{end}}
+  </tbody></table></div>
+  {{else}}<p>{{t "admin.ip_block.history_empty"}}</p>{{end}}
+</section>
+<p><a href="{{.AdminBase}}/security/allowlist">{{t "admin.ip_block.allowlist_link"}}</a></p>
+{{end}}

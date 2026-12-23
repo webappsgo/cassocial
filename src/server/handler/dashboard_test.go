@@ -6,8 +6,8 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	"github.com/casapps/cassocial/src/config"
-	"github.com/casapps/cassocial/src/server/store"
+	"github.com/webappsgo/cassocial/src/config"
+	"github.com/webappsgo/cassocial/src/server/store"
 )
 
 // newTestDashboardHandler creates a DashboardHandler with an in-memory DB and default config.
@@ -18,10 +18,10 @@ func newTestDashboardHandler(t *testing.T) (*DashboardHandler, *store.DB) {
 	if err != nil {
 		t.Fatalf("store.Connect returned error: %v", err)
 	}
-	t.Cleanup(func() { db.Close() })
+	t.Cleanup(func() { _ = db.Close() })
 
-	if err := db.RunMigrations(); err != nil {
-		t.Fatalf("RunMigrations returned error: %v", err)
+	if err := db.EnsureSchema(); err != nil {
+		t.Fatalf("EnsureSchema returned error: %v", err)
 	}
 
 	cfg := &config.Config{}
@@ -60,7 +60,7 @@ func TestDashboardHandler_HandleDashboard_WithAuth(t *testing.T) {
 	user := &store.User{
 		ID:           "dash-user-id-001",
 		Username:     "dashuser",
-		Email:        "dash@example.com",
+		Email:        "dash@cassocial.invalid",
 		PasswordHash: "x",
 		Role:         "user",
 		Status:       "active",
@@ -261,7 +261,7 @@ func TestDashboardHandler_HandleAccountSettings_WithAuth(t *testing.T) {
 	user := &store.User{
 		ID:           "settings-user-id-001",
 		Username:     "settingsuser",
-		Email:        "settings@example.com",
+		Email:        "settings@cassocial.invalid",
 		PasswordHash: "x",
 		Role:         "user",
 		Status:       "active",

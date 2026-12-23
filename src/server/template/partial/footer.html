@@ -1,20 +1,60 @@
 {{define "footer"}}
-<footer role="contentinfo">
-  <div class="container">
-    <div class="footer-content">
-      <p class="footer-text">
-        &copy; {{.CurrentYear}} {{.SiteName}} &mdash; self-hosted link aggregator
-      </p>
-      <ul class="footer-links">
-        <li><a href="/">Home</a></li>
-        <li><a href="/sitemap.xml">Sitemap</a></li>
-        <li><a href="https://github.com/casapps/cassocial" rel="noopener noreferrer" target="_blank">GitHub</a></li>
-        <li><a href="/.well-known/security.txt">Security</a></li>
-      </ul>
-      {{if .AppVersion}}
-      <p class="footer-text">v{{.AppVersion}}</p>
+{{if .IsAdmin}}
+<footer class="admin-footer" role="contentinfo">
+  <div class="cluster">
+    <span><a href="{{.AdminBase}}/info">{{.SiteName}} {{.AppVersion}}</a></span>
+    <span aria-hidden="true">•</span>
+    <span>
+      {{if eq .ServerStatus "healthy"}}
+      <span class="status status-ok" title="{{t "footer.status.healthy_title"}}" aria-hidden="true">●</span><span>{{t "footer.status.healthy"}}</span>
+      {{else if eq .ServerStatus "degraded"}}
+      <span class="status status-warning" title="{{t "footer.status.degraded_title"}}" aria-hidden="true">●</span><span>{{t "footer.status.degraded"}}</span>
+      {{else}}
+      <span class="status status-error" title="{{t "footer.status.issues_title"}}" aria-hidden="true">●</span><span>{{t "footer.status.issues"}}</span>
       {{end}}
-    </div>
+    </span>
   </div>
 </footer>
+{{else}}
+{{if .Footer.CustomHTML}}<div class="custom-footer-brand">{{.Footer.CustomHTML}}</div>{{end}}
+<footer class="site-footer" role="contentinfo">
+  {{if and .Footer.TorEnabled .Footer.TorRunning .Footer.OnionAddress .Footer.TorExpose}}
+  <p class="footer-onion">
+    <a href="/server/help#tor-access" aria-label="{{t "footer.tor_support"}}">🧅</a>
+    <code class="onion-address">{{.Footer.OnionAddress}}</code>
+    <button type="button" class="copy-btn" data-copy="{{.Footer.OnionAddress}}" aria-live="polite" aria-label="{{t "footer.copy_onion"}}">📋</button>
+  </p>
+  {{end}}
+  {{if and .Footer.I2PEnabled .Footer.I2PRunning .Footer.I2PAddress}}
+  <p class="footer-i2p">
+    <a href="/server/help#i2p-access" aria-label="{{t "footer.i2p_support"}}">🔗</a>
+    <code class="i2p-address">{{.Footer.I2PAddress}}</code>
+    <button type="button" class="copy-btn" data-copy="{{.Footer.I2PAddress}}" aria-live="polite" aria-label="{{t "footer.copy_i2p"}}">📋</button>
+  </p>
+  {{end}}
+  <p>
+    <a href="/server/about">{{t "footer.about"}}</a>
+    <span>•</span>
+    <a href="/server/privacy">{{t "footer.privacy"}}</a>
+    <span>•</span>
+    <a href="/server/terms">{{t "footer.terms"}}</a>
+    <span>•</span>
+    <a href="/server/help">{{t "footer.help"}}</a>
+    <span>•</span>
+    <a href="/server/docs/swagger">{{t "footer.api"}}</a>
+    <span>•</span>
+    <a href="/server/preferences">{{t "footer.preferences"}}</a>
+    <span>•</span>
+    <a href="/server/preferences#language" lang="{{.Lang}}">{{.LanguageName}}</a>
+  </p>
+  <p>
+    <a href="https://github.com/webappsgo/cassocial" target="_blank" rel="noopener noreferrer">{{t "footer.made_with"}}</a> ❤️
+    <span>•</span>
+    <span>{{.Footer.ProjectVersion}}</span>
+  </p>
+  {{if .Footer.BuildDateTime}}
+  <p><a href="/server/healthz">{{t "footer.last_update"}} {{.Footer.BuildDateTime}}</a></p>
+  {{end}}
+</footer>
+{{end}}
 {{end}}

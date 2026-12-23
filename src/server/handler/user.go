@@ -1,13 +1,15 @@
 package handler
 
 import (
+	"database/sql"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"time"
 
-	"github.com/casapps/cassocial/src/config"
-	"github.com/casapps/cassocial/src/server"
-	"github.com/casapps/cassocial/src/server/store"
+	"github.com/webappsgo/cassocial/src/config"
+	"github.com/webappsgo/cassocial/src/server"
+	"github.com/webappsgo/cassocial/src/server/store"
 )
 
 // UserHandler handles user-related HTTP requests
@@ -39,8 +41,8 @@ func (h *UserHandler) HandleRegister(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Check if registration is allowed
-	if !h.config.Cassocial.AllowRegistration {
-		h.renderError(w, http.StatusForbidden, "Registration is disabled")
+	if !h.config.Server.Users.Enabled || h.config.Server.Users.Registration.Mode != "open" {
+		http.NotFound(w, r)
 		return
 	}
 
@@ -76,6 +78,7 @@ func (h *UserHandler) HandleRegister(w http.ResponseWriter, r *http.Request) {
 
 	// Create user
 	user := &store.User{
+		ID:            generateUUID(),
 		Username:      req.Username,
 		Email:         req.Email,
 		PasswordHash:  passwordHash,
@@ -97,11 +100,16 @@ func (h *UserHandler) HandleRegister(w http.ResponseWriter, r *http.Request) {
 	}
 
 	_ = verificationToken
+	userID, err := accountIDJSON(h.db, "user", user.ID)
+	if err != nil {
+		h.renderError(w, http.StatusInternalServerError, "Failed to encode account ID")
+		return
+	}
 
 	h.renderJSON(w, http.StatusCreated, map[string]interface{}{
 		"status":  "success",
 		"message": "Registration successful. Please check your email to verify your account.",
-		"user_id": user.ID,
+		"user_id": userID,
 	})
 }
 
@@ -122,6 +130,10 @@ func (h *UserHandler) HandleVerifyEmail(w http.ResponseWriter, r *http.Request) 
 
 	user, err := h.db.GetUserByID(record.UserID)
 	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			h.renderError(w, http.StatusBadRequest, "Invalid or expired verification token")
+			return
+		}
 		h.renderError(w, http.StatusInternalServerError, "Failed to retrieve user")
 		return
 	}
@@ -132,7 +144,10 @@ func (h *UserHandler) HandleVerifyEmail(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 
-	h.db.DeleteEmailVerificationToken(tokenHash)
+	if err := h.db.DeleteEmailVerificationToken(tokenHash); err != nil {
+		h.renderError(w, http.StatusInternalServerError, "Failed to clear verification token")
+		return
+	}
 
 	h.renderJSON(w, http.StatusOK, map[string]string{
 		"status":  "success",
@@ -212,6 +227,10 @@ func (h *UserHandler) HandleResetPassword(w http.ResponseWriter, r *http.Request
 
 	user, err := h.db.GetUserByID(record.UserID)
 	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			h.renderError(w, http.StatusBadRequest, "Invalid or expired reset token")
+			return
+		}
 		h.renderError(w, http.StatusInternalServerError, "Failed to retrieve user")
 		return
 	}
@@ -222,7 +241,10 @@ func (h *UserHandler) HandleResetPassword(w http.ResponseWriter, r *http.Request
 		return
 	}
 
-	h.db.DeletePasswordResetToken(req.Token)
+	if err := h.db.DeletePasswordResetToken(req.Token); err != nil {
+		h.renderError(w, http.StatusInternalServerError, "Failed to clear password reset token")
+		return
+	}
 
 	h.renderJSON(w, http.StatusOK, map[string]string{
 		"status":  "success",
@@ -285,11 +307,6 @@ func (h *UserHandler) HandleAccountSettings(w http.ResponseWriter, r *http.Reque
 	http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
 }
 
-// Handle2FASetup handles 2FA setup
-func (h *UserHandler) Handle2FASetup(w http.ResponseWriter, r *http.Request) {
-	http.Error(w, "2FA setup not yet implemented", http.StatusNotImplemented)
-}
-
 // Helper functions
 
 // generateVerificationToken generates an email verification token and stores it in the database.
@@ -347,7 +364,7 @@ func (h *UserHandler) generatePasswordResetToken(email string) (string, error) {
 func (h *UserHandler) renderJSON(w http.ResponseWriter, status int, data interface{}) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
-	json.NewEncoder(w).Encode(data)
+	_ = json.NewEncoder(w).Encode(data)
 }
 
 // renderError renders an error response

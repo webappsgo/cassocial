@@ -1,0 +1,128 @@
+{{define "content"}}
+<div class="container">
+  <header class="page-header">
+    <h1 class="page-title">📦 {{.Body.Project.Name}} — {{t "health.title"}}</h1>
+    {{if .Body.Project.Tagline}}<p class="page-lead">{{.Body.Project.Tagline}}</p>{{end}}
+    {{if .Body.Project.Description}}<p>{{.Body.Project.Description}}</p>{{end}}
+  </header>
+
+  <div class="status-banner {{.StatusClass}}" role="status" aria-live="polite">
+    <span class="status-icon" aria-hidden="true">{{.StatusIcon}}</span>
+    <span class="status-text">{{.StatusMessage}}</span>
+  </div>
+  {{if .DegradedReasons}}
+  <section class="section-card" aria-labelledby="health-degraded-reasons-heading">
+    <h2 id="health-degraded-reasons-heading">{{t "health.degraded_reasons"}}</h2>
+    <ul>{{range .DegradedReasons}}<li>{{.}}</li>{{end}}</ul>
+  </section>
+  {{end}}
+
+  <section class="section-card" aria-labelledby="health-version-heading">
+    <h2 id="health-version-heading">ℹ️ {{t "health.section.version"}}</h2>
+    <dl class="info-list">
+      <dt>🏷️ {{t "health.label.version"}}</dt>
+      <dd><code>{{.Body.Version}}</code></dd>
+      <dt>🐹 {{t "health.label.go_version"}}</dt>
+      <dd><code>{{.Body.GoVersion}}</code></dd>
+      <dt>🔨 {{t "health.label.build_commit"}}</dt>
+      <dd><code class="long-string">{{.Body.Build.Commit}}</code></dd>
+      <dt>{{t "health.label.build_date"}}</dt>
+      <dd>{{if .BuildDateDisplay}}<time datetime="{{.Body.Build.Date}}">{{.BuildDateDisplay}}</time>{{else}}—{{end}}</dd>
+    </dl>
+  </section>
+
+  <section class="section-card" aria-labelledby="health-runtime-heading">
+    <h2 id="health-runtime-heading">⏱️ {{t "health.section.runtime"}}</h2>
+    <dl class="info-list">
+      <dt>{{t "health.label.uptime"}}</dt>
+      <dd>{{.UptimeDisplay}}</dd>
+      <dt>🚀 {{t "health.label.mode"}}</dt>
+      <dd><span class="badge">{{.ModeDisplay}}</span></dd>
+      <dt>{{t "health.label.checked"}}</dt>
+      <dd>{{if .CheckedDisplay}}<time datetime="{{.Body.Timestamp}}">{{.CheckedDisplay}}</time>{{else}}—{{end}}</dd>
+    </dl>
+  </section>
+
+  <section class="section-card" aria-labelledby="health-cluster-heading">
+    <h2 id="health-cluster-heading">🔗 {{t "health.section.cluster"}}</h2>
+    <p>{{.ClusterDisplay}}</p>
+  </section>
+
+  <section class="section-card" aria-labelledby="health-features-heading">
+    <h2 id="health-features-heading">🎛️ {{t "health.section.features"}}</h2>
+    <ul class="feature-list">
+      {{range .Features}}
+      <li class="{{.FeatureClass}}">
+        <span>{{.Name}}: <span class="status {{.Class}}">{{.Status}}</span></span>
+        {{if .Hostname}}
+        <div class="code-block">
+          <code class="code-content long-string">{{.Hostname}}</code>
+          <button class="copy-btn btn btn-secondary" type="button" data-js-copy data-copy="{{.Hostname}}" data-copied-label="{{t "copied"}}" data-copy-failed="{{t "action.copy_failed"}}" aria-label="{{t "health.copy"}} {{.Name}}">
+            <span aria-hidden="true">📋</span><span class="copy-text" aria-live="polite">{{t "health.copy"}}</span>
+          </button>
+        </div>
+        {{end}}
+      </li>
+      {{end}}
+    </ul>
+  </section>
+
+  <section class="section-card" aria-labelledby="health-checks-heading">
+    <h2 id="health-checks-heading">🔧 {{t "health.section.checks"}}</h2>
+    {{if .Components}}
+    <div class="table-wrapper">
+      <table class="data-table">
+        <thead><tr><th scope="col">{{t "health.section.checks"}}</th><th scope="col">{{t "health.label.status"}}</th></tr></thead>
+        <tbody>
+          {{range .Components}}
+          <tr><th scope="row">{{.Name}}</th><td><span class="status {{.Class}}">{{.Status}}</span></td></tr>
+          {{end}}
+        </tbody>
+      </table>
+    </div>
+    {{else}}
+    <p>{{t "health.empty_checks"}}</p>
+    {{end}}
+  </section>
+
+  <section class="section-card" aria-labelledby="health-stats-heading">
+    <h2 id="health-stats-heading">📈 {{t "health.section.stats"}}</h2>
+    <dl class="info-list stats-grid">
+      <dt>📥 {{t "health.stat.total_requests"}}</dt>
+      <dd>{{.RequestsTotal}}</dd>
+      <dt>📅 {{t "health.stat.requests_24h"}}</dt>
+      <dd>{{.Requests24h}}</dd>
+      <dt>🔌 {{t "health.stat.active_connections"}}</dt>
+      <dd>{{.ActiveConnections}}</dd>
+    </dl>
+  </section>
+
+  {{if .Body.Maintenance}}
+  <section class="section-card" aria-labelledby="health-maintenance-heading">
+    <h2 id="health-maintenance-heading">🚧 {{t "health.section.maintenance"}}</h2>
+    <p>{{t "health.maintenance.notice"}}</p>
+    <dl class="info-list">
+      <dt>{{t "health.maintenance.reason"}}</dt>
+      <dd><code>{{.MaintenanceReason}}</code></dd>
+      <dt>{{t "health.maintenance.message"}}</dt>
+      <dd class="long-string">{{.MaintenanceMessage}}</dd>
+      <dt>{{t "health.maintenance.self_healing"}}</dt>
+      <dd>{{.MaintenanceSelfHealingEnabled}}</dd>
+      <dt>{{t "health.maintenance.exhausted_label"}}</dt>
+      <dd>{{.MaintenanceSelfHealingExhausted}}</dd>
+      <dt>{{t "health.maintenance.attempts"}}</dt>
+      <dd>{{.MaintenanceAttempts}}</dd>
+      <dt>{{t "health.maintenance.last_attempt"}}</dt>
+      <dd>{{if .MaintenanceLastAttemptDisplay}}<time datetime="{{.MaintenanceLastAttemptISO}}">{{.MaintenanceLastAttemptDisplay}}</time>{{else}}—{{end}}</dd>
+      <dt>{{t "health.maintenance.next_attempt"}}</dt>
+      <dd>{{if .MaintenanceNextAttemptDisplay}}<time datetime="{{.MaintenanceNextAttemptISO}}">{{.MaintenanceNextAttemptDisplay}}</time>{{else}}—{{end}}</dd>
+    </dl>
+    {{if .MaintenanceSinceDisplay}}<p>{{t "health.maintenance.since"}}: <time datetime="{{.Body.Maintenance.Since}}">{{.MaintenanceSinceDisplay}}</time></p>{{end}}
+  </section>
+  {{end}}
+
+  <section class="health-footer" aria-label="{{t "health.last_checked"}}">
+    <p>{{t "health.last_checked"}}: {{if .CheckedDisplay}}<time datetime="{{.Body.Timestamp}}">{{.CheckedDisplay}}</time>{{else}}—{{end}}</p>
+  </section>
+</div>
+{{end}}

@@ -50,9 +50,6 @@ func TestGetDefaultTheme(t *testing.T) {
 	if th.ID != DefaultThemeID {
 		t.Errorf("default theme ID = %q, want %q", th.ID, DefaultThemeID)
 	}
-	if th.IsPremium {
-		t.Error("default theme should not be premium")
-	}
 }
 
 func TestGetLightTheme(t *testing.T) {
@@ -83,9 +80,6 @@ func TestGetOceanTheme(t *testing.T) {
 	if th.Name != "Ocean" {
 		t.Errorf("ocean theme name = %q, want Ocean", th.Name)
 	}
-	if !th.IsPremium {
-		t.Error("ocean theme should be premium")
-	}
 }
 
 func TestGetSunsetTheme(t *testing.T) {
@@ -95,9 +89,6 @@ func TestGetSunsetTheme(t *testing.T) {
 	}
 	if th.Name != "Sunset" {
 		t.Errorf("sunset theme name = %q, want Sunset", th.Name)
-	}
-	if !th.IsPremium {
-		t.Error("sunset theme should be premium")
 	}
 }
 
@@ -111,12 +102,12 @@ func TestIsValidHexColor(t *testing.T) {
 		{"#fff", true},
 		{"#abc", true},
 		{"#AABBCC", true},
-		{"ffffff", false},   // missing #
-		{"#gggggg", false},  // invalid hex chars
-		{"#12345", false},   // wrong length
+		{"ffffff", false},    // missing #
+		{"#gggggg", false},   // invalid hex chars
+		{"#12345", false},    // wrong length
 		{"#12345678", false}, // too long
 		{"", false},
-		{"1234", false},   // length 4 but no leading #
+		{"1234", false},    // length 4 but no leading #
 		{"1234567", false}, // length 7 but no leading #
 	}
 	for _, tt := range tests {

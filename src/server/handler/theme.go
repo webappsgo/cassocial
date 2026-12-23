@@ -4,8 +4,8 @@ import (
 	"encoding/json"
 	"net/http"
 
-	"github.com/casapps/cassocial/src/config"
-	"github.com/casapps/cassocial/src/server/store"
+	"github.com/webappsgo/cassocial/src/config"
+	"github.com/webappsgo/cassocial/src/server/store"
 )
 
 // ThemeHandler handles theme-related operations
@@ -50,9 +50,9 @@ type Gradient struct {
 
 // ButtonStyleConfig represents button styling
 type ButtonStyleConfig struct {
-	Shape      string `json:"shape"` // rounded, square, pill
-	Style      string `json:"style"` // filled, outlined, ghost
-	Animation  string `json:"animation"` // none, pulse, bounce, slide
+	Shape       string `json:"shape"`     // rounded, square, pill
+	Style       string `json:"style"`     // filled, outlined, ghost
+	Animation   string `json:"animation"` // none, pulse, bounce, slide
 	HoverEffect string `json:"hover_effect"`
 }
 
@@ -177,8 +177,8 @@ func (h *ThemeHandler) HandleSaveCustomTheme(w http.ResponseWriter, r *http.Requ
 	}
 
 	h.renderJSON(w, http.StatusOK, map[string]string{
-		"status":  "success",
-		"message": "Theme saved successfully",
+		"status":   "success",
+		"message":  "Theme saved successfully",
 		"theme_id": theme.ID,
 	})
 }
@@ -218,7 +218,7 @@ func (h *ThemeHandler) HandleGetGradientPresets(w http.ResponseWriter, r *http.R
 func (h *ThemeHandler) renderJSON(w http.ResponseWriter, status int, data interface{}) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
-	json.NewEncoder(w).Encode(data)
+	_ = json.NewEncoder(w).Encode(data)
 }
 
 // renderError renders an error response

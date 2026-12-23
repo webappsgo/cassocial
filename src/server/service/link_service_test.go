@@ -3,22 +3,18 @@ package service
 import (
 	"testing"
 
-	"github.com/casapps/cassocial/src/server/model"
-	"github.com/casapps/cassocial/src/server/store"
+	"github.com/webappsgo/cassocial/src/server/model"
+	"github.com/webappsgo/cassocial/src/server/store"
 )
 
-// newTestLinkDB creates an in-memory DB with all migrations run.
+// newTestLinkDB creates an in-memory DB with its schema initialized.
 func newTestLinkDB(t *testing.T) *store.DB {
 	t.Helper()
 
-	db, err := store.Connect("sqlite", ":memory:")
-	if err != nil {
-		t.Fatalf("store.Connect: %v", err)
-	}
-	t.Cleanup(func() { db.Close() })
+	db := connectLegacyTextUserDB(t)
 
-	if err := db.RunMigrations(); err != nil {
-		t.Fatalf("RunMigrations: %v", err)
+	if err := db.EnsureSchema(); err != nil {
+		t.Fatalf("EnsureSchema: %v", err)
 	}
 
 	return db
@@ -28,9 +24,9 @@ func newTestLinkDB(t *testing.T) *store.DB {
 func createTestUser(t *testing.T, db *store.DB, id, username string) {
 	t.Helper()
 	_, err := db.Exec(
-		`INSERT INTO users (id, username, email, password_hash, role, status, email_verified, two_factor_enabled, created_at, updated_at)
-		 VALUES (?, ?, ?, '$argon2id$v=19$m=65536,t=3,p=4$s$h', 'user', 'active', 1, 0, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)`,
-		id, username, username+"@example.com",
+		`INSERT INTO users (id, username, email, password_hash, role, status, email_verified, created_at, updated_at)
+		 VALUES (?, ?, ?, '$argon2id$v=19$m=65536,t=3,p=4$s$h', 'user', 'active', 1, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)`,
+		id, username, username+"@cassocial.invalid",
 	)
 	if err != nil {
 		t.Fatalf("createTestUser(%s): %v", id, err)
@@ -263,7 +259,7 @@ func TestLinkService_Update_Valid(t *testing.T) {
 	}
 
 	link.Title = "Updated Title"
-	link.URL = "https://updated.example.com"
+	link.URL = "https://example.com/updated"
 	if err := svc.Update(link); err != nil {
 		t.Fatalf("Update: %v", err)
 	}
@@ -397,7 +393,7 @@ func TestLinkService_Toggle_NotFound(t *testing.T) {
 
 func TestLinkService_Toggle_DBError(t *testing.T) {
 	svc, _ := newTestLinkService(t)
-	svc.db.Close()
+	_ = svc.db.Close()
 
 	err := svc.Toggle("any-id")
 	if err == nil {
@@ -605,7 +601,7 @@ func TestLinkService_Create_DBError_OnInsert(t *testing.T) {
 
 	link := validLink(profileID)
 	// Close the underlying connection so the INSERT fails.
-	svc.db.Close()
+	_ = svc.db.Close()
 
 	err := svc.Create(link)
 	if err == nil {
@@ -619,7 +615,7 @@ func TestLinkService_Create_DBError_OnInsert(t *testing.T) {
 
 func TestLinkService_GetByID_DBError(t *testing.T) {
 	svc, _ := newTestLinkService(t)
-	svc.db.Close()
+	_ = svc.db.Close()
 
 	_, err := svc.GetByID("any-id")
 	if err == nil {
@@ -636,7 +632,7 @@ func TestLinkService_GetByID_DBError(t *testing.T) {
 
 func TestLinkService_GetByProfileID_DBError(t *testing.T) {
 	svc, profileID := newTestLinkService(t)
-	svc.db.Close()
+	_ = svc.db.Close()
 
 	_, err := svc.GetByProfileID(profileID)
 	if err == nil {
@@ -650,7 +646,7 @@ func TestLinkService_GetByProfileID_DBError(t *testing.T) {
 
 func TestLinkService_GetActiveByProfileID_DBError(t *testing.T) {
 	svc, profileID := newTestLinkService(t)
-	svc.db.Close()
+	_ = svc.db.Close()
 
 	_, err := svc.GetActiveByProfileID(profileID)
 	if err == nil {
@@ -685,9 +681,9 @@ func TestLinkService_Update_DBError(t *testing.T) {
 		t.Fatalf("Create: %v", err)
 	}
 
-	svc.db.Close()
+	_ = svc.db.Close()
 
-	link.URL = "https://updated.example.com"
+	link.URL = "https://example.com/updated"
 	err := svc.Update(link)
 	if err == nil {
 		t.Error("Update with closed DB should return error")
@@ -706,7 +702,7 @@ func TestLinkService_Delete_DBError(t *testing.T) {
 		t.Fatalf("Create: %v", err)
 	}
 
-	svc.db.Close()
+	_ = svc.db.Close()
 
 	err := svc.Delete(link.ID)
 	if err == nil {
@@ -726,7 +722,7 @@ func TestLinkService_Reorder_DBError(t *testing.T) {
 		t.Fatalf("Create: %v", err)
 	}
 
-	svc.db.DB.Close()
+	_ = svc.db.Close()
 
 	err := svc.Reorder(profileID, []string{link.ID})
 	if err == nil {
@@ -740,7 +736,7 @@ func TestLinkService_Reorder_DBError(t *testing.T) {
 
 func TestLinkService_IncrementClickCount_DBError(t *testing.T) {
 	svc, _ := newTestLinkService(t)
-	svc.db.DB.Close()
+	_ = svc.db.Close()
 
 	err := svc.IncrementClickCount("any-id")
 	if err == nil {
@@ -754,7 +750,7 @@ func TestLinkService_IncrementClickCount_DBError(t *testing.T) {
 
 func TestLinkService_CountByProfileID_DBError(t *testing.T) {
 	svc, profileID := newTestLinkService(t)
-	svc.db.DB.Close()
+	_ = svc.db.Close()
 
 	_, err := svc.CountByProfileID(profileID)
 	if err == nil {
@@ -768,7 +764,7 @@ func TestLinkService_CountByProfileID_DBError(t *testing.T) {
 
 func TestLinkService_GetTopClickedLinks_DBError(t *testing.T) {
 	svc, profileID := newTestLinkService(t)
-	svc.db.DB.Close()
+	_ = svc.db.Close()
 
 	_, err := svc.GetTopClickedLinks(profileID, 5)
 	if err == nil {
@@ -782,7 +778,7 @@ func TestLinkService_GetTopClickedLinks_DBError(t *testing.T) {
 
 func TestLinkService_GetNextPosition_DBError(t *testing.T) {
 	svc, profileID := newTestLinkService(t)
-	svc.db.DB.Close()
+	_ = svc.db.Close()
 
 	_, err := svc.getNextPosition(profileID)
 	if err == nil {

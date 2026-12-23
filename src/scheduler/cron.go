@@ -7,6 +7,51 @@ import (
 	"time"
 )
 
+type taskSchedule struct {
+	cron     *cronSchedule
+	interval time.Duration
+}
+
+func parseSchedule(spec string) (*taskSchedule, error) {
+	normalized := strings.ToLower(strings.TrimSpace(spec))
+	switch normalized {
+	case "@hourly":
+		normalized = "0 * * * *"
+	case "@daily":
+		normalized = "0 0 * * *"
+	case "@weekly":
+		normalized = "0 0 * * 0"
+	case "@monthly":
+		normalized = "0 0 1 * *"
+	}
+	if strings.HasPrefix(normalized, "@every ") {
+		duration, err := time.ParseDuration(strings.TrimSpace(strings.TrimPrefix(normalized, "@every ")))
+		if err != nil || duration < 10*time.Second {
+			return nil, fmt.Errorf("invalid interval schedule %q: interval must be at least 10s", spec)
+		}
+		return &taskSchedule{interval: duration}, nil
+	}
+	cron, err := parseCron(normalized)
+	if err != nil {
+		return nil, err
+	}
+	return &taskSchedule{cron: cron}, nil
+}
+
+func (s *taskSchedule) matches(now, next time.Time) bool {
+	if s.interval > 0 {
+		return !now.Before(next)
+	}
+	return s.cron.match(now)
+}
+
+func (s *taskSchedule) next(after time.Time) time.Time {
+	if s.interval > 0 {
+		return after.Add(s.interval).Truncate(time.Second)
+	}
+	return s.cron.next(after)
+}
+
 // cronSchedule is a parsed 6-field cron expression (with seconds).
 // Field order: second minute hour day-of-month month day-of-week.
 // Each field is stored as a bitmask over its valid range.
@@ -26,12 +71,15 @@ type fieldRange struct {
 	max int
 }
 
-// parseCron parses a 6-field cron expression (second minute hour dom month dow).
+// parseCron parses standard 5-field or 6-field cron expressions.
 // Supported syntax per field: "*", "*/n", "a", "a-b", "a-b/n", and comma lists.
 func parseCron(spec string) (*cronSchedule, error) {
 	fields := strings.Fields(spec)
+	if len(fields) == 5 {
+		fields = append([]string{"0"}, fields...)
+	}
 	if len(fields) != 6 {
-		return nil, fmt.Errorf("invalid cron spec %q: expected 6 fields, got %d", spec, len(fields))
+		return nil, fmt.Errorf("invalid cron spec %q: expected 5 or 6 fields, got %d", spec, len(fields))
 	}
 
 	ranges := []fieldRange{
@@ -70,6 +118,12 @@ func parseCron(spec string) (*cronSchedule, error) {
 		domStar: stars[3],
 		dowStar: stars[5],
 	}, nil
+}
+
+// ValidateSchedule reports whether a scheduler cron expression is supported.
+func ValidateSchedule(spec string) error {
+	_, err := parseSchedule(spec)
+	return err
 }
 
 // parseField parses a single cron field into a bitmask. The returned bool

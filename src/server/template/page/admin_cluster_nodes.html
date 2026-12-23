@@ -1,0 +1,46 @@
+{{template "admin" .}}
+
+{{define "content"}}
+<header class="page-header">
+  <h1 class="page-title">{{t "admin.nodes.nav"}}</h1>
+  <p class="page-lead">{{t "admin.nodes.list.description"}}</p>
+</header>
+{{if .FlashError}}<div class="alert alert-error" role="alert">{{.FlashError}}</div>{{end}}
+
+<p><a class="btn btn-secondary" href="{{.AdminBase}}/nodes/settings">{{t "admin.nodes.title"}}</a></p>
+<p><a class="btn btn-primary" href="{{.AdminBase}}/nodes/add">{{t "admin.nodes.add.nav"}}</a></p>
+
+{{if .RegistryUnavailable}}
+<p class="empty-state">{{t "admin.nodes.cluster_unavailable"}}</p>
+{{else if .Nodes}}
+<div class="table-wrapper">
+  <table class="data-table">
+    <caption>{{t "admin.nodes.nav"}}</caption>
+    <thead>
+      <tr>
+        <th scope="col">{{t "admin.nodes.display_name"}}</th>
+        <th scope="col">{{t "admin.nodes.id"}}</th>
+        <th scope="col">{{t "admin.nodes.hostname"}}</th>
+        <th scope="col">{{t "admin.nodes.public_url"}}</th>
+        <th scope="col">{{t "admin.dashboard.status"}}</th>
+        <th scope="col">{{t "admin.nodes.last_heartbeat"}}</th>
+      </tr>
+    </thead>
+    <tbody>
+      {{range .Nodes}}
+      <tr>
+        <td>{{.DisplayName}}</td>
+        <td class="long-string">{{.ID}}</td>
+        <td class="long-string"><a href="{{$.AdminBase}}/nodes/{{.ID}}">{{.Hostname}}</a></td>
+        <td class="long-string">{{.PublicURL}}</td>
+        <td>{{t (printf "admin.nodes.status.%s" .Status)}}</td>
+        <td>{{formatDateTime .LastHeartbeat $.AdminDateFormat $.AdminTimeFormat}}</td>
+      </tr>
+      {{end}}
+    </tbody>
+  </table>
+</div>
+{{else}}
+<p class="empty-state">{{t "admin.nodes.empty"}}</p>
+{{end}}
+{{end}}

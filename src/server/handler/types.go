@@ -1,6 +1,6 @@
 package handler
 
-import "github.com/casapps/cassocial/src/server"
+import "github.com/webappsgo/cassocial/src/server"
 
 // Auth is an alias for server.Auth to avoid verbose qualification within this package.
 type Auth = server.Auth

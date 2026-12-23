@@ -4,10 +4,11 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
-	"github.com/casapps/cassocial/src/server/store"
+	"github.com/webappsgo/cassocial/src/server/store"
 )
 
 func newTestAnalyticsHandlers(t *testing.T) (*AnalyticsHandlers, *ProfileHandlers, *store.DB) {
@@ -31,10 +32,10 @@ func newPostgresDriverAnalyticsHandlers(t *testing.T) (*AnalyticsHandlers, *stor
 	if err != nil {
 		t.Fatalf("store.Connect: %v", err)
 	}
-	t.Cleanup(func() { db.Close() })
+	t.Cleanup(func() { _ = db.Close() })
 
-	if err := db.RunMigrations(); err != nil {
-		t.Fatalf("RunMigrations: %v", err)
+	if err := db.EnsureSchema(); err != nil {
+		t.Fatalf("EnsureSchema: %v", err)
 	}
 
 	db.Driver = "postgres"
@@ -58,8 +59,8 @@ func TestGetProfileAnalytics_NoAuth(t *testing.T) {
 func TestGetProfileAnalytics_NotOwner(t *testing.T) {
 	ah, ph, db := newTestAnalyticsHandlers(t)
 
-	ownerID := createTestUser(t, db, "analyticsowner", "analyticsowner@example.com")
-	otherID := createTestUser(t, db, "analyticsother", "analyticsother@example.com")
+	ownerID := createTestUser(t, db, "analyticsowner", "analyticsowner@cassocial.invalid")
+	otherID := createTestUser(t, db, "analyticsother", "analyticsother@cassocial.invalid")
 	profileID := createTestProfile(t, ph, ownerID, "analyticsownedslug")
 
 	req := httptest.NewRequest(http.MethodGet, "/api/analytics/profile/"+profileID, nil)
@@ -77,7 +78,7 @@ func TestGetProfileAnalytics_NotOwner(t *testing.T) {
 func TestGetProfileAnalytics_Valid(t *testing.T) {
 	ah, ph, db := newTestAnalyticsHandlers(t)
 
-	userID := createTestUser(t, db, "analyticsuser", "analyticsuser@example.com")
+	userID := createTestUser(t, db, "analyticsuser", "analyticsuser@cassocial.invalid")
 	profileID := createTestProfile(t, ph, userID, "analyticsslug")
 
 	tests := []struct {
@@ -142,7 +143,7 @@ func TestGetLinkAnalytics_NoAuth(t *testing.T) {
 func TestGetLinkAnalytics_Valid(t *testing.T) {
 	ah, ph, db := newTestAnalyticsHandlers(t)
 
-	userID := createTestUser(t, db, "linkanalyticsuser", "linkanalytics@example.com")
+	userID := createTestUser(t, db, "linkanalyticsuser", "linkanalytics@cassocial.invalid")
 	profileID := createTestProfile(t, ph, userID, "linkanalyticsslug")
 
 	req := httptest.NewRequest(http.MethodGet, "/api/analytics/links/"+profileID, nil)
@@ -172,7 +173,7 @@ func TestGetLinkAnalytics_MissingID(t *testing.T) {
 
 	req := httptest.NewRequest(http.MethodGet, "/api/analytics/links/", nil)
 	// PathValue("profile_id") returns "" when not set.
-	req = withUserID(req, "any-user-id")
+	req = withUserID(req, "999")
 
 	rr := httptest.NewRecorder()
 	ah.GetLinkAnalytics(rr, req)
@@ -186,8 +187,8 @@ func TestGetLinkAnalytics_MissingID(t *testing.T) {
 func TestGetLinkAnalytics_NotOwner(t *testing.T) {
 	ah, ph, db := newTestAnalyticsHandlers(t)
 
-	ownerID := createTestUser(t, db, "linkanalyticsowner", "linkanalyticsowner@example.com")
-	otherID := createTestUser(t, db, "linkanalyticsother", "linkanalyticsother@example.com")
+	ownerID := createTestUser(t, db, "linkanalyticsowner", "linkanalyticsowner@cassocial.invalid")
+	otherID := createTestUser(t, db, "linkanalyticsother", "linkanalyticsother@cassocial.invalid")
 	profileID := createTestProfile(t, ph, ownerID, "linkanalyticsownedslug")
 
 	req := httptest.NewRequest(http.MethodGet, "/api/analytics/links/"+profileID, nil)
@@ -211,7 +212,7 @@ func TestGetLinkAnalytics_NotOwner(t *testing.T) {
 func TestGetProfileAnalytics_WithData(t *testing.T) {
 	ah, ph, db := newTestAnalyticsHandlers(t)
 
-	userID := createTestUser(t, db, "analyticsdatauser", "analyticsdata@example.com")
+	userID := createTestUser(t, db, "analyticsdatauser", "analyticsdata@cassocial.invalid")
 	profileID := createTestProfile(t, ph, userID, "analyticsdataslug")
 
 	// Insert analytics events so inner loops execute.
@@ -222,8 +223,8 @@ func TestGetProfileAnalytics_WithData(t *testing.T) {
 		device    string
 		ipHash    string
 	}{
-		{"view", "https://example.com", "US", "mobile", "hash1"},
-		{"view", "https://example.com", "US", "desktop", "hash2"},
+		{"view", "https://cassocial.invalid", "US", "mobile", "hash1"},
+		{"view", "https://cassocial.invalid", "US", "desktop", "hash2"},
 		{"view", "https://other.com", "CA", "tablet", "hash3"},
 		{"click", "", "US", "mobile", "hash4"},
 	} {
@@ -265,13 +266,13 @@ func TestGetProfileAnalytics_WithData(t *testing.T) {
 func TestGetProfileAnalytics_WeekData(t *testing.T) {
 	ah, ph, db := newTestAnalyticsHandlers(t)
 
-	userID := createTestUser(t, db, "analyticsweekuser", "analyticsweek@example.com")
+	userID := createTestUser(t, db, "analyticsweekuser", "analyticsweek@cassocial.invalid")
 	profileID := createTestProfile(t, ph, userID, "analyticsweekslug")
 
 	// Insert a recent view event.
 	_, err := db.Exec(
 		`INSERT INTO analytics (id, profile_id, event_type, referrer, country, device_type, ip_hash, created_at)
-		 VALUES (?, ?, 'view', 'https://ref.example.com', 'DE', 'mobile', 'hashweek', datetime('now'))`,
+		 VALUES (?, ?, 'view', 'https://ref.cassocial.invalid', 'DE', 'mobile', 'hashweek', datetime('now'))`,
 		generateUUID(), profileID,
 	)
 	if err != nil {
@@ -296,7 +297,7 @@ func TestGetLinkAnalytics_WithData(t *testing.T) {
 	ah, ph, db := newTestAnalyticsHandlers(t)
 
 	lh := NewLinkHandlers(db)
-	userID := createTestUser(t, db, "linkanalyticsdatauser", "linkanalyticsdata@example.com")
+	userID := createTestUser(t, db, "linkanalyticsdatauser", "linkanalyticsdata@cassocial.invalid")
 	profileID := createTestProfile(t, ph, userID, "linkanalyticsdataslug")
 
 	// Create a link so the query returns rows.
@@ -329,7 +330,7 @@ func TestExportAnalytics_MissingID(t *testing.T) {
 	ah, _, _ := newTestAnalyticsHandlers(t)
 
 	req := httptest.NewRequest(http.MethodGet, "/api/analytics/export/", nil)
-	req = withUserID(req, "any-user-id")
+	req = withUserID(req, "999")
 
 	rr := httptest.NewRecorder()
 	ah.ExportAnalytics(rr, req)
@@ -343,8 +344,8 @@ func TestExportAnalytics_MissingID(t *testing.T) {
 func TestExportAnalytics_NotOwner(t *testing.T) {
 	ah, ph, db := newTestAnalyticsHandlers(t)
 
-	ownerID := createTestUser(t, db, "exportowner", "exportowner@example.com")
-	otherID := createTestUser(t, db, "exportother", "exportother@example.com")
+	ownerID := createTestUser(t, db, "exportowner", "exportowner@cassocial.invalid")
+	otherID := createTestUser(t, db, "exportother", "exportother@cassocial.invalid")
 	profileID := createTestProfile(t, ph, ownerID, "exportownedslug")
 
 	req := httptest.NewRequest(http.MethodGet, "/api/analytics/export/"+profileID+"?format=csv", nil)
@@ -363,7 +364,7 @@ func TestExportAnalytics_NotOwner(t *testing.T) {
 func TestExportAnalytics_CSV(t *testing.T) {
 	ah, ph, db := newTestAnalyticsHandlers(t)
 
-	userID := createTestUser(t, db, "exportcsvuser", "exportcsv@example.com")
+	userID := createTestUser(t, db, "exportcsvuser", "exportcsv@cassocial.invalid")
 	profileID := createTestProfile(t, ph, userID, "exportcsvslug")
 
 	req := httptest.NewRequest(http.MethodGet, "/api/analytics/export/"+profileID+"?format=csv", nil)
@@ -376,6 +377,15 @@ func TestExportAnalytics_CSV(t *testing.T) {
 	if rr.Code != http.StatusOK {
 		t.Errorf("ExportAnalytics csv returned %d, want %d; body: %s",
 			rr.Code, http.StatusOK, rr.Body.String())
+	}
+	if got := rr.Header().Get("Content-Type"); got != "text/csv; charset=utf-8" {
+		t.Errorf("ExportAnalytics csv Content-Type = %q, want text/csv; charset=utf-8", got)
+	}
+	if got := rr.Header().Get("Content-Disposition"); got == "" {
+		t.Error("ExportAnalytics csv missing Content-Disposition")
+	}
+	if !strings.Contains(rr.Body.String(), "Date,Event Type,Count") {
+		t.Errorf("ExportAnalytics csv missing exported column header: %s", rr.Body.String())
 	}
 }
 
@@ -396,13 +406,12 @@ func TestExportAnalytics_NoAuth(t *testing.T) {
 func TestExportAnalytics_Valid(t *testing.T) {
 	ah, ph, db := newTestAnalyticsHandlers(t)
 
-	userID := createTestUser(t, db, "exportanalyticsuser", "exportanalytics@example.com")
+	userID := createTestUser(t, db, "exportanalyticsuser", "exportanalytics@cassocial.invalid")
 	profileID := createTestProfile(t, ph, userID, "exportanalyticsslug")
 
 	req := httptest.NewRequest(http.MethodGet, "/api/analytics/export/"+profileID+"?format=json", nil)
 	req.SetPathValue("profile_id", profileID)
 	req = withUserID(req, userID)
-
 
 	rr := httptest.NewRecorder()
 	ah.ExportAnalytics(rr, req)
@@ -410,13 +419,22 @@ func TestExportAnalytics_Valid(t *testing.T) {
 	if rr.Code != http.StatusOK {
 		t.Errorf("ExportAnalytics returned %d, want %d; body: %s", rr.Code, http.StatusOK, rr.Body.String())
 	}
+	if got := rr.Header().Get("Content-Type"); got != "application/json" {
+		t.Errorf("ExportAnalytics json Content-Type = %q, want application/json", got)
+	}
+	var response map[string]interface{}
+	if err := json.NewDecoder(rr.Body).Decode(&response); err != nil {
+		t.Fatalf("ExportAnalytics json response is invalid: %v", err)
+	}
+	if response["profile_id"] != profileID {
+		t.Errorf("ExportAnalytics profile_id = %v, want %s", response["profile_id"], profileID)
+	}
 }
 
 // ---- postgres-driver branch coverage ----
 // These tests override db.Driver to "postgres" so the handler selects the $1/$2
 // placeholder queries.  The underlying SQLite rejects those queries, but the
 // code inside the branch is executed and the handlers degrade gracefully.
-
 
 // TestAnalyticsHelpers_PostgresDriver directly exercises the helper methods
 // with the postgres driver so their $1/$2 branches are covered.

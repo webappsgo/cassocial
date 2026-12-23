@@ -7,8 +7,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/casapps/cassocial/src/config"
-	"github.com/casapps/cassocial/src/server/store"
+	"github.com/webappsgo/cassocial/src/config"
+	"github.com/webappsgo/cassocial/src/server/store"
 )
 
 // newTestAdmin creates an Admin backed by an in-memory SQLite database.
@@ -19,10 +19,10 @@ func newTestAdmin(t *testing.T) *Admin {
 	if err != nil {
 		t.Fatalf("store.Connect returned error: %v", err)
 	}
-	t.Cleanup(func() { db.Close() })
+	t.Cleanup(func() { _ = db.Close() })
 
-	if err := db.RunMigrations(); err != nil {
-		t.Fatalf("RunMigrations returned error: %v", err)
+	if err := db.EnsureSchema(); err != nil {
+		t.Fatalf("EnsureSchema returned error: %v", err)
 	}
 
 	cfg := &config.Config{}

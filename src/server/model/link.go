@@ -2,8 +2,12 @@ package model
 
 import (
 	"errors"
+	"net/netip"
 	"net/url"
+	"strings"
 	"time"
+
+	"github.com/webappsgo/cassocial/src/common/netutil"
 )
 
 // Link represents a link on a user's profile
@@ -24,6 +28,17 @@ type Link struct {
 	UpdatedAt       time.Time `json:"updated_at" db:"updated_at"`
 }
 
+// PublicLink contains only the fields needed to render a public profile link card.
+type PublicLink struct {
+	Title           string `json:"title"`
+	Username        string `json:"username,omitempty"`
+	URL             string `json:"url"`
+	IconURL         string `json:"icon_url,omitempty"`
+	BackgroundColor string `json:"background_color,omitempty"`
+	TextColor       string `json:"text_color,omitempty"`
+	Position        int    `json:"position"`
+}
+
 // FooterItem represents a footer element on a profile
 type FooterItem struct {
 	ID        string    `json:"id" db:"id"`
@@ -37,14 +52,14 @@ type FooterItem struct {
 
 // Shortlink represents a shortened URL
 type Shortlink struct {
-	ID         string       `json:"id" db:"id"`
-	ShortCode  string       `json:"short_code" db:"short_code"`
-	TargetURL  string       `json:"target_url" db:"target_url"`
-	ProfileID  string       `json:"profile_id,omitempty" db:"profile_id"`
-	Title      string       `json:"title,omitempty" db:"title"`
-	ClickCount int          `json:"click_count" db:"click_count"`
-	ExpiresAt  *time.Time   `json:"expires_at,omitempty" db:"expires_at"`
-	CreatedAt  time.Time    `json:"created_at" db:"created_at"`
+	ID         string     `json:"id" db:"id"`
+	ShortCode  string     `json:"short_code" db:"short_code"`
+	TargetURL  string     `json:"target_url" db:"target_url"`
+	ProfileID  string     `json:"profile_id,omitempty" db:"profile_id"`
+	Title      string     `json:"title,omitempty" db:"title"`
+	ClickCount int        `json:"click_count" db:"click_count"`
+	ExpiresAt  *time.Time `json:"expires_at,omitempty" db:"expires_at"`
+	CreatedAt  time.Time  `json:"created_at" db:"created_at"`
 }
 
 // Valid footer item types
@@ -57,8 +72,8 @@ const (
 )
 
 var (
-	ErrTitleTooLong     = errors.New("title must be 100 characters or less")
-	ErrInvalidURL       = errors.New("invalid URL format")
+	ErrTitleTooLong      = errors.New("title must be 100 characters or less")
+	ErrInvalidURL        = errors.New("invalid URL format")
 	ErrInvalidFooterType = errors.New("invalid footer item type")
 )
 
@@ -70,7 +85,7 @@ func (l *Link) Validate() error {
 	}
 
 	// Validate URL format
-	if !isValidURL(l.URL) {
+	if !isValidProfileURL(l.URL) {
 		return ErrInvalidURL
 	}
 
@@ -117,7 +132,7 @@ func (f *FooterItem) Validate() error {
 // Validate validates the shortlink model
 func (s *Shortlink) Validate() error {
 	// Validate target URL
-	if !isValidURL(s.TargetURL) {
+	if !isValidProfileURL(s.TargetURL) {
 		return ErrInvalidURL
 	}
 
@@ -144,4 +159,28 @@ func isValidURL(urlStr string) bool {
 		return false
 	}
 	return u.Scheme != "" && u.Host != ""
+}
+
+func isValidProfileURL(urlStr string) bool {
+	u, err := url.Parse(urlStr)
+	if err != nil || (strings.ToLower(u.Scheme) != "http" && strings.ToLower(u.Scheme) != "https") || u.Hostname() == "" {
+		return false
+	}
+
+	hostname := strings.TrimSuffix(strings.ToLower(u.Hostname()), ".")
+	if ip, err := netip.ParseAddr(hostname); err == nil {
+		return netutil.IsPublicIP(ip)
+	}
+
+	if !strings.Contains(hostname, ".") {
+		return false
+	}
+
+	for _, suffix := range []string{".localhost", ".local", ".localdomain", ".internal", ".intranet", ".lan", ".home", ".home.arpa", ".corp", ".test", ".example", ".invalid"} {
+		if hostname == strings.TrimPrefix(suffix, ".") || strings.HasSuffix(hostname, suffix) {
+			return false
+		}
+	}
+
+	return true
 }

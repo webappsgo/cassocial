@@ -2,79 +2,67 @@
 
 {{define "content"}}
 <div class="container mt-3">
-  <div class="d-flex justify-between align-center mb-3">
-    <h1>Dashboard</h1>
-    <a href="/dashboard/profiles/new" class="btn btn-primary btn-rounded">Add Profile</a>
+  <div class="cluster mb-3">
+    <h1 class="page-title">{{t "nav.dashboard"}}</h1>
+    <a href="{{.UserBase}}/profiles/new" class="btn btn-primary">{{t "dashboard.add_profile"}}</a>
   </div>
 
   {{if .FlashSuccess}}
   <div class="alert alert-success" role="alert">
     <span>{{.FlashSuccess}}</span>
-    <button class="alert-close" aria-label="Dismiss">&times;</button>
+    <button class="btn btn-icon" data-js-alert-close aria-label="{{t "action.dismiss"}}">&times;</button>
   </div>
   {{end}}
   {{if .FlashError}}
-  <div class="alert alert-danger" role="alert">
+  <div class="alert alert-error" role="alert">
     <span>{{.FlashError}}</span>
-    <button class="alert-close" aria-label="Dismiss">&times;</button>
+    <button class="btn btn-icon" data-js-alert-close aria-label="{{t "action.dismiss"}}">&times;</button>
   </div>
   {{end}}
 
-  <section aria-labelledby="stats-heading" class="mb-4">
-    <h2 id="stats-heading" class="sr-only">Your statistics</h2>
-    <div class="stats-grid">
-      <div class="stat-card">
-        <span class="stat-value">{{.Stats.TotalProfiles}}</span>
-        <span class="stat-label">Profiles</span>
-      </div>
-      <div class="stat-card">
-        <span class="stat-value">{{.Stats.TotalLinks}}</span>
-        <span class="stat-label">Links</span>
-      </div>
-      <div class="stat-card">
-        <span class="stat-value">{{.Stats.TotalViews}}</span>
-        <span class="stat-label">Profile Views</span>
-      </div>
-      <div class="stat-card">
-        <span class="stat-value">{{.Stats.TotalClicks}}</span>
-        <span class="stat-label">Link Clicks</span>
-      </div>
-    </div>
+  <section aria-labelledby="stats-heading" class="section-card mb-4">
+    <h2 id="stats-heading" class="visually-hidden">{{t "dashboard.stats.heading"}}</h2>
+    <dl class="stats-grid">
+      <div><dt class="info-label">{{t "dashboard.stats.profiles"}}</dt><dd class="info-value">{{.Stats.TotalProfiles}}</dd></div>
+      <div><dt class="info-label">{{t "dashboard.stats.links"}}</dt><dd class="info-value">{{.Stats.TotalLinks}}</dd></div>
+      <div><dt class="info-label">{{t "dashboard.stats.views"}}</dt><dd class="info-value">{{.Stats.TotalViews}}</dd></div>
+      <div><dt class="info-label">{{t "dashboard.stats.clicks"}}</dt><dd class="info-value">{{.Stats.TotalClicks}}</dd></div>
+    </dl>
   </section>
 
-  <section aria-labelledby="profiles-heading">
-    <h2 id="profiles-heading">Your Profiles</h2>
+  <section aria-labelledby="profiles-heading" class="section-card">
+    <h2 id="profiles-heading">{{t "dashboard.profiles.heading"}}</h2>
     {{if .Profiles}}
-    <div class="grid-2 mt-2">
+    <div class="grid mt-2">
       {{range .Profiles}}
-      <div class="card">
-        <div class="card-header d-flex justify-between align-center">
-          <h3 class="card-title mb-0">{{if .DisplayName}}{{.DisplayName}}{{else}}@{{.Slug}}{{end}}</h3>
+      <div class="section-card">
+        <div class="page-header cluster">
+          <h2 class="mb-0">{{if .DisplayName}}{{.DisplayName}}{{else}}@{{.Slug}}{{end}}</h2>
           {{if .IsPublic}}
-          <span class="badge badge-verified" aria-label="Public profile">Public</span>
+          <span class="badge badge-ok" aria-label="{{t "profile.public"}}">{{t "profile.public"}}</span>
           {{else}}
-          <span class="badge" aria-label="Private profile">Private</span>
+          <span class="badge" aria-label="{{t "profile.private"}}">{{t "profile.private"}}</span>
           {{end}}
         </div>
-        <div class="card-body">
-          <p class="footer-text">
+        <div class="stack">
+          <p class="text-muted">
             <a href="/{{.Slug}}" target="_blank" rel="noopener noreferrer">/{{.Slug}}</a>
           </p>
           {{if .Bio}}<p>{{.Bio}}</p>{{end}}
         </div>
-        <div class="card-footer d-flex gap-1">
-          <a href="/dashboard/profiles/{{.ID}}/edit" class="btn btn-secondary btn-rounded btn-sm">Edit</a>
-          <a href="/dashboard/profiles/{{.ID}}/links" class="btn btn-secondary btn-rounded btn-sm">Links</a>
-          <a href="/{{.Slug}}" target="_blank" rel="noopener noreferrer" class="btn btn-secondary btn-rounded btn-sm">View</a>
+        <div class="cluster cluster gap-1">
+          <a href="{{$.UserBase}}/profiles/{{.ID}}" class="btn btn-secondary btn-sm">{{t "profile.edit"}}</a>
+          <a href="{{$.UserBase}}/profiles/{{.ID}}/links" class="btn btn-secondary btn-sm">{{t "profile.links"}}</a>
+          <a href="/{{.Slug}}" target="_blank" rel="noopener noreferrer" class="btn btn-secondary btn-sm">{{t "dashboard.view_profile"}}</a>
         </div>
       </div>
       {{end}}
     </div>
     {{else}}
-    <div class="card text-center mt-2">
-      <div class="card-body">
-        <p>You have no profiles yet.</p>
-        <a href="/dashboard/profiles/new" class="btn btn-primary btn-rounded mt-2">Create your first profile</a>
+    <div class="section-card text-center mt-2">
+      <div class="stack">
+        <p>{{t "dashboard.profiles.empty"}}</p>
+        <a href="{{.UserBase}}/profiles/new" class="btn btn-primary mt-2">{{t "dashboard.profiles.create_first"}}</a>
       </div>
     </div>
     {{end}}

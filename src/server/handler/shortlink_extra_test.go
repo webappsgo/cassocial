@@ -7,11 +7,14 @@ package handler
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
-	"github.com/casapps/cassocial/src/server/store"
+	"github.com/webappsgo/cassocial/src/server/store"
 )
 
 // newTestShortlinkHandler returns a ShortlinkHandler backed by an in-memory DB
@@ -21,7 +24,10 @@ func newTestShortlinkHandler(t *testing.T) (*ShortlinkHandler, *store.DB, string
 
 	_, db := newTestProfileHandlers(t)
 	h := NewShortlinkHandler(nil, db)
-	userID := createTestUser(t, db, "sluser", "sluser@example.com")
+	userID := createTestUser(t, db, "sluser", "sluser@cassocial.invalid")
+	if err := db.CreateProfile(&store.Profile{ID: userID, UserID: userID, Slug: "sl-" + userID, IsPublic: true}); err != nil {
+		t.Fatalf("create shortlink profile: %v", err)
+	}
 
 	return h, db, userID
 }
@@ -30,6 +36,11 @@ func newTestShortlinkHandler(t *testing.T) (*ShortlinkHandler, *store.DB, string
 func postShortlinkCreate(t *testing.T, h *ShortlinkHandler, userID string, body interface{}) *httptest.ResponseRecorder {
 	t.Helper()
 
+	if values, ok := body.(map[string]interface{}); ok {
+		if _, exists := values["profile_id"]; !exists {
+			values["profile_id"] = userID
+		}
+	}
 	data, _ := json.Marshal(body)
 	req := httptest.NewRequest(http.MethodPost, "/api/shortlinks", bytes.NewReader(data))
 	req.Header.Set("Content-Type", "application/json")
@@ -133,9 +144,67 @@ func TestHandleCreateShortlink_Success_CustomCode(t *testing.T) {
 	}
 
 	var resp map[string]interface{}
-	json.NewDecoder(rr.Body).Decode(&resp)
+	if err := json.NewDecoder(rr.Body).Decode(&resp); err != nil {
+		t.Fatalf("decode response: %v", err)
+	}
 	if resp["code"] != "mycode" {
 		t.Errorf("code = %v, want mycode", resp["code"])
+	}
+}
+
+func TestHandleCreateShortlinkDoesNotBuildURLFromInvalidHost(t *testing.T) {
+	h, _, userID := newTestShortlinkHandler(t)
+	t.Setenv("DOMAIN", "")
+	body, err := json.Marshal(map[string]string{
+		"profile_id":  userID,
+		"url":         "https://example.com/profile",
+		"custom_code": "safecode",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	request := httptest.NewRequest(http.MethodPost, "/api/shortlinks", bytes.NewReader(body))
+	request.Host = "attacker.invalid/evil"
+	request = withUserID(request, userID)
+	response := httptest.NewRecorder()
+	h.HandleCreateShortlink(response, request)
+	if response.Code != http.StatusCreated {
+		t.Fatalf("create shortlink status = %d, want 201: %s", response.Code, response.Body.String())
+	}
+	var payload map[string]any
+	if err := json.NewDecoder(response.Body).Decode(&payload); err != nil {
+		t.Fatal(err)
+	}
+	if payload["short_url"] != "" {
+		t.Fatalf("short_url = %v, want empty for an invalid request host", payload["short_url"])
+	}
+}
+
+func TestHandleCreateShortlinkRequiresOwnedProfile(t *testing.T) {
+	h, db, ownerID := newTestShortlinkHandler(t)
+	foreignID := createTestUser(t, db, "shortlink-foreign", "shortlink-foreign@cassocial.invalid")
+	if err := db.CreateProfile(&store.Profile{ID: foreignID, UserID: foreignID, Slug: "sl-" + foreignID, IsPublic: true}); err != nil {
+		t.Fatalf("create foreign profile: %v", err)
+	}
+
+	missingBody, _ := json.Marshal(map[string]string{"url": "https://example.com"})
+	missing := httptest.NewRequest(http.MethodPost, "/api/v1/users/shortlinks", bytes.NewReader(missingBody))
+	missing.Header.Set("Content-Type", "application/json")
+	missing = withUserID(missing, ownerID)
+	missingResponse := httptest.NewRecorder()
+	h.HandleCreateShortlink(missingResponse, missing)
+	if missingResponse.Code != http.StatusBadRequest {
+		t.Fatalf("missing profile status=%d body=%s, want 400", missingResponse.Code, missingResponse.Body.String())
+	}
+
+	foreignBody, _ := json.Marshal(map[string]string{"profile_id": foreignID, "url": "https://example.com"})
+	foreign := httptest.NewRequest(http.MethodPost, "/api/v1/users/shortlinks", bytes.NewReader(foreignBody))
+	foreign.Header.Set("Content-Type", "application/json")
+	foreign = withUserID(foreign, ownerID)
+	foreignResponse := httptest.NewRecorder()
+	h.HandleCreateShortlink(foreignResponse, foreign)
+	if foreignResponse.Code != http.StatusNotFound {
+		t.Fatalf("foreign profile status=%d body=%s, want 404", foreignResponse.Code, foreignResponse.Body.String())
 	}
 }
 
@@ -191,7 +260,9 @@ func TestHandleCreateShortlink_WithExpiry(t *testing.T) {
 	}
 
 	var resp map[string]interface{}
-	json.NewDecoder(rr.Body).Decode(&resp)
+	if err := json.NewDecoder(rr.Body).Decode(&resp); err != nil {
+		t.Fatalf("decode response: %v", err)
+	}
 	if resp["expires_at"] == "" {
 		t.Error("response should contain expires_at when expires_in is set")
 	}
@@ -215,7 +286,8 @@ func TestHandleGetShortlink_MissingCode(t *testing.T) {
 func TestHandleGetShortlink_NotFound(t *testing.T) {
 	h, _, _ := newTestShortlinkHandler(t)
 
-	req := httptest.NewRequest(http.MethodGet, "/api/shortlinks?code=doesnotexist", nil)
+	req := httptest.NewRequest(http.MethodGet, "/api/shortlinks/doesnotexist", nil)
+	req.SetPathValue("code", "doesnotexist")
 	rr := httptest.NewRecorder()
 	h.HandleGetShortlink(rr, req)
 
@@ -237,7 +309,8 @@ func TestHandleGetShortlink_Success(t *testing.T) {
 		t.Fatalf("create shortlink returned %d; body: %s", rr.Code, rr.Body.String())
 	}
 
-	req := httptest.NewRequest(http.MethodGet, "/api/shortlinks?code=getme", nil)
+	req := httptest.NewRequest(http.MethodGet, "/api/shortlinks/getme", nil)
+	req.SetPathValue("code", "getme")
 	rr = httptest.NewRecorder()
 	h.HandleGetShortlink(rr, req)
 
@@ -301,7 +374,8 @@ func TestHandleDeleteShortlink_MissingCode(t *testing.T) {
 func TestHandleDeleteShortlink_NotFound(t *testing.T) {
 	h, _, userID := newTestShortlinkHandler(t)
 
-	req := httptest.NewRequest(http.MethodDelete, "/api/shortlinks?code=ghost", nil)
+	req := httptest.NewRequest(http.MethodDelete, "/api/shortlinks/ghost", nil)
+	req.SetPathValue("code", "ghost")
 	req = withUserID(req, userID)
 	rr := httptest.NewRecorder()
 	h.HandleDeleteShortlink(rr, req)
@@ -314,7 +388,7 @@ func TestHandleDeleteShortlink_NotFound(t *testing.T) {
 
 func TestHandleDeleteShortlink_Forbidden(t *testing.T) {
 	h, db, owner := newTestShortlinkHandler(t)
-	otherUser := createTestUser(t, db, "other_user", "other@example.com")
+	otherUser := createTestUser(t, db, "other_user", "other@cassocial.invalid")
 
 	// Create a shortlink as owner.
 	rr := postShortlinkCreate(t, h, owner, map[string]interface{}{
@@ -326,7 +400,8 @@ func TestHandleDeleteShortlink_Forbidden(t *testing.T) {
 	}
 
 	// Try to delete as a different user.
-	req := httptest.NewRequest(http.MethodDelete, "/api/shortlinks?code=ownercode", nil)
+	req := httptest.NewRequest(http.MethodDelete, "/api/shortlinks/ownercode", nil)
+	req.SetPathValue("code", "ownercode")
 	req = withUserID(req, otherUser)
 	rr = httptest.NewRecorder()
 	h.HandleDeleteShortlink(rr, req)
@@ -350,18 +425,20 @@ func TestHandleDeleteShortlink_Success(t *testing.T) {
 	}
 
 	// Delete it.
-	req := httptest.NewRequest(http.MethodDelete, "/api/shortlinks?code=todelete", nil)
+	req := httptest.NewRequest(http.MethodDelete, "/api/shortlinks/todelete", nil)
+	req.SetPathValue("code", "todelete")
 	req = withUserID(req, userID)
 	rr = httptest.NewRecorder()
 	h.HandleDeleteShortlink(rr, req)
 
-	if rr.Code != http.StatusOK {
+	if rr.Code != http.StatusNoContent {
 		t.Errorf("HandleDeleteShortlink success returned %d, want %d; body: %s",
-			rr.Code, http.StatusOK, rr.Body.String())
+			rr.Code, http.StatusNoContent, rr.Body.String())
 	}
 
 	// Verify it is gone.
-	req = httptest.NewRequest(http.MethodGet, "/api/shortlinks?code=todelete", nil)
+	req = httptest.NewRequest(http.MethodGet, "/api/shortlinks/todelete", nil)
+	req.SetPathValue("code", "todelete")
 	rr = httptest.NewRecorder()
 	h.HandleGetShortlink(rr, req)
 	if rr.Code != http.StatusNotFound {
@@ -399,7 +476,7 @@ func TestHandleRedirectShortlink_Success(t *testing.T) {
 	h, _, userID := newTestShortlinkHandler(t)
 
 	rr := postShortlinkCreate(t, h, userID, map[string]interface{}{
-		"url":         "https://destination.example.com",
+		"url":         "https://example.com",
 		"custom_code": "redir1",
 	})
 	if rr.Code != http.StatusCreated {
@@ -414,8 +491,31 @@ func TestHandleRedirectShortlink_Success(t *testing.T) {
 		t.Errorf("HandleRedirectShortlink success returned %d, want %d; body: %s",
 			rr.Code, http.StatusTemporaryRedirect, rr.Body.String())
 	}
-	if loc := rr.Header().Get("Location"); loc != "https://destination.example.com" {
-		t.Errorf("Location header = %q, want https://destination.example.com", loc)
+	if loc := rr.Header().Get("Location"); loc != "https://example.com" {
+		t.Errorf("Location header = %q, want https://example.com", loc)
+	}
+}
+
+func TestHandleRedirectShortlink_UsesPathParameter(t *testing.T) {
+	h, _, userID := newTestShortlinkHandler(t)
+
+	created := postShortlinkCreate(t, h, userID, map[string]interface{}{
+		"url": "https://example.com/path-parameter", "custom_code": "routecode",
+	})
+	if created.Code != http.StatusCreated {
+		t.Fatalf("create shortlink returned %d; body: %s", created.Code, created.Body.String())
+	}
+
+	request := httptest.NewRequest(http.MethodGet, "/s/ignored", nil)
+	request.SetPathValue("code", "routecode")
+	response := httptest.NewRecorder()
+	h.HandleRedirectShortlink(response, request)
+
+	if response.Code != http.StatusTemporaryRedirect {
+		t.Fatalf("redirect status = %d, want %d", response.Code, http.StatusTemporaryRedirect)
+	}
+	if got := response.Header().Get("Location"); got != "https://example.com/path-parameter" {
+		t.Errorf("redirect destination = %q", got)
 	}
 }
 
@@ -448,7 +548,9 @@ func TestHandleListShortlinks_EmptyList(t *testing.T) {
 	}
 
 	var resp map[string]interface{}
-	json.NewDecoder(rr.Body).Decode(&resp)
+	if err := json.NewDecoder(rr.Body).Decode(&resp); err != nil {
+		t.Fatalf("decode response: %v", err)
+	}
 	total, _ := resp["total"].(float64)
 	if total != 0 {
 		t.Errorf("total = %v, want 0 for new user", total)
@@ -480,7 +582,9 @@ func TestHandleListShortlinks_WithItems(t *testing.T) {
 	}
 
 	var resp map[string]interface{}
-	json.NewDecoder(rr.Body).Decode(&resp)
+	if err := json.NewDecoder(rr.Body).Decode(&resp); err != nil {
+		t.Fatalf("decode response: %v", err)
+	}
 	total, _ := resp["total"].(float64)
 	if total != 2 {
 		t.Errorf("total = %v, want 2", total)
@@ -511,7 +615,9 @@ func TestHandleListShortlinks_WithExpiry(t *testing.T) {
 	}
 
 	var resp map[string]interface{}
-	json.NewDecoder(rrList.Body).Decode(&resp)
+	if err := json.NewDecoder(rrList.Body).Decode(&resp); err != nil {
+		t.Fatalf("decode response: %v", err)
+	}
 	items, _ := resp["shortlinks"].([]interface{})
 	if len(items) == 0 {
 		t.Fatal("HandleListShortlinks returned empty list; want at least one entry with expires_at")
@@ -526,7 +632,7 @@ func TestHandleListShortlinks_DBError(t *testing.T) {
 	_, db, userID := newTestShortlinkHandler(t)
 
 	// Close the DB so GetShortlinksByProfileID returns an error.
-	db.Close()
+	_ = db.Close()
 	h := NewShortlinkHandler(nil, db)
 
 	req := httptest.NewRequest(http.MethodGet, "/api/shortlinks/list", nil)
@@ -549,12 +655,12 @@ func TestIsValidShortCode(t *testing.T) {
 	}{
 		{"abc", true},
 		{"ABC123", true},
-		{"a", false},              // too short (< 3)
-		{"ab", false},             // too short
+		{"a", false},                     // too short (< 3)
+		{"ab", false},                    // too short
 		{"abcdefghijklmnopqrstu", false}, // too long (> 20)
-		{"abc-def", false},        // hyphen not allowed
-		{"abc def", false},        // space not allowed
-		{"abc_def", false},        // underscore not allowed
+		{"abc-def", false},               // hyphen not allowed
+		{"abc def", false},               // space not allowed
+		{"abc_def", false},               // underscore not allowed
 		{"", false},
 	}
 
@@ -570,7 +676,10 @@ func TestIsValidShortCode(t *testing.T) {
 
 func TestGenerateShortCode_Length(t *testing.T) {
 	h, _, _ := newTestShortlinkHandler(t)
-	code := h.generateShortCode()
+	code, err := h.generateShortCode()
+	if err != nil {
+		t.Fatalf("generateShortCode: %v", err)
+	}
 	if len(code) != 6 {
 		t.Errorf("generateShortCode() length = %d, want 6", len(code))
 	}
@@ -583,12 +692,21 @@ func TestGenerateShortCode_Uniqueness(t *testing.T) {
 	h, _, _ := newTestShortlinkHandler(t)
 	seen := make(map[string]bool, 10)
 	for i := 0; i < 10; i++ {
-		code := h.generateShortCode()
+		code, err := h.generateShortCode()
+		if err != nil {
+			t.Fatalf("generateShortCode: %v", err)
+		}
 		if seen[code] {
 			// Collisions are statistically possible but extremely rare over 10 iterations.
 			t.Logf("generateShortCode collision at iteration %d: %q", i, code)
 		}
 		seen[code] = true
+	}
+}
+
+func TestGenerateShortCodeReturnsEntropyErrors(t *testing.T) {
+	if _, err := generateShortCodeFrom(strings.NewReader("")); !errors.Is(err, io.EOF) {
+		t.Fatalf("generateShortCodeFrom entropy error = %v, want EOF", err)
 	}
 }
 
@@ -637,7 +755,7 @@ func TestHandleShortlinkAnalytics_NotFound(t *testing.T) {
 
 func TestHandleShortlinkAnalytics_Forbidden(t *testing.T) {
 	h, db, owner := newTestShortlinkHandler(t)
-	otherUser := createTestUser(t, db, "analyticsother", "analyticsother@example.com")
+	otherUser := createTestUser(t, db, "analyticsother", "analyticsother@cassocial.invalid")
 
 	rr := postShortlinkCreate(t, h, owner, map[string]interface{}{
 		"url":         "https://example.com",
@@ -707,6 +825,7 @@ func TestHandleShortlinkQR_MissingCode(t *testing.T) {
 }
 
 func TestHandleShortlinkQR_Success(t *testing.T) {
+	t.Setenv("DOMAIN", "cassocial.example.com")
 	h, _, _ := newTestShortlinkHandler(t)
 
 	req := httptest.NewRequest(http.MethodGet, "/api/shortlinks/qr?code=someqrcode", nil)
@@ -720,5 +839,17 @@ func TestHandleShortlinkQR_Success(t *testing.T) {
 	loc := rr.Header().Get("Location")
 	if loc == "" {
 		t.Error("HandleShortlinkQR did not set Location header")
+	}
+}
+
+func TestHandleShortlinkQRRejectsInvalidPublicHost(t *testing.T) {
+	h, _, _ := newTestShortlinkHandler(t)
+	t.Setenv("DOMAIN", "")
+	request := httptest.NewRequest(http.MethodGet, "/api/shortlinks/qr?code=safe-code", nil)
+	request.Host = "attacker.invalid/evil"
+	response := httptest.NewRecorder()
+	h.HandleShortlinkQR(response, request)
+	if response.Code != http.StatusServiceUnavailable || response.Header().Get("Location") != "" {
+		t.Fatalf("shortlink QR response = %d, Location %q; want 503 with no redirect", response.Code, response.Header().Get("Location"))
 	}
 }

@@ -3,8 +3,18 @@ package main
 import (
 	"bytes"
 	"io"
+	"log"
+	"net"
+	"net/http"
+	"net/http/httptest"
 	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
 	"testing"
+
+	"github.com/webappsgo/cassocial/src/config"
+	"github.com/webappsgo/cassocial/src/server"
 )
 
 // captureStdout captures everything written to os.Stdout during f().
@@ -21,15 +31,123 @@ func captureStdout(t *testing.T, f func()) string {
 	done := make(chan string, 1)
 	go func() {
 		var buf bytes.Buffer
-		io.Copy(&buf, r)
+		_, _ = io.Copy(&buf, r)
 		done <- buf.String()
 	}()
 
 	f()
 
-	w.Close()
+	_ = w.Close()
 	os.Stdout = old
 	return <-done
+}
+
+func TestSetupTokenDisclosureRequiresLabelAndToken(t *testing.T) {
+	if got := setupTokenDisclosure("Setup token", "setup_value"); got != "\nSetup token: setup_value\n" {
+		t.Fatalf("setup token disclosure = %q", got)
+	}
+	if got := setupTokenDisclosure("Setup token", ""); got != "" {
+		t.Fatalf("empty-token disclosure = %q, want empty", got)
+	}
+	if got := setupTokenDisclosure("", "setup_value"); got != "" {
+		t.Fatalf("unlabeled token disclosure = %q, want empty", got)
+	}
+}
+
+func TestUpdateHelpExitsBeforeConfiguration(t *testing.T) {
+	for _, args := range [][]string{{"--update", "--help"}, {"--update=--help"}} {
+		output := captureStdout(t, func() {
+			if code := run(args); code != 0 {
+				t.Errorf("run(%v) = %d, want 0", args, code)
+			}
+		})
+		for _, expected := range []string{"Update management:", "check", "branch <name>", "Current:", "Version:", "Branch:", "Latest:"} {
+			if !strings.Contains(output, expected) {
+				t.Errorf("run(%v) update help is missing %q", args, expected)
+			}
+		}
+		if strings.Contains(output, "Exit Codes") {
+			t.Errorf("run(%v) update help contains an exit-code block", args)
+		}
+	}
+}
+
+func TestShouldDropCommandPrivileges(t *testing.T) {
+	tests := []struct {
+		name        string
+		goos        string
+		euid        int
+		test        bool
+		service     bool
+		status      bool
+		maintenance string
+		update      string
+		want        bool
+	}{
+		{name: "root status", goos: "linux", euid: 0, status: true, want: true},
+		{name: "root maintenance", goos: "freebsd", euid: 0, maintenance: "backup", want: true},
+		{name: "root update", goos: "darwin", euid: 0, update: "check", want: true},
+		{name: "non-root maintenance", goos: "linux", euid: 1000, maintenance: "backup"},
+		{name: "Windows maintenance", goos: "windows", euid: 0, maintenance: "backup"},
+		{name: "service command", goos: "linux", euid: 0, service: true, status: true},
+		{name: "test process", goos: "linux", euid: 0, test: true, status: true},
+		{name: "server startup", goos: "linux", euid: 0},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			got := shouldDropCommandPrivileges(test.goos, test.euid, test.test, test.service, test.status, test.maintenance, test.update)
+			if got != test.want {
+				t.Errorf("shouldDropCommandPrivileges() = %t, want %t", got, test.want)
+			}
+		})
+	}
+}
+
+func TestShouldPrepareSystemServicePaths(t *testing.T) {
+	for _, test := range []struct {
+		name        string
+		goos        string
+		euid        int
+		testProcess bool
+		service     bool
+		status      bool
+		maintenance string
+		update      string
+		want        bool
+	}{
+		{name: "root server startup", goos: "linux", euid: 0, want: true},
+		{name: "user startup", goos: "linux", euid: 1000},
+		{name: "Windows service startup", goos: "windows", euid: 0},
+		{name: "test process", goos: "linux", euid: 0, testProcess: true},
+		{name: "service command", goos: "linux", euid: 0, service: true},
+		{name: "status command", goos: "linux", euid: 0, status: true},
+		{name: "maintenance command", goos: "linux", euid: 0, maintenance: "backup"},
+		{name: "update command", goos: "linux", euid: 0, update: "check"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			got := shouldPrepareSystemServicePaths(test.goos, test.euid, test.testProcess, test.service, test.status, test.maintenance, test.update)
+			if got != test.want {
+				t.Errorf("shouldPrepareSystemServicePaths() = %t, want %t", got, test.want)
+			}
+		})
+	}
+}
+
+func TestStartupServerURLsIgnoreFQDNConfig(t *testing.T) {
+	t.Setenv("DOMAIN", "primary.example.com")
+	urls, setupURL := startupServerURLs(config.ServerConfig{Port: 8080, BaseURL: "/social", FQDN: "ignored.example.net", SSL: config.ServerSSLConfig{Enabled: true}})
+	if len(urls) != 1 || urls[0] != "https://primary.example.com:8080/social" || setupURL != urls[0] {
+		t.Fatalf("startup URLs=%v setup=%q, want DOMAIN host and configured base path", urls, setupURL)
+	}
+}
+
+func TestStartupServerURLsIncludeConfiguredBaseURL(t *testing.T) {
+	t.Setenv("DOMAIN", "social.example.com")
+	serverConfig := config.ServerConfig{Port: 8080, SSL: config.ServerSSLConfig{Enabled: true}, BaseURL: "/social"}
+	urls, setupURL := startupServerURLs(serverConfig)
+	if len(urls) != 1 || urls[0] != "https://social.example.com:8080/social" || setupURL != urls[0] {
+		t.Fatalf("startupServerURLs() = %v, %q; want configured base path", urls, setupURL)
+	}
 }
 
 func TestPrintVersion(t *testing.T) {
@@ -37,9 +155,53 @@ func TestPrintVersion(t *testing.T) {
 	if out == "" {
 		t.Fatal("printVersion produced no output")
 	}
+	if !containsString(out, filepath.Base(os.Args[0])+" "+Version+" ("+shortCommitID()+")") {
+		t.Errorf("printVersion output %q lacks the required version and commit line", out)
+	}
 	// Must contain the version variable value (default "dev").
 	if !containsString(out, Version) {
 		t.Errorf("printVersion output %q does not contain version %q", out, Version)
+	}
+}
+
+func TestShortCommitID(t *testing.T) {
+	original := CommitID
+	defer func() { CommitID = original }()
+	CommitID = "0123456789abcdef"
+	if got := shortCommitID(); got != "0123456" {
+		t.Fatalf("shortCommitID() = %q, want 0123456", got)
+	}
+	CommitID = ""
+	if got := shortCommitID(); got != "unknown" {
+		t.Fatalf("shortCommitID() for empty value = %q, want unknown", got)
+	}
+}
+
+func TestEnsureMaintenanceServerStoppedRejectsListeningPort(t *testing.T) {
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("listen: %v", err)
+	}
+	defer func() { _ = listener.Close() }()
+	port := listener.Addr().(*net.TCPAddr).Port
+	cfg := &config.Config{Server: config.ServerConfig{Address: "127.0.0.1", Port: port}}
+	if err := ensureMaintenanceServerStopped(cfg, ""); err == nil {
+		t.Fatal("ensureMaintenanceServerStopped accepted an active listener")
+	}
+}
+
+func TestEnsureMaintenanceServerStoppedAllowsUnusedPort(t *testing.T) {
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("listen: %v", err)
+	}
+	port := listener.Addr().(*net.TCPAddr).Port
+	if err := listener.Close(); err != nil {
+		t.Fatalf("close listener: %v", err)
+	}
+	cfg := &config.Config{Server: config.ServerConfig{Address: "127.0.0.1", Port: port}}
+	if err := ensureMaintenanceServerStopped(cfg, ""); err != nil {
+		t.Fatalf("ensureMaintenanceServerStopped: %v", err)
 	}
 }
 
@@ -62,77 +224,137 @@ func TestBuildDateFromEpoch(t *testing.T) {
 	}
 }
 
+func TestSupervisedRestartAvailabilityRequiresActiveManager(t *testing.T) {
+	tests := []struct {
+		name        string
+		goos        string
+		manager     string
+		platform    bool
+		environment map[string]string
+		want        bool
+	}{
+		{name: "systemd installed but process not supervised", goos: "linux", manager: "systemd", want: false},
+		{name: "systemd service", goos: "linux", manager: "systemd", environment: map[string]string{"INVOCATION_ID": "unit-run"}, want: true},
+		{name: "runit service", goos: "linux", manager: "runit", environment: map[string]string{"SVDIR": "/etc/service"}, want: true},
+		{name: "s6 service", goos: "linux", manager: "s6", environment: map[string]string{"S6_SERVICE_DIR": "/run/service"}, want: true},
+		{name: "OpenRC does not supervise exits", goos: "linux", manager: "openrc", environment: map[string]string{"RC_SVCNAME": "cassocial"}, want: false},
+		{name: "SysV does not supervise exits", goos: "linux", manager: "sysv", environment: map[string]string{"RUNLEVEL": "3"}, want: false},
+		{name: "launchd service", goos: "darwin", environment: map[string]string{"LAUNCH_JOBKEY_LABEL": "io.github.webappsgo.cassocial"}, want: true},
+		{name: "Windows service", goos: "windows", platform: true, want: true},
+		{name: "interactive Windows process", goos: "windows", want: false},
+		{name: "unrecognized supervisor", goos: "freebsd", manager: "rc", environment: map[string]string{"RUNLEVEL": "3"}, want: false},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			getenv := func(name string) string { return test.environment[name] }
+			if got := supervisedRestartAvailable(test.goos, test.manager, test.platform, getenv); got != test.want {
+				t.Fatalf("supervisedRestartAvailable() = %t, want %t", got, test.want)
+			}
+		})
+	}
+}
+
 func TestPrintHelp(t *testing.T) {
 	out := captureStdout(t, printHelp)
 	if out == "" {
 		t.Fatal("printHelp produced no output")
 	}
-	for _, keyword := range []string{"--help", "--version", "--mode", "--port"} {
+	for _, keyword := range []string{"--help", "--version", "--mode", "production|development|debug", "--port", "Supported languages: ar, de, en, es, fr, it, ja, zh", "Run '", "Exit Codes", "65  invalid input data", "78  configuration cannot be used"} {
 		if !containsString(out, keyword) {
 			t.Errorf("printHelp output missing keyword %q", keyword)
 		}
 	}
-}
-
-func TestApplyColorPreference_No(t *testing.T) {
-	// Clear any existing NO_COLOR before test.
-	old := os.Getenv("NO_COLOR")
-	os.Unsetenv("NO_COLOR")
-	t.Cleanup(func() {
-		if old != "" {
-			os.Setenv("NO_COLOR", old)
-		} else {
-			os.Unsetenv("NO_COLOR")
-		}
-	})
-
-	applyColorPreference("no")
-	if os.Getenv("NO_COLOR") == "" {
-		t.Error("applyColorPreference('no') did not set NO_COLOR")
+	if strings.LastIndex(out, "Run '") > strings.Index(out, "Exit Codes") || !strings.HasSuffix(strings.TrimSpace(out), "78  configuration cannot be used") {
+		t.Fatalf("server Exit Codes block is not the final help content: %q", out)
 	}
 }
 
-func TestApplyColorPreference_Yes(t *testing.T) {
-	// --color=yes has highest precedence and must clear NO_COLOR even when preset.
-	old := os.Getenv("NO_COLOR")
-	os.Setenv("NO_COLOR", "1")
-	t.Cleanup(func() {
-		if old != "" {
-			os.Setenv("NO_COLOR", old)
-		} else {
-			os.Unsetenv("NO_COLOR")
-		}
-	})
-
-	applyColorPreference("yes")
-	// "yes" must NOT leave NO_COLOR set.
-	if os.Getenv("NO_COLOR") != "" {
-		t.Error("applyColorPreference('yes') did not clear NO_COLOR")
+func TestRunShellHelpExitsBeforeConfigurationStartup(t *testing.T) {
+	code := -1
+	out := captureStdout(t, func() { code = run([]string{"--shell", "--help"}) })
+	if code != 0 {
+		t.Fatalf("run(--shell --help) = %d, want 0", code)
+	}
+	if !strings.Contains(out, "Shell integration commands:") || strings.Contains(out, "Exit Codes") {
+		t.Fatalf("shell help output does not match its immediate-exit contract: %q", out)
 	}
 }
 
-func TestApplyColorPreference_NoColorEnv(t *testing.T) {
-	old := os.Getenv("NO_COLOR")
-	os.Setenv("NO_COLOR", "1")
-	t.Cleanup(func() {
-		if old != "" {
-			os.Setenv("NO_COLOR", old)
-		} else {
-			os.Unsetenv("NO_COLOR")
-		}
-	})
-
-	// When NO_COLOR is already set, applyColorPreference must keep it.
-	applyColorPreference("auto")
-	if os.Getenv("NO_COLOR") == "" {
-		t.Error("applyColorPreference('auto') cleared NO_COLOR that was already set")
+func TestResolveServerOutputSetting(t *testing.T) {
+	configured := true
+	tests := []struct {
+		name        string
+		environment string
+		configured  interface{}
+		want        *bool
+		wantErr     bool
+	}{
+		{name: "automatic", configured: "auto"},
+		{name: "configured boolean", configured: true, want: &configured},
+		{name: "environment wins", environment: "no", configured: true, want: boolPointer(false)},
+		{name: "invalid environment", environment: "sometimes", wantErr: true},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			got, err := resolveServerOutputSetting(test.environment, test.configured)
+			if (err != nil) != test.wantErr {
+				t.Fatalf("resolveServerOutputSetting() error = %v, wantErr %t", err, test.wantErr)
+			}
+			if test.wantErr {
+				return
+			}
+			if (got == nil) != (test.want == nil) || got != nil && *got != *test.want {
+				t.Fatalf("resolveServerOutputSetting() = %v, want %v", got, test.want)
+			}
+		})
 	}
 }
+
+func TestFormatBannerURL(t *testing.T) {
+	for _, test := range []struct {
+		proto string
+		host  string
+		port  int
+		want  string
+	}{
+		{"https", "social.example", 443, "https://social.example"},
+		{"http", "social.example", 8080, "http://social.example:8080"},
+		{"https", "2001:db8::1", 8443, "https://[2001:db8::1]:8443"},
+	} {
+		if got := formatBannerURL(test.proto, test.host, test.port); got != test.want {
+			t.Errorf("formatBannerURL(%q, %q, %d) = %q, want %q", test.proto, test.host, test.port, got, test.want)
+		}
+	}
+}
+
+func boolPointer(value bool) *bool { return &value }
 
 func TestHandleStatus(t *testing.T) {
-	// handleStatus just prints a message — verify it doesn't panic.
-	// It ignores both arguments, so nil cfg and empty pidFile are fine.
-	handleStatus(nil, "")
+	if code := handleStatus(nil, ""); code != 1 {
+		t.Errorf("handleStatus(nil, empty PID) = %d, want 1", code)
+	}
+}
+
+func TestHandleStatus_HealthyWithoutPID(t *testing.T) {
+	serverUnderTest := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/server/healthz" {
+			t.Errorf("health path = %q, want /server/healthz", r.URL.Path)
+		}
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer serverUnderTest.Close()
+	host, portText, err := net.SplitHostPort(serverUnderTest.Listener.Addr().String())
+	if err != nil {
+		t.Fatalf("split test server address: %v", err)
+	}
+	port, err := strconv.Atoi(portText)
+	if err != nil {
+		t.Fatalf("parse test server port: %v", err)
+	}
+	cfg := &config.Config{Server: config.ServerConfig{Address: host, Port: port}}
+	if code := handleStatus(cfg, ""); code != 0 {
+		t.Errorf("handleStatus(healthy server, empty PID) = %d, want 0", code)
+	}
 }
 
 // ---------------------------------------------------------------------------
@@ -174,24 +396,6 @@ func TestRun_UnknownFlag(t *testing.T) {
 	}
 }
 
-// TestRun_Daemon verifies that --daemon successfully backgrounds itself (exit 0).
-// CASSOCIAL_DAEMONIZED=1 prevents actual re-exec so we test the guard path,
-// which then falls through to server startup (fails → exit 1).
-func TestRun_Daemon(t *testing.T) {
-	tmp := t.TempDir()
-	t.Setenv("PORT", "")
-	t.Setenv("MODE", "")
-	t.Setenv("LISTEN", "")
-	t.Setenv("DATABASE_DRIVER", "")
-	// Inject guard so handleDaemon returns -1 (already-daemonized path)
-	// and execution continues to server startup which fails → exit 1.
-	t.Setenv("CASSOCIAL_DAEMONIZED", "1")
-	// Use 256.256.256.256 to force server.Start to fail immediately; exit 1.
-	if code := run([]string{"--config", tmp + "/cfg", "--data", tmp + "/data", "--log", tmp + "/log", "--daemon", "--address", "256.256.256.256"}); code != 1 {
-		t.Errorf("run(--daemon, already-daemonized) = %d, want 1", code)
-	}
-}
-
 // TestRun_Service verifies that --service start exits 1 when systemctl is unavailable.
 func TestRun_Service(t *testing.T) {
 	tmp := t.TempDir()
@@ -216,19 +420,6 @@ func TestRun_Maintenance(t *testing.T) {
 	}
 }
 
-// TestRun_Update verifies that --update check completes gracefully (0 or 1 depending on network).
-func TestRun_Update(t *testing.T) {
-	tmp := t.TempDir()
-	t.Setenv("PORT", "")
-	t.Setenv("MODE", "")
-	t.Setenv("LISTEN", "")
-	t.Setenv("DATABASE_DRIVER", "")
-	code := run([]string{"--config", tmp + "/cfg", "--data", tmp + "/data", "--log", tmp + "/log", "--update", "check"})
-	if code != 0 && code != 1 {
-		t.Errorf("run(--update check) = %d, want 0 or 1", code)
-	}
-}
-
 // TestRun_ConfigLoadFails verifies that a bad config path exits 1.
 func TestRun_ConfigLoadFails(t *testing.T) {
 	// /proc/cassocial-test cannot be created → ensureDirectories fails → Load returns error.
@@ -237,20 +428,20 @@ func TestRun_ConfigLoadFails(t *testing.T) {
 	}
 }
 
-// TestRun_Status verifies that --status exits 0 after loading config.
+// TestRun_Status verifies that --status reports an unavailable server as unhealthy.
 func TestRun_Status(t *testing.T) {
 	tmp := t.TempDir()
 	t.Setenv("PORT", "")
 	t.Setenv("MODE", "")
 	t.Setenv("LISTEN", "")
 	t.Setenv("DATABASE_DRIVER", "")
-	if code := run([]string{"--config", tmp + "/cfg", "--data", tmp + "/data", "--log", tmp + "/log", "--status"}); code != 0 {
-		t.Errorf("run(--status) = %d, want 0", code)
+	if code := run([]string{"--config", tmp + "/cfg", "--data", tmp + "/data", "--log", tmp + "/log", "--status"}); code != 1 {
+		t.Errorf("run(--status) = %d, want 1 for a stopped server", code)
 	}
 }
 
 // TestRun_ConfigOverrides verifies that --address, --port, --mode, --debug override config
-// and that --status causes an early exit 0 after applying them.
+// and that --status reports an unavailable server as unhealthy after applying them.
 func TestRun_ConfigOverrides(t *testing.T) {
 	tmp := t.TempDir()
 	t.Setenv("PORT", "")
@@ -267,46 +458,80 @@ func TestRun_ConfigOverrides(t *testing.T) {
 		"--debug",
 		"--status",
 	})
-	if code != 0 {
-		t.Errorf("run with overrides + --status = %d, want 0", code)
-	}
-}
-
-// TestRun_PIDWriteFails verifies run() returns 1 when WritePIDFile fails.
-func TestRun_PIDWriteFails(t *testing.T) {
-	tmp := t.TempDir()
-	t.Setenv("PORT", "")
-	t.Setenv("MODE", "")
-	t.Setenv("LISTEN", "")
-	t.Setenv("DATABASE_DRIVER", "")
-	// /proc is not writable even as root — WritePIDFile must fail.
-	code := run([]string{
-		"--config", tmp + "/cfg",
-		"--data", tmp + "/data",
-		"--log", tmp + "/log",
-		"--pid", "/proc/cassocial-test-pid-run-fail",
-	})
 	if code != 1 {
-		t.Errorf("run with bad pid path = %d, want 1", code)
+		t.Errorf("run with overrides + --status = %d, want 1 for a stopped server", code)
 	}
 }
 
-// TestRun_DBConnectFails verifies run() returns 1 when the database cannot be reached.
-func TestRun_DBConnectFails(t *testing.T) {
+func TestWritePIDFileRejectsProtectedPath(t *testing.T) {
+	err := server.WritePIDFile(filepath.Join("/proc", "cassocial-test-pid-run-fail"))
+	if err == nil {
+		t.Fatal("WritePIDFile on /proc succeeded, want a permission error")
+	}
+}
+
+// TestRun_DBConnectFails verifies an unreachable database enters startup maintenance.
+func TestRun_DBConnectFailsMaintenanceListenerCannotBind(t *testing.T) {
 	tmp := t.TempDir()
+	configDir := filepath.Join(tmp, "cfg")
+	if err := os.MkdirAll(configDir, 0700); err != nil {
+		t.Fatalf("create config directory: %v", err)
+	}
+	configFile := filepath.Join(configDir, "server.yml")
+	if err := os.WriteFile(configFile, []byte("database:\n  driver: mysql\n  url: cassocial_test@tcp(127.0.0.1:1)/cassocial_test\n"), 0600); err != nil {
+		t.Fatalf("write database config: %v", err)
+	}
 	t.Setenv("PORT", "")
 	t.Setenv("MODE", "")
 	t.Setenv("LISTEN", "")
-	// MySQL driver with no server → Ping fails → store.Connect returns error.
-	t.Setenv("DATABASE_DRIVER", "mysql")
+	// The saved driver is authoritative at runtime. The invalid address makes
+	// the required maintenance listener fail immediately after the DB failure.
 	code := run([]string{
-		"--config", tmp + "/cfg",
+		"--config", configDir,
 		"--data", tmp + "/data",
 		"--log", tmp + "/log",
 		"--pid", tmp + "/test.pid",
+		"--address", "256.256.256.256",
 	})
 	if code != 1 {
 		t.Errorf("run with mysql (no server) = %d, want 1", code)
+	}
+}
+
+func TestRun_InvalidDatabaseURLEntersStartupMaintenance(t *testing.T) {
+	tmp := t.TempDir()
+	configDir := filepath.Join(tmp, "cfg")
+	if err := os.MkdirAll(configDir, 0700); err != nil {
+		t.Fatalf("create config directory: %v", err)
+	}
+	configFile := filepath.Join(configDir, "server.yml")
+	configYAML := "server:\n  mode: development\n  database:\n    driver: libsql\n    url: postgres://wrong-scheme.example.test\n"
+	if err := os.WriteFile(configFile, []byte(configYAML), 0600); err != nil {
+		t.Fatalf("write database config: %v", err)
+	}
+	for _, name := range []string{"PORT", "MODE", "LISTEN", "DATABASE_DRIVER", "DATABASE_URL", "DB_TYPE", "DB_HOST", "DB_PORT", "DB_NAME", "DB_USER", "DB_PASSWORD", "DB_TOKEN"} {
+		t.Setenv(name, "")
+	}
+	var logs bytes.Buffer
+	previousLogOutput := log.Writer()
+	log.SetOutput(&logs)
+	t.Cleanup(func() { log.SetOutput(previousLogOutput) })
+	code := run([]string{
+		"--config", configDir,
+		"--data", filepath.Join(tmp, "data"),
+		"--log", filepath.Join(tmp, "log"),
+		"--pid", filepath.Join(tmp, "test.pid"),
+		"--address", "256.256.256.256",
+	})
+	if code != 1 {
+		t.Fatalf("run with rejected database URL and invalid listener = %d, want 1", code)
+	}
+	output := logs.String()
+	if !strings.Contains(output, "Connecting to database (driver: libsql)") || !strings.Contains(output, "Database connection failed; entering startup maintenance") {
+		t.Fatalf("rejected database URL did not reach startup maintenance: %s", output)
+	}
+	if strings.Contains(output, "Connecting to database (driver: sqlite)") {
+		t.Fatalf("rejected database URL fell back to SQLite: %s", output)
 	}
 }
 
@@ -346,8 +571,8 @@ func TestRun_LangAutoDetect(t *testing.T) {
 		"--log", tmp + "/log",
 		"--status",
 	})
-	if code != 0 {
-		t.Errorf("run with LANG env = %d, want 0", code)
+	if code != 1 {
+		t.Errorf("run with LANG env = %d, want 1 for a stopped server", code)
 	}
 }
 

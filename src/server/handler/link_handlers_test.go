@@ -7,7 +7,7 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	"github.com/casapps/cassocial/src/server/store"
+	"github.com/webappsgo/cassocial/src/server/store"
 )
 
 // newTestLinkHandlers creates a LinkHandlers backed by an in-memory SQLite database.
@@ -17,7 +17,7 @@ func newTestLinkHandlers(t *testing.T) (*LinkHandlers, *ProfileHandlers, string)
 	ph, db := newTestProfileHandlers(t)
 	lh := NewLinkHandlers(db)
 
-	userID := createTestUser(t, db, "linkuser", "linkuser@example.com")
+	userID := createTestUser(t, db, "linkuser", "linkuser@cassocial.invalid")
 
 	return lh, ph, userID
 }
@@ -45,7 +45,9 @@ func createTestLink(t *testing.T, h *LinkHandlers, userID, profileID string) str
 	}
 
 	var resp map[string]interface{}
-	json.NewDecoder(rr.Body).Decode(&resp)
+	if err := json.NewDecoder(rr.Body).Decode(&resp); err != nil {
+		t.Fatalf("decode response: %v", err)
+	}
 	id, _ := resp["id"].(string)
 	if id == "" {
 		t.Fatalf("createTestLink: response missing id; got %v", resp)
@@ -161,7 +163,7 @@ func TestUpdateLink_Valid(t *testing.T) {
 
 	update := map[string]interface{}{
 		"title": "Updated Title",
-		"url":   "https://updated.example.com",
+		"url":   "https://example.com/updated",
 	}
 	data, _ := json.Marshal(update)
 
@@ -207,8 +209,8 @@ func TestDeleteLink_Valid(t *testing.T) {
 	rr := httptest.NewRecorder()
 	lh.DeleteLink(rr, req)
 
-	if rr.Code != http.StatusOK {
-		t.Errorf("DeleteLink returned %d, want %d; body: %s", rr.Code, http.StatusOK, rr.Body.String())
+	if rr.Code != http.StatusNoContent {
+		t.Errorf("DeleteLink returned %d, want %d; body: %s", rr.Code, http.StatusNoContent, rr.Body.String())
 	}
 }
 
@@ -244,7 +246,9 @@ func TestToggleLink_Valid(t *testing.T) {
 
 	// The link should now be inactive (was active by default).
 	var resp map[string]interface{}
-	json.NewDecoder(rr.Body).Decode(&resp)
+	if err := json.NewDecoder(rr.Body).Decode(&resp); err != nil {
+		t.Fatalf("decode response: %v", err)
+	}
 	isActive, _ := resp["is_active"].(bool)
 	if isActive {
 		t.Errorf("ToggleLink: expected is_active=false after toggle, got true")
@@ -310,7 +314,9 @@ func TestListLinks_ShowsCreatedLink(t *testing.T) {
 	}
 
 	var links []interface{}
-	json.NewDecoder(rr.Body).Decode(&links)
+	if err := json.NewDecoder(rr.Body).Decode(&links); err != nil {
+		t.Fatalf("decode links: %v", err)
+	}
 	if len(links) != 1 {
 		t.Errorf("expected 1 link, got %d", len(links))
 	}
@@ -335,7 +341,7 @@ func TestListLinks_MissingProfileID(t *testing.T) {
 func TestListLinks_Forbidden(t *testing.T) {
 	lh, ph, userID := newTestLinkHandlers(t)
 	db := lh.db
-	otherUser := createTestUser(t, db, "otherlistuser", "otherlist@example.com")
+	otherUser := createTestUser(t, db, "otherlistuser", "otherlist@cassocial.invalid")
 	profileID := createTestProfile(t, ph, userID, "listlinksforbidden")
 
 	req := httptest.NewRequest(http.MethodGet, "/api/profiles/"+profileID+"/links", nil)
@@ -370,7 +376,7 @@ func TestCreateLink_MissingProfileID(t *testing.T) {
 func TestCreateLink_Forbidden(t *testing.T) {
 	lh, ph, userID := newTestLinkHandlers(t)
 	db := lh.db
-	otherUser := createTestUser(t, db, "othercreateuser", "othercreate@example.com")
+	otherUser := createTestUser(t, db, "othercreateuser", "othercreate@cassocial.invalid")
 	profileID := createTestProfile(t, ph, userID, "createforbidden")
 
 	data, _ := json.Marshal(map[string]interface{}{"title": "x", "url": "https://x.com"})
@@ -442,7 +448,7 @@ func TestUpdateLink_MissingLinkID(t *testing.T) {
 func TestUpdateLink_Forbidden(t *testing.T) {
 	lh, ph, userID := newTestLinkHandlers(t)
 	db := lh.db
-	otherUser := createTestUser(t, db, "otherupdate", "otherupdate@example.com")
+	otherUser := createTestUser(t, db, "otherupdate", "otherupdate@cassocial.invalid")
 	profileID := createTestProfile(t, ph, userID, "updateforbidden")
 	linkID := createTestLink(t, lh, userID, profileID)
 
@@ -511,7 +517,7 @@ func TestDeleteLink_MissingLinkID(t *testing.T) {
 func TestDeleteLink_Forbidden(t *testing.T) {
 	lh, ph, userID := newTestLinkHandlers(t)
 	db := lh.db
-	otherUser := createTestUser(t, db, "otherdelete", "otherdelete@example.com")
+	otherUser := createTestUser(t, db, "otherdelete", "otherdelete@cassocial.invalid")
 	profileID := createTestProfile(t, ph, userID, "deleteforbidden")
 	linkID := createTestLink(t, lh, userID, profileID)
 
@@ -541,8 +547,8 @@ func TestDeleteLink_MultipleLinks_Reorder(t *testing.T) {
 	rr := httptest.NewRecorder()
 	lh.DeleteLink(rr, req)
 
-	if rr.Code != http.StatusOK {
-		t.Errorf("DeleteLink first of two returned %d, want %d; body: %s", rr.Code, http.StatusOK, rr.Body.String())
+	if rr.Code != http.StatusNoContent {
+		t.Errorf("DeleteLink first of two returned %d, want %d; body: %s", rr.Code, http.StatusNoContent, rr.Body.String())
 	}
 }
 
@@ -601,7 +607,7 @@ func TestReorderLinks_NotFound(t *testing.T) {
 func TestReorderLinks_Forbidden(t *testing.T) {
 	lh, ph, userID := newTestLinkHandlers(t)
 	db := lh.db
-	otherUser := createTestUser(t, db, "otherreorder", "otherreorder@example.com")
+	otherUser := createTestUser(t, db, "otherreorder", "otherreorder@cassocial.invalid")
 	profileID := createTestProfile(t, ph, userID, "reorderforbidden")
 	id1 := createTestLink(t, lh, userID, profileID)
 
@@ -669,7 +675,7 @@ func TestToggleLink_NotFound(t *testing.T) {
 func TestToggleLink_Forbidden(t *testing.T) {
 	lh, ph, userID := newTestLinkHandlers(t)
 	db := lh.db
-	otherUser := createTestUser(t, db, "othertoggle", "othertoggle@example.com")
+	otherUser := createTestUser(t, db, "othertoggle", "othertoggle@cassocial.invalid")
 	profileID := createTestProfile(t, ph, userID, "toggleforbidden")
 	linkID := createTestLink(t, lh, userID, profileID)
 
@@ -696,10 +702,10 @@ func newPostgresDriverLinkHandlers(t *testing.T) (*LinkHandlers, *store.DB) {
 	if err != nil {
 		t.Fatalf("store.Connect: %v", err)
 	}
-	t.Cleanup(func() { db.Close() })
+	t.Cleanup(func() { _ = db.Close() })
 
-	if err := db.RunMigrations(); err != nil {
-		t.Fatalf("RunMigrations: %v", err)
+	if err := db.EnsureSchema(); err != nil {
+		t.Fatalf("EnsureSchema: %v", err)
 	}
 
 	db.Driver = "postgres"
@@ -720,7 +726,7 @@ func TestLinkHelpers_PostgresDriver(t *testing.T) {
 	_ = count
 
 	// getNextLinkPosition — returns 0 on error; ensure no panic.
-	pos := lh.getNextLinkPosition("nonexistent-profile")
+	pos, _ := lh.getNextLinkPosition("nonexistent-profile")
 	_ = pos
 
 	// userOwnsProfile — returns false on query error.

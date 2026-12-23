@@ -1,0 +1,41 @@
+{{template "admin" .}}
+
+{{define "content"}}
+<header class="page-header">
+  <h1 class="page-title">{{t "admin.maintenance"}}</h1>
+  <p class="page-lead">{{t "health.maintenance.notice"}}</p>
+</header>
+
+<section class="section-card" aria-labelledby="maintenance-details-heading">
+  <h2 id="maintenance-details-heading">{{t "health.maintenance.self_healing"}}</h2>
+  <dl>
+    <dt>{{t "health.maintenance.reason"}}</dt>
+    <dd><code class="long-string">{{.MaintenanceReason}}</code></dd>
+    <dt>{{t "health.maintenance.message"}}</dt>
+    <dd>{{.MaintenanceMessage}}</dd>
+    <dt>{{t "health.maintenance.since"}}</dt>
+    <dd><time>{{.MaintenanceSince}}</time></dd>
+    <dt>{{t "health.maintenance.self_healing"}}</dt>
+    <dd>
+      {{if .MaintenanceExhausted}}
+      {{t "health.maintenance.exhausted"}}
+      {{else if .MaintenanceRetrying}}
+      {{t "maintenance.dashboard.retrying"}}
+      {{else}}
+      {{t "maintenance.dashboard.recovery_pending"}}
+      {{end}}
+    </dd>
+    <dt>{{t "health.maintenance.attempts"}}</dt>
+    <dd>{{.MaintenanceAttempts}}</dd>
+  </dl>
+</section>
+
+<section class="section-card" aria-labelledby="maintenance-guidance-heading">
+  <h2 id="maintenance-guidance-heading">{{t "maintenance.dashboard.guidance_title"}}</h2>
+  <p>{{t "maintenance.dashboard.guidance"}}</p>
+</section>
+
+{{if .MaintenanceContactMissing}}
+<p class="alert alert-warning" role="status">{{t "maintenance.dashboard.missing_contact"}}</p>
+{{end}}
+{{end}}

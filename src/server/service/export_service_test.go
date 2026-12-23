@@ -4,21 +4,17 @@ import (
 	"encoding/json"
 	"testing"
 
-	"github.com/casapps/cassocial/src/server/model"
-	"github.com/casapps/cassocial/src/server/store"
+	"github.com/webappsgo/cassocial/src/server/model"
+	"github.com/webappsgo/cassocial/src/server/store"
 )
 
 func newTestExportService(t *testing.T) (*ExportService, *store.DB) {
 	t.Helper()
 
-	db, err := store.Connect("sqlite", ":memory:")
-	if err != nil {
-		t.Fatalf("store.Connect: %v", err)
-	}
-	t.Cleanup(func() { db.Close() })
+	db := connectLegacyTextUserDB(t)
 
-	if err := db.RunMigrations(); err != nil {
-		t.Fatalf("RunMigrations: %v", err)
+	if err := db.EnsureSchema(); err != nil {
+		t.Fatalf("EnsureSchema: %v", err)
 	}
 
 	ps := NewProfileService(db)

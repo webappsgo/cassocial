@@ -1,0 +1,20 @@
+{{template "admin" .}}
+
+{{define "content"}}
+<div class="page-header"><h1 class="page-title">{{t "admin.smtp.title"}}</h1><p class="text-muted">{{t "admin.smtp.description"}}</p></div>
+{{if .FlashSuccess}}<div class="alert alert-success" role="status">{{.FlashSuccess}}</div>{{end}}
+{{if .FlashError}}<div class="alert alert-error" role="alert">{{.FlashError}}</div>{{end}}
+<form method="post" action="{{.AdminBase}}/email">
+  <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+  <div class="form-group"><label for="smtp_host">{{t "admin.smtp.host"}}</label><input class="input" id="smtp_host" name="smtp_host" value="{{index .Settings "smtp_host"}}" maxlength="253"></div>
+  <div class="form-group"><label for="smtp_port">{{t "admin.smtp.port"}}</label><input class="input" id="smtp_port" name="smtp_port" type="number" min="1" max="65535" required value="{{index .Settings "smtp_port"}}"></div>
+  <div class="form-group"><label for="smtp_security">{{t "admin.smtp.security"}}</label><select class="input" id="smtp_security" name="smtp_security"><option value="starttls"{{if eq (index .Settings "smtp_security") "starttls"}} selected{{end}}>STARTTLS</option><option value="tls"{{if eq (index .Settings "smtp_security") "tls"}} selected{{end}}>TLS</option><option value="none"{{if eq (index .Settings "smtp_security") "none"}} selected{{end}}>{{t "admin.smtp.none"}}</option></select></div>
+  <div class="form-group"><label for="smtp_user">{{t "admin.smtp.username"}}</label><input class="input" id="smtp_user" name="smtp_user" autocomplete="username" value="{{index .Settings "smtp_user"}}"></div>
+  <div class="form-group"><label for="smtp_password">{{t "admin.smtp.password"}}</label><input class="input" id="smtp_password" name="smtp_password" type="password" autocomplete="new-password"><span class="form-group-help">{{t "admin.smtp.keep_password"}}</span></div>
+  <div class="form-group"><label for="smtp_from_name">{{t "admin.smtp.sender_name"}}</label><input class="input" id="smtp_from_name" name="smtp_from_name" maxlength="120" value="{{index .Settings "smtp_from_name"}}"></div>
+  <div class="form-group"><label for="smtp_from_address">{{t "admin.smtp.sender_email"}}</label><input class="input" id="smtp_from_address" name="smtp_from_address" type="email" required value="{{index .Settings "smtp_from_address"}}"></div>
+  <button class="btn btn-primary" type="submit">{{t "admin.smtp.save"}}</button>
+</form>
+<form method="post" action="{{.AdminBase}}/email/test" class="mt-3"><input type="hidden" name="csrf_token" value="{{.CSRFToken}}"><button type="submit" class="btn btn-secondary">{{t "admin.smtp.test"}}</button></form>
+<p class="mt-3"><a class="btn btn-secondary" href="{{.AdminBase}}/email/templates">{{t "admin.email_templates.title"}}</a></p>
+{{end}}

@@ -7,16 +7,16 @@ import (
 	"testing"
 	"time"
 
-	models "github.com/casapps/cassocial/src/server/model"
+	models "github.com/webappsgo/cassocial/src/server/model"
 )
 
 func TestNewNotificationManager_DefaultPreferences(t *testing.T) {
-	nm := NewNotificationManager(nil, nil, "admin@example.com")
+	nm := NewNotificationManager(nil, nil, "admin@cassocial.invalid")
 	if nm == nil {
 		t.Fatal("NewNotificationManager() returned nil")
 	}
-	if nm.adminEmail != "admin@example.com" {
-		t.Errorf("adminEmail = %q, want admin@example.com", nm.adminEmail)
+	if nm.adminEmail != "admin@cassocial.invalid" {
+		t.Errorf("adminEmail = %q, want admin@cassocial.invalid", nm.adminEmail)
 	}
 	if nm.preferences == nil {
 		t.Error("preferences should not be nil when passed nil")
@@ -31,7 +31,7 @@ func TestNewNotificationManager_CustomPreferences(t *testing.T) {
 		Emergency:  true,
 		BatchDelay: 60,
 	}
-	nm := NewNotificationManager(nil, prefs, "admin@example.com")
+	nm := NewNotificationManager(nil, prefs, "admin@cassocial.invalid")
 	if nm.preferences != prefs {
 		t.Error("should use provided preferences")
 	}
@@ -52,8 +52,8 @@ func TestNotificationManager_IsRunning_Initial(t *testing.T) {
 }
 
 func TestFormatCertificateMessage(t *testing.T) {
-	msg := formatCertificateMessage("example.com", 14)
-	if !strings.Contains(msg, "example.com") {
+	msg := formatCertificateMessage("cassocial.invalid", 14)
+	if !strings.Contains(msg, "cassocial.invalid") {
 		t.Error("certificate message should contain domain name")
 	}
 }
@@ -69,11 +69,11 @@ func TestFormatBugReportMessage(t *testing.T) {
 }
 
 func TestFormatUserRegistrationMessage(t *testing.T) {
-	msg := formatUserRegistrationMessage("bob", "bob@example.com")
+	msg := formatUserRegistrationMessage("bob", "bob@cassocial.invalid")
 	if !strings.Contains(msg, "bob") {
 		t.Error("registration message should contain username")
 	}
-	if !strings.Contains(msg, "bob@example.com") {
+	if !strings.Contains(msg, "bob@cassocial.invalid") {
 		t.Error("registration message should contain email")
 	}
 }
@@ -262,7 +262,7 @@ func TestNotifyEmergency_DoesNotPanic(t *testing.T) {
 func TestNotifyCertificateExpiring_CriticalPriority(t *testing.T) {
 	prefs := &models.NotificationPreferences{Certificate: true}
 	nm := NewNotificationManager(nil, prefs, "admin@test.com")
-	nm.NotifyCertificateExpiring("example.com", 5) // ≤7 days → high priority
+	nm.NotifyCertificateExpiring("cassocial.invalid", 5) // ≤7 days → high priority
 	if nm.GetQueueLength() != 1 {
 		t.Errorf("queue length = %d, want 1", nm.GetQueueLength())
 	}
@@ -271,7 +271,7 @@ func TestNotifyCertificateExpiring_CriticalPriority(t *testing.T) {
 func TestNotifyCertificateExpiring_NormalPriority(t *testing.T) {
 	prefs := &models.NotificationPreferences{Certificate: true}
 	nm := NewNotificationManager(nil, prefs, "admin@test.com")
-	nm.NotifyCertificateExpiring("example.com", 20) // >7 days → normal priority
+	nm.NotifyCertificateExpiring("cassocial.invalid", 20) // >7 days → normal priority
 	if nm.GetQueueLength() != 1 {
 		t.Errorf("queue length = %d, want 1", nm.GetQueueLength())
 	}
@@ -289,7 +289,7 @@ func TestNotifyBugReport_DoesNotPanic(t *testing.T) {
 func TestNotifyUserRegistration_DoesNotPanic(t *testing.T) {
 	prefs := &models.NotificationPreferences{UserRegistration: true}
 	nm := NewNotificationManager(nil, prefs, "admin@test.com")
-	nm.NotifyUserRegistration("bob", "bob@example.com")
+	nm.NotifyUserRegistration("bob", "bob@cassocial.invalid")
 	if nm.GetQueueLength() != 1 {
 		t.Errorf("queue length = %d, want 1", nm.GetQueueLength())
 	}
@@ -298,7 +298,7 @@ func TestNotifyUserRegistration_DoesNotPanic(t *testing.T) {
 func TestNotifyDomainVerification_Verified_DoesNotPanic(t *testing.T) {
 	prefs := &models.NotificationPreferences{DomainVerification: true}
 	nm := NewNotificationManager(nil, prefs, "admin@test.com")
-	nm.NotifyDomainVerification("example.com", "verified")
+	nm.NotifyDomainVerification("cassocial.invalid", "verified")
 	if nm.GetQueueLength() != 1 {
 		t.Errorf("queue length = %d, want 1", nm.GetQueueLength())
 	}
@@ -307,7 +307,7 @@ func TestNotifyDomainVerification_Verified_DoesNotPanic(t *testing.T) {
 func TestNotifyDomainVerification_Failed_DoesNotPanic(t *testing.T) {
 	prefs := &models.NotificationPreferences{DomainVerification: true}
 	nm := NewNotificationManager(nil, prefs, "admin@test.com")
-	nm.NotifyDomainVerification("example.com", "failed")
+	nm.NotifyDomainVerification("cassocial.invalid", "failed")
 	if nm.GetQueueLength() != 1 {
 		t.Errorf("queue length = %d, want 1", nm.GetQueueLength())
 	}
@@ -480,7 +480,7 @@ func TestSendNotification_WithRecipient_UsesRecipient(t *testing.T) {
 
 	nm.sendNotification(&Notification{
 		Type:      NotificationBugReport,
-		Recipient: "specific@example.com",
+		Recipient: "specific@cassocial.invalid",
 		Title:     "specific recipient test",
 		Message:   "msg",
 		Severity:  "warning",
@@ -499,13 +499,14 @@ func TestSendNotification_EnabledMailer_SMTPFails(t *testing.T) {
 	// still reach the error-log branch without panicking.
 	smtpCfg := &models.SMTPConfig{
 		Enabled:     true,
+		FQDN:        "example.com",
 		Host:        "127.0.0.1",
 		Port:        1, // unreachable
-		FromAddress: "from@example.com",
+		FromAddress: "from@cassocial.invalid",
 		Security:    string(SecurityNone),
 		RetryDelay:  0,
 	}
-	mailer, err := NewMailer(smtpCfg, "TestSite", "https://example.com")
+	mailer, err := NewMailer(smtpCfg, "TestSite", "https://cassocial.invalid")
 	if err != nil {
 		t.Fatalf("NewMailer: %v", err)
 	}
@@ -516,7 +517,7 @@ func TestSendNotification_EnabledMailer_SMTPFails(t *testing.T) {
 	// This should reach the mailer.SendNotification path and log the failure.
 	nm.sendNotification(&Notification{
 		Type:      NotificationBugReport,
-		Recipient: "user@example.com",
+		Recipient: "user@cassocial.invalid",
 		Title:     "test enabled send",
 		Message:   "msg",
 		Severity:  "info",
@@ -528,13 +529,14 @@ func TestSendNotification_EnabledMailer_SMTPFails(t *testing.T) {
 func TestSendNotification_EnabledMailer_EmptyRecipient_UsesAdminEmail(t *testing.T) {
 	smtpCfg := &models.SMTPConfig{
 		Enabled:     true,
+		FQDN:        "example.com",
 		Host:        "127.0.0.1",
 		Port:        1,
-		FromAddress: "from@example.com",
+		FromAddress: "from@cassocial.invalid",
 		Security:    string(SecurityNone),
 		RetryDelay:  0,
 	}
-	mailer, err := NewMailer(smtpCfg, "TestSite", "https://example.com")
+	mailer, err := NewMailer(smtpCfg, "TestSite", "https://cassocial.invalid")
 	if err != nil {
 		t.Fatalf("NewMailer: %v", err)
 	}
@@ -614,13 +616,14 @@ func TestSendNotification_EnabledMailer_Succeeds(t *testing.T) {
 
 	smtpCfg := &models.SMTPConfig{
 		Enabled:     true,
+		FQDN:        "example.com",
 		Host:        host,
 		Port:        port,
-		FromAddress: "from@example.com",
+		FromAddress: "from@cassocial.invalid",
 		Security:    string(SecurityNone),
 		RetryDelay:  0,
 	}
-	mailer, err := NewMailer(smtpCfg, "TestSite", "https://example.com")
+	mailer, err := NewMailer(smtpCfg, "TestSite", "https://cassocial.invalid")
 	if err != nil {
 		t.Fatalf("NewMailer: %v", err)
 	}
@@ -630,7 +633,7 @@ func TestSendNotification_EnabledMailer_Succeeds(t *testing.T) {
 
 	nm.sendNotification(&Notification{
 		Type:      NotificationBugReport,
-		Recipient: "user@example.com",
+		Recipient: "user@cassocial.invalid",
 		Title:     "success test",
 		Message:   "msg",
 		Severity:  "info",

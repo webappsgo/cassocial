@@ -7,8 +7,8 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	"github.com/casapps/cassocial/src/config"
-	"github.com/casapps/cassocial/src/server/store"
+	"github.com/webappsgo/cassocial/src/config"
+	"github.com/webappsgo/cassocial/src/server/store"
 )
 
 func newTestThemeHandler(t *testing.T) *ThemeHandler {
@@ -18,10 +18,10 @@ func newTestThemeHandler(t *testing.T) *ThemeHandler {
 	if err != nil {
 		t.Fatalf("store.Connect: %v", err)
 	}
-	t.Cleanup(func() { db.Close() })
+	t.Cleanup(func() { _ = db.Close() })
 
-	if err := db.RunMigrations(); err != nil {
-		t.Fatalf("RunMigrations: %v", err)
+	if err := db.EnsureSchema(); err != nil {
+		t.Fatalf("EnsureSchema: %v", err)
 	}
 
 	return NewThemeHandler(&config.Config{}, db)
@@ -82,7 +82,9 @@ func TestHandleGetTheme(t *testing.T) {
 			t.Errorf("got %d, want %d", rr.Code, http.StatusBadRequest)
 		}
 		var resp map[string]string
-		json.NewDecoder(rr.Body).Decode(&resp)
+		if err := json.NewDecoder(rr.Body).Decode(&resp); err != nil {
+			t.Fatalf("decode response: %v", err)
+		}
 		if resp["error"] == "" {
 			t.Error("expected error field in response")
 		}

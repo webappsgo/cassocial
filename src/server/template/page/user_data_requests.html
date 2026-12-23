@@ -1,0 +1,74 @@
+{{define "content"}}
+<div class="container container-sm">
+  <header class="page-header"><h1 class="page-title">{{.MetaTitle}}</h1></header>
+  {{if .FlashSuccess}}<p role="status">{{t "privacy.request.created"}}</p>{{end}}
+  {{if .StatusCapability}}
+  <section class="section-card" aria-labelledby="status-capability-heading">
+    <h2 id="status-capability-heading">{{t "privacy.request.capability_once"}}</h2>
+    <p>{{t "privacy.request.capability_help"}}</p>
+    <p><code class="code-block-code break-anywhere">{{.StatusCapability}}</code></p>
+    <p><a href="{{.StatusURL}}">{{t "privacy.request.status.title"}}</a></p>
+  </section>
+  {{end}}
+  <section class="section-card" aria-labelledby="export-request-heading">
+    <h2 id="export-request-heading">{{t "privacy.request.export"}}</h2>
+    <p>{{t "privacy.request.identity_help"}}</p>
+    <form method="post" action="/users/data/export">
+      <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+      <label for="export_current_password">{{t "privacy.request.current_password"}}</label>
+      <input class="input" id="export_current_password" name="current_password" type="password" autocomplete="current-password" required>
+      <label for="export_totp_code">{{t "privacy.request.totp"}}</label>
+      <input class="input" id="export_totp_code" name="totp_code" inputmode="numeric" autocomplete="one-time-code">
+      <label for="export_recovery_key">{{t "privacy.request.recovery_key"}}</label>
+      <input class="input" id="export_recovery_key" name="recovery_key" autocomplete="off">
+      <button class="btn" type="submit">{{t "privacy.request.export_submit"}}</button>
+    </form>
+  </section>
+  <section class="section-card" aria-labelledby="deletion-request-heading">
+    <h2 id="deletion-request-heading">{{t "privacy.request.delete"}}</h2>
+    <p>{{t "privacy.request.delete_help"}}</p>
+    <form method="post" action="/users/data/delete">
+      <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+      <label for="delete_current_password">{{t "privacy.request.current_password"}}</label>
+      <input class="input" id="delete_current_password" name="current_password" type="password" autocomplete="current-password" required>
+      <label for="delete_totp_code">{{t "privacy.request.totp"}}</label>
+      <input class="input" id="delete_totp_code" name="totp_code" inputmode="numeric" autocomplete="one-time-code">
+      <label for="delete_recovery_key">{{t "privacy.request.recovery_key"}}</label>
+      <input class="input" id="delete_recovery_key" name="recovery_key" autocomplete="off">
+      <label><input class="check-box" type="checkbox" name="confirm" value="true" required> {{t "privacy.request.confirm_delete"}}</label>
+      <button class="btn btn-danger" type="submit">{{t "privacy.request.delete_submit"}}</button>
+    </form>
+  </section>
+  {{if .Requests}}
+  <section class="section-card" aria-labelledby="requests-heading">
+    <h2 id="requests-heading">{{t "privacy.request.history"}}</h2>
+    <ul>
+      {{range .Requests}}
+      <li>
+        <strong>{{if eq .Kind "export"}}{{t "privacy.request.export"}}{{else}}{{t "privacy.request.delete"}}{{end}}</strong>
+        <span>{{.Status}}</span>
+        <time datetime="{{.UpdatedAt.UTC.Format "2006-01-02T15:04:05Z07:00"}}">{{formatTime .UpdatedAt}}</time>
+        {{if and (eq .Kind "export") (eq .Status "ready")}}<a href="/users/data/export/{{.ID}}">{{t "privacy.request.download"}}</a>{{end}}
+        {{if eq .Kind "deletion"}}
+          {{if eq .Status "queued"}}
+          <form method="post" action="/users/data/delete/{{.ID}}/cancel">
+            <input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
+            <label for="cancel_password_{{.ID}}">{{t "privacy.request.current_password"}}</label>
+            <input class="input" id="cancel_password_{{.ID}}" name="current_password" type="password" autocomplete="current-password" required>
+            <label for="cancel_totp_{{.ID}}">{{t "privacy.request.totp"}}</label>
+            <input class="input" id="cancel_totp_{{.ID}}" name="totp_code" inputmode="numeric" autocomplete="one-time-code">
+            <label for="cancel_recovery_{{.ID}}">{{t "privacy.request.recovery_key"}}</label>
+            <input class="input" id="cancel_recovery_{{.ID}}" name="recovery_key" autocomplete="off">
+            <button class="btn" type="submit">{{t "privacy.request.cancel"}}</button>
+          </form>
+          {{else if or (eq .Status "cancelled") (eq .Status "completed") (eq .Status "failed")}}
+          <a href="/users/data/requests/{{.ID}}/status">{{t "privacy.request.status.title"}}</a>
+          {{end}}
+        {{end}}
+      </li>
+      {{end}}
+    </ul>
+  </section>
+  {{end}}
+</div>
+{{end}}

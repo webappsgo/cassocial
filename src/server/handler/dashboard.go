@@ -4,9 +4,9 @@ import (
 	"encoding/json"
 	"net/http"
 
-	"github.com/casapps/cassocial/src/config"
-	"github.com/casapps/cassocial/src/server"
-	"github.com/casapps/cassocial/src/server/store"
+	"github.com/webappsgo/cassocial/src/config"
+	"github.com/webappsgo/cassocial/src/server"
+	"github.com/webappsgo/cassocial/src/server/store"
 )
 
 // DashboardHandler handles user dashboard operations
@@ -30,10 +30,15 @@ func (h *DashboardHandler) HandleDashboard(w http.ResponseWriter, r *http.Reques
 		h.renderError(w, http.StatusUnauthorized, "Authentication required")
 		return
 	}
+	accountID, err := accountIDJSON(h.db, "user", userID)
+	if err != nil {
+		h.renderError(w, http.StatusUnauthorized, "Authentication required")
+		return
+	}
 
 	dashboard := map[string]interface{}{
 		"user": map[string]interface{}{
-			"id": userID,
+			"id": accountID,
 		},
 		"stats": map[string]interface{}{
 			"total_profiles": 0,
@@ -107,13 +112,13 @@ func (h *DashboardHandler) HandleAnalyticsOverview(w http.ResponseWriter, r *htt
 	}
 
 	analytics := map[string]interface{}{
-		"total_views":      0,
-		"total_clicks":     0,
-		"unique_visitors":  0,
-		"top_profiles":     []interface{}{},
-		"views_chart":      []interface{}{},
-		"clicks_chart":     []interface{}{},
-		"geographic_data":  []interface{}{},
+		"total_views":     0,
+		"total_clicks":    0,
+		"unique_visitors": 0,
+		"top_profiles":    []interface{}{},
+		"views_chart":     []interface{}{},
+		"clicks_chart":    []interface{}{},
+		"geographic_data": []interface{}{},
 	}
 
 	h.renderJSON(w, http.StatusOK, analytics)
@@ -176,7 +181,7 @@ func (h *DashboardHandler) HandleRecentActivity(w http.ResponseWriter, r *http.R
 func (h *DashboardHandler) renderJSON(w http.ResponseWriter, status int, data interface{}) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
-	json.NewEncoder(w).Encode(data)
+	_ = json.NewEncoder(w).Encode(data)
 }
 
 // renderError renders an error response

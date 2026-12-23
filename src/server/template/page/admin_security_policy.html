@@ -1,0 +1,41 @@
+{{template "admin" .}}
+
+{{define "content"}}
+<header class="page-header" aria-labelledby="security-policy-heading">
+  <h1 id="security-policy-heading" class="page-title">{{t "admin.security_policy.title"}}</h1>
+  <p class="page-lead">{{t "admin.security_policy.description"}}</p>
+  <p><a href="/server/security/policy">{{t "admin.security_policy.public_page"}}</a></p>
+</header>
+
+{{if .FlashError}}<p class="alert alert-error" role="alert">{{.FlashError}}</p>{{end}}
+{{if .FlashSuccess}}<p class="alert alert-success" role="status">{{.FlashSuccess}}</p>{{end}}
+
+<section class="section-card" aria-labelledby="security-policy-editor-heading">
+  <h2 id="security-policy-editor-heading">{{t "admin.security_policy.editor_heading"}}</h2>
+  {{if .IsDefault}}
+  <p class="alert alert-info" role="status">{{t "admin.security_policy.using_default"}}</p>
+  {{else}}
+  <p class="alert alert-info" role="status">{{t "admin.security_policy.custom_policy"}}</p>
+  {{end}}
+  <form method="post" action="{{.AdminBase}}/security/policy">
+    <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+    <div class="form-group">
+      <label for="security-policy-markdown">{{t "admin.security_policy.policy_label"}}</label>
+      <textarea class="input" id="security-policy-markdown" name="policy" rows="20" aria-describedby="security-policy-help" required>{{.Policy}}</textarea>
+      <p class="form-group-help" id="security-policy-help">{{t "admin.security_policy.policy_help"}}</p>
+    </div>
+    <div class="form-actions">
+      <button class="btn btn-primary" type="submit">{{t "button.save"}}</button>
+    </div>
+  </form>
+</section>
+
+<section class="section-card" aria-labelledby="security-policy-reset-heading">
+  <h2 id="security-policy-reset-heading">{{t "admin.security_policy.reset_heading"}}</h2>
+  <p>{{t "admin.security_policy.reset_help"}}</p>
+  <form method="post" action="{{.AdminBase}}/security/policy/reset">
+    <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+    <button class="btn btn-secondary" type="submit">{{t "action.reset"}}</button>
+  </form>
+</section>
+{{end}}

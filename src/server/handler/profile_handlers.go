@@ -1,7 +1,10 @@
 package handler
 
 import (
+	"crypto/subtle"
+	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net"
 	"net/http"
@@ -9,50 +12,58 @@ import (
 	"strings"
 	"time"
 
-	"github.com/casapps/cassocial/src/server"
-	"github.com/casapps/cassocial/src/server/model"
-	"github.com/casapps/cassocial/src/server/store"
+	"github.com/webappsgo/cassocial/src/server"
+	"github.com/webappsgo/cassocial/src/server/model"
+	"github.com/webappsgo/cassocial/src/server/store"
 )
 
 // ProfileHandlers handles profile-related HTTP requests
 type ProfileHandlers struct {
-	db *store.DB
+	db             *store.DB
+	baseURL        string
+	learnedOrigins func() []string
 }
 
+var lookupCustomDomainTXT = net.LookupTXT
+
 // NewProfileHandlers creates a new ProfileHandlers instance
-func NewProfileHandlers(db *store.DB) *ProfileHandlers {
-	return &ProfileHandlers{db: db}
+func NewProfileHandlers(db *store.DB, baseURL ...string) *ProfileHandlers {
+	handlers := &ProfileHandlers{db: db}
+	if len(baseURL) > 0 {
+		handlers.baseURL = baseURL[0]
+	}
+	return handlers
 }
 
 // CreateProfileRequest represents a profile creation request
 type CreateProfileRequest struct {
-	Slug            string `json:"slug"`
-	DisplayName     string `json:"display_name"`
-	Bio             string `json:"bio,omitempty"`
-	AvatarURL       string `json:"avatar_url,omitempty"`
-	HeaderImageURL  string `json:"header_image_url,omitempty"`
-	ShowUsernames   bool   `json:"show_usernames"`
-	IsPublic        bool   `json:"is_public"`
-	MetaTitle       string `json:"meta_title,omitempty"`
-	MetaDescription string `json:"meta_description,omitempty"`
+	Slug            string  `json:"slug"`
+	DisplayName     string  `json:"display_name"`
+	Bio             string  `json:"bio,omitempty"`
+	AvatarURL       string  `json:"avatar_url,omitempty"`
+	HeaderImageURL  string  `json:"header_image_url,omitempty"`
+	ShowUsernames   bool    `json:"show_usernames"`
+	Visibility      *string `json:"visibility,omitempty"`
+	IsPublic        *bool   `json:"is_public,omitempty"`
+	MetaTitle       string  `json:"meta_title,omitempty"`
+	MetaDescription string  `json:"meta_description,omitempty"`
 }
 
 // UpdateProfileRequest represents a profile update request
 type UpdateProfileRequest struct {
-	DisplayName        string `json:"display_name,omitempty"`
-	Bio                string `json:"bio,omitempty"`
-	AvatarURL          string `json:"avatar_url,omitempty"`
-	HeaderImageURL     string `json:"header_image_url,omitempty"`
-	ShowUsernames      *bool  `json:"show_usernames,omitempty"`
-	IsPublic           *bool  `json:"is_public,omitempty"`
-	PasswordProtected  *bool  `json:"password_protected,omitempty"`
-	ProtectionPassword string `json:"protection_password,omitempty"`
-	AnalyticsEnabled   *bool  `json:"analytics_enabled,omitempty"`
-	QRCodeEnabled      *bool  `json:"qr_code_enabled,omitempty"`
-	MetaTitle          string `json:"meta_title,omitempty"`
-	MetaDescription    string `json:"meta_description,omitempty"`
-	OgImageURL         string `json:"og_image_url,omitempty"`
-	CustomCSS          string `json:"custom_css,omitempty"`
+	DisplayName      string  `json:"display_name,omitempty"`
+	Bio              string  `json:"bio,omitempty"`
+	AvatarURL        string  `json:"avatar_url,omitempty"`
+	HeaderImageURL   string  `json:"header_image_url,omitempty"`
+	ShowUsernames    *bool   `json:"show_usernames,omitempty"`
+	Visibility       *string `json:"visibility,omitempty"`
+	IsPublic         *bool   `json:"is_public,omitempty"`
+	AnalyticsEnabled *bool   `json:"analytics_enabled,omitempty"`
+	QRCodeEnabled    *bool   `json:"qr_code_enabled,omitempty"`
+	MetaTitle        string  `json:"meta_title,omitempty"`
+	MetaDescription  string  `json:"meta_description,omitempty"`
+	OgImageURL       string  `json:"og_image_url,omitempty"`
+	CustomCSS        string  `json:"custom_css,omitempty"`
 }
 
 // ListProfiles lists all profiles for the authenticated user
@@ -63,10 +74,15 @@ func (h *ProfileHandlers) ListProfiles(w http.ResponseWriter, r *http.Request) {
 		respondError(w, http.StatusUnauthorized, "authentication required")
 		return
 	}
+	accountID, err := h.db.AccountIDArg("user", userID)
+	if err != nil {
+		respondError(w, http.StatusUnauthorized, "authentication required")
+		return
+	}
 
 	query := `SELECT id, user_id, slug, COALESCE(display_name,''), COALESCE(bio,''), COALESCE(avatar_url,''),
 			  COALESCE(header_image_url,''), COALESCE(theme_id,''), COALESCE(custom_css,''),
-			  show_usernames, is_public, password_protected,
+			  show_usernames, is_public,
 			  COALESCE(custom_domain,''), domain_verified, analytics_enabled,
 			  COALESCE(meta_title,''), COALESCE(meta_description,''), COALESCE(og_image_url,''),
 			  view_count, qr_code_enabled, created_at, updated_at
@@ -76,19 +92,19 @@ func (h *ProfileHandlers) ListProfiles(w http.ResponseWriter, r *http.Request) {
 		query = replaceQuestionMarks(query, 1)
 	}
 
-	rows, err := h.db.QueryR(query, userID)
+	rows, err := h.db.QueryR(query, accountID)
 	if err != nil {
 		respondError(w, http.StatusInternalServerError, "failed to fetch profiles")
 		return
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 
 	profiles := []model.Profile{}
 	for rows.Next() {
 		var p model.Profile
 		err := rows.Scan(&p.ID, &p.UserID, &p.Slug, &p.DisplayName, &p.Bio, &p.AvatarURL,
 			&p.HeaderImageURL, &p.ThemeID, &p.CustomCSS, &p.ShowUsernames, &p.IsPublic,
-			&p.PasswordProtected, &p.CustomDomain, &p.DomainVerified, &p.AnalyticsEnabled,
+			&p.CustomDomain, &p.DomainVerified, &p.AnalyticsEnabled,
 			&p.MetaTitle, &p.MetaDescription, &p.OgImageURL, &p.ViewCount, &p.QRCodeEnabled,
 			&p.CreatedAt, &p.UpdatedAt)
 		if err != nil {
@@ -97,7 +113,37 @@ func (h *ProfileHandlers) ListProfiles(w http.ResponseWriter, r *http.Request) {
 		profiles = append(profiles, p)
 	}
 
-	respondJSON(w, http.StatusOK, profiles)
+	items := make([]map[string]any, 0, len(profiles))
+	for i := range profiles {
+		item, err := profileJSON(h.db, &profiles[i])
+		if err != nil {
+			respondError(w, http.StatusInternalServerError, "failed to encode profile owner ID")
+			return
+		}
+		items = append(items, item)
+	}
+	respondJSON(w, http.StatusOK, items)
+}
+
+func (h *ProfileHandlers) CreateProfileFormDescriptor(w http.ResponseWriter, r *http.Request) {
+	respondJSON(w, http.StatusOK, map[string]any{
+		"ok": true,
+		"data": map[string]any{
+			"method": http.MethodPost,
+			"action": strings.TrimSuffix(r.URL.Path, "/new"),
+			"fields": []map[string]any{
+				{"name": "slug", "type": "string", "required": true, "min_length": 3, "max_length": 50, "pattern": `^[A-Za-z0-9_-]+$`},
+				{"name": "display_name", "type": "string", "required": false, "max_length": 100},
+				{"name": "bio", "type": "string", "required": false, "max_length": 500},
+				{"name": "avatar_url", "type": "url", "required": false},
+				{"name": "header_image_url", "type": "url", "required": false},
+				{"name": "meta_title", "type": "string", "required": false, "max_length": 60},
+				{"name": "meta_description", "type": "string", "required": false, "max_length": 160},
+				{"name": "visibility", "type": "string", "required": false, "enum": []string{"public", "private"}},
+				{"name": "show_usernames", "type": "boolean", "required": false},
+			},
+		},
+	})
 }
 
 // GetProfile retrieves a specific profile
@@ -127,7 +173,12 @@ func (h *ProfileHandlers) GetProfile(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	respondJSON(w, http.StatusOK, profile)
+	response, err := profileJSON(h.db, profile)
+	if err != nil {
+		respondError(w, http.StatusInternalServerError, "failed to encode profile owner ID")
+		return
+	}
+	respondJSON(w, http.StatusOK, response)
 }
 
 // CreateProfile creates a new profile
@@ -144,22 +195,36 @@ func (h *ProfileHandlers) CreateProfile(w http.ResponseWriter, r *http.Request) 
 		respondError(w, http.StatusBadRequest, "invalid request body")
 		return
 	}
-
-	// Check max profiles per user
-	maxProfilesStr, _ := h.db.GetSetting("max_profiles_per_user")
-	maxProfiles, _ := strconv.Atoi(maxProfilesStr)
-	if maxProfiles == 0 {
-		maxProfiles = 5
+	isPublic, err := requestedProfileVisibility(req.Visibility, req.IsPublic, false)
+	if err != nil {
+		respondError(w, http.StatusBadRequest, err.Error())
+		return
 	}
 
-	currentCount, _ := h.getProfileCount(userID)
+	// Check max profiles per user
+	maxProfiles, err := h.maxProfilesPerUser()
+	if err != nil {
+		respondError(w, http.StatusInternalServerError, "failed to read profile limit")
+		return
+	}
+
+	currentCount, err := h.getProfileCount(userID)
+	if err != nil {
+		respondError(w, http.StatusInternalServerError, "failed to count profiles")
+		return
+	}
 	if currentCount >= maxProfiles {
 		respondError(w, http.StatusForbidden, "maximum number of profiles reached")
 		return
 	}
 
 	// Check if slug exists
-	if h.slugExists(req.Slug) {
+	slugExists, err := h.slugExists(req.Slug)
+	if err != nil {
+		respondError(w, http.StatusInternalServerError, "failed to check profile slug")
+		return
+	}
+	if slugExists {
 		respondError(w, http.StatusConflict, "slug already exists")
 		return
 	}
@@ -174,7 +239,7 @@ func (h *ProfileHandlers) CreateProfile(w http.ResponseWriter, r *http.Request) 
 		HeaderImageURL:   req.HeaderImageURL,
 		ThemeID:          "00000000-0000-0000-0000-000000000001",
 		ShowUsernames:    req.ShowUsernames,
-		IsPublic:         req.IsPublic,
+		IsPublic:         isPublic,
 		AnalyticsEnabled: true,
 		QRCodeEnabled:    true,
 		MetaTitle:        req.MetaTitle,
@@ -223,7 +288,12 @@ func (h *ProfileHandlers) CreateProfile(w http.ResponseWriter, r *http.Request) 
 		}
 	}
 
-	respondJSON(w, http.StatusCreated, profile)
+	response, err := profileJSON(h.db, profile)
+	if err != nil {
+		respondError(w, http.StatusInternalServerError, "failed to encode profile owner ID")
+		return
+	}
+	respondJSON(w, http.StatusCreated, response)
 }
 
 // UpdateProfile updates an existing profile
@@ -259,6 +329,11 @@ func (h *ProfileHandlers) UpdateProfile(w http.ResponseWriter, r *http.Request) 
 		respondError(w, http.StatusBadRequest, "invalid request body")
 		return
 	}
+	isPublic, err := requestedProfileVisibility(req.Visibility, req.IsPublic, profile.IsPublic)
+	if err != nil {
+		respondError(w, http.StatusBadRequest, err.Error())
+		return
+	}
 
 	// Update fields
 	if req.DisplayName != "" {
@@ -276,15 +351,7 @@ func (h *ProfileHandlers) UpdateProfile(w http.ResponseWriter, r *http.Request) 
 	if req.ShowUsernames != nil {
 		profile.ShowUsernames = *req.ShowUsernames
 	}
-	if req.IsPublic != nil {
-		profile.IsPublic = *req.IsPublic
-	}
-	if req.PasswordProtected != nil {
-		profile.PasswordProtected = *req.PasswordProtected
-	}
-	if req.ProtectionPassword != "" {
-		profile.ProtectionPassword = req.ProtectionPassword
-	}
+	profile.IsPublic = isPublic
 	if req.AnalyticsEnabled != nil {
 		profile.AnalyticsEnabled = *req.AnalyticsEnabled
 	}
@@ -315,17 +382,17 @@ func (h *ProfileHandlers) UpdateProfile(w http.ResponseWriter, r *http.Request) 
 	// Update in database
 	query := `UPDATE profiles SET display_name = ?, bio = ?, avatar_url = ?,
 			  header_image_url = ?, show_usernames = ?, is_public = ?,
-			  password_protected = ?, protection_password = ?, analytics_enabled = ?,
+			  analytics_enabled = ?,
 			  qr_code_enabled = ?, meta_title = ?, meta_description = ?, og_image_url = ?,
 			  custom_css = ?, updated_at = ? WHERE id = ?`
 
 	if h.db.Driver == "postgres" {
-		query = replaceQuestionMarks(query, 16)
+		query = replaceQuestionMarks(query, 14)
 	}
 
 	_, err = h.db.ExecR(query, profile.DisplayName, profile.Bio, profile.AvatarURL,
 		profile.HeaderImageURL, profile.ShowUsernames, profile.IsPublic,
-		profile.PasswordProtected, profile.ProtectionPassword, profile.AnalyticsEnabled,
+		profile.AnalyticsEnabled,
 		profile.QRCodeEnabled, profile.MetaTitle, profile.MetaDescription, profile.OgImageURL,
 		profile.CustomCSS, h.db.BindTime(profile.UpdatedAt), profileID)
 	if err != nil {
@@ -333,7 +400,34 @@ func (h *ProfileHandlers) UpdateProfile(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 
-	respondJSON(w, http.StatusOK, profile)
+	response, err := profileJSON(h.db, profile)
+	if err != nil {
+		respondError(w, http.StatusInternalServerError, "failed to encode profile owner ID")
+		return
+	}
+	respondJSON(w, http.StatusOK, response)
+}
+
+func requestedProfileVisibility(visibility *string, legacyIsPublic *bool, current bool) (bool, error) {
+	if visibility != nil {
+		var isPublic bool
+		switch *visibility {
+		case "public":
+			isPublic = true
+		case "private":
+			isPublic = false
+		default:
+			return false, fmt.Errorf("visibility must be public or private")
+		}
+		if legacyIsPublic != nil && *legacyIsPublic != isPublic {
+			return false, fmt.Errorf("visibility conflicts with is_public")
+		}
+		return isPublic, nil
+	}
+	if legacyIsPublic != nil {
+		return *legacyIsPublic, nil
+	}
+	return current, nil
 }
 
 // DeleteProfile deletes a profile
@@ -376,9 +470,7 @@ func (h *ProfileHandlers) DeleteProfile(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 
-	respondJSON(w, http.StatusOK, map[string]interface{}{
-		"message": "profile deleted successfully",
-	})
+	w.WriteHeader(http.StatusNoContent)
 }
 
 // DuplicateProfile duplicates an existing profile
@@ -410,13 +502,17 @@ func (h *ProfileHandlers) DuplicateProfile(w http.ResponseWriter, r *http.Reques
 	}
 
 	// Check max profiles limit
-	maxProfilesStr, _ := h.db.GetSetting("max_profiles_per_user")
-	maxProfiles, _ := strconv.Atoi(maxProfilesStr)
-	if maxProfiles == 0 {
-		maxProfiles = 5
+	maxProfiles, err := h.maxProfilesPerUser()
+	if err != nil {
+		respondError(w, http.StatusInternalServerError, "failed to read profile limit")
+		return
 	}
 
-	currentCount, _ := h.getProfileCount(userID)
+	currentCount, err := h.getProfileCount(userID)
+	if err != nil {
+		respondError(w, http.StatusInternalServerError, "failed to count profiles")
+		return
+	}
 	if currentCount >= maxProfiles {
 		respondError(w, http.StatusForbidden, "maximum number of profiles reached")
 		return
@@ -425,7 +521,15 @@ func (h *ProfileHandlers) DuplicateProfile(w http.ResponseWriter, r *http.Reques
 	// Create new slug
 	newSlug := original.Slug + "-copy"
 	counter := 1
-	for h.slugExists(newSlug) {
+	for {
+		exists, err := h.slugExists(newSlug)
+		if err != nil {
+			respondError(w, http.StatusInternalServerError, "failed to check profile slug")
+			return
+		}
+		if !exists {
+			break
+		}
 		newSlug = original.Slug + "-copy-" + strconv.Itoa(counter)
 		counter++
 	}
@@ -503,13 +607,12 @@ func (h *ProfileHandlers) GenerateQRCode(w http.ResponseWriter, r *http.Request)
 		return
 	}
 
-	siteURL, _ := h.db.GetSetting("site_url")
-	profileURL := profile.GetPublicURL(siteURL)
-
-	respondJSON(w, http.StatusOK, map[string]interface{}{
-		"profile_url": profileURL,
-		"message":     "QR code generation to be implemented",
-	})
+	profileURL := h.profilePublicURL(r, profile.Slug, profile.CustomDomain, profile.DomainVerified)
+	if profileURL == "" {
+		respondError(w, http.StatusServiceUnavailable, "public profile URL could not be resolved")
+		return
+	}
+	serveProfileQRCode(w, r, profileURL)
 }
 
 // VerifyDomain verifies a custom domain for the profile
@@ -547,35 +650,19 @@ func (h *ProfileHandlers) VerifyDomain(w http.ResponseWriter, r *http.Request) {
 
 	domain := profile.CustomDomain
 
-	// SSRF mitigation: resolve all IP addresses for the domain and reject private/loopback ranges
-	addrs, err := net.LookupHost(domain)
-	if err != nil {
-		respondError(w, http.StatusBadRequest, "domain DNS resolution failed: "+err.Error())
-		return
-	}
-	for _, addr := range addrs {
-		ip := net.ParseIP(addr)
-		if ip == nil {
-			continue
-		}
-		if isPrivateIP(ip) {
-			respondError(w, http.StatusBadRequest, "domain resolves to a private or reserved IP address")
-			return
-		}
-	}
-
 	// Expected TXT record: cassocial-verify={profileID}
 	expectedRecord := fmt.Sprintf("cassocial-verify=%s", profileID)
 
-	txtRecords, err := net.LookupTXT(domain)
+	verificationName := "_verify." + domain
+	txtRecords, err := lookupCustomDomainTXT(verificationName)
 	if err != nil {
-		respondError(w, http.StatusBadRequest, "TXT record lookup failed: "+err.Error())
+		respondError(w, http.StatusBadRequest, "TXT record lookup failed")
 		return
 	}
 
 	verified := false
 	for _, record := range txtRecords {
-		if strings.TrimSpace(record) == expectedRecord {
+		if subtle.ConstantTimeCompare([]byte(strings.TrimSpace(record)), []byte(expectedRecord)) == 1 {
 			verified = true
 			break
 		}
@@ -585,7 +672,7 @@ func (h *ProfileHandlers) VerifyDomain(w http.ResponseWriter, r *http.Request) {
 		respondJSON(w, http.StatusOK, map[string]interface{}{
 			"verified":        false,
 			"required_record": expectedRecord,
-			"message":         fmt.Sprintf("TXT record not found. Add TXT record \"%s\" to your DNS for domain %s", expectedRecord, domain),
+			"message":         fmt.Sprintf("TXT record not found. Add TXT record \"%s\" to your DNS for domain %s", expectedRecord, verificationName),
 		})
 		return
 	}
@@ -607,39 +694,14 @@ func (h *ProfileHandlers) VerifyDomain(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// isPrivateIP returns true if the IP is in a private, loopback, or link-local range
-func isPrivateIP(ip net.IP) bool {
-	privateRanges := []string{
-		"10.0.0.0/8",
-		"172.16.0.0/12",
-		"192.168.0.0/16",
-		"127.0.0.0/8",
-		"::1/128",
-		"fc00::/7",
-		"fe80::/10",
-		"169.254.0.0/16",
-		"100.64.0.0/10",
-	}
-	for _, cidr := range privateRanges {
-		_, network, err := net.ParseCIDR(cidr)
-		if err != nil {
-			continue
-		}
-		if network.Contains(ip) {
-			return true
-		}
-	}
-	return false
-}
-
 // Helper functions
 
 func (h *ProfileHandlers) getProfileByID(id string) (*model.Profile, error) {
 	profile := &model.Profile{}
 	query := `SELECT id, user_id, slug, COALESCE(display_name,''), COALESCE(bio,''), COALESCE(avatar_url,''),
 			  COALESCE(header_image_url,''), COALESCE(theme_id,''), COALESCE(custom_css,''),
-			  show_usernames, is_public, password_protected,
-			  COALESCE(protection_password,''), COALESCE(custom_domain,''), domain_verified,
+			  show_usernames, is_public,
+			  COALESCE(custom_domain,''), domain_verified,
 			  analytics_enabled, COALESCE(meta_title,''), COALESCE(meta_description,''),
 			  COALESCE(og_image_url,''), view_count, qr_code_enabled,
 			  created_at, updated_at FROM profiles WHERE id = ?`
@@ -651,7 +713,7 @@ func (h *ProfileHandlers) getProfileByID(id string) (*model.Profile, error) {
 	err := h.db.QueryRowR(query, id).Scan(&profile.ID, &profile.UserID, &profile.Slug,
 		&profile.DisplayName, &profile.Bio, &profile.AvatarURL, &profile.HeaderImageURL,
 		&profile.ThemeID, &profile.CustomCSS, &profile.ShowUsernames, &profile.IsPublic,
-		&profile.PasswordProtected, &profile.ProtectionPassword, &profile.CustomDomain,
+		&profile.CustomDomain,
 		&profile.DomainVerified, &profile.AnalyticsEnabled, &profile.MetaTitle,
 		&profile.MetaDescription, &profile.OgImageURL, &profile.ViewCount, &profile.QRCodeEnabled,
 		&profile.CreatedAt, &profile.UpdatedAt)
@@ -660,21 +722,42 @@ func (h *ProfileHandlers) getProfileByID(id string) (*model.Profile, error) {
 }
 
 func (h *ProfileHandlers) getProfileCount(userID string) (int, error) {
+	accountID, err := h.db.AccountIDArg("user", userID)
+	if err != nil {
+		return 0, err
+	}
 	var count int
 	query := "SELECT COUNT(*) FROM profiles WHERE user_id = ?"
 	if h.db.Driver == "postgres" {
 		query = "SELECT COUNT(*) FROM profiles WHERE user_id = $1"
 	}
-	err := h.db.QueryRowR(query, userID).Scan(&count)
+	err = h.db.QueryRowR(query, accountID).Scan(&count)
 	return count, err
 }
 
-func (h *ProfileHandlers) slugExists(slug string) bool {
+func (h *ProfileHandlers) maxProfilesPerUser() (int, error) {
+	value, err := h.db.GetSetting("max_profiles_per_user")
+	if errors.Is(err, sql.ErrNoRows) {
+		return 5, nil
+	}
+	if err != nil {
+		return 0, err
+	}
+	limit, err := strconv.Atoi(value)
+	if err != nil || limit == 0 {
+		return 5, nil
+	}
+	return limit, nil
+}
+
+func (h *ProfileHandlers) slugExists(slug string) (bool, error) {
 	var count int
 	query := "SELECT COUNT(*) FROM profiles WHERE slug = ?"
 	if h.db.Driver == "postgres" {
 		query = "SELECT COUNT(*) FROM profiles WHERE slug = $1"
 	}
-	h.db.QueryRowR(query, slug).Scan(&count)
-	return count > 0
+	if err := h.db.QueryRowR(query, slug).Scan(&count); err != nil {
+		return false, err
+	}
+	return count > 0, nil
 }

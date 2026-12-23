@@ -1,0 +1,17 @@
+{{template "base" .}}
+
+{{define "content"}}
+<section class="container" aria-labelledby="profile-title">
+  <article class="public-user-profile">
+    <img class="public-user-avatar" src="{{.Profile.AvatarURL}}" alt="{{.Profile.Username}} {{t "profile.avatar"}}" width="128" height="128">
+    <h1 id="profile-title" class="page-title">{{if .Profile.DisplayName}}{{.Profile.DisplayName}}{{else}}@{{.Profile.Username}}{{end}}</h1>
+    <p>@{{.Profile.Username}}</p>
+    {{if .Profile.Verified}}<p aria-label="{{t "profile.verified_account"}}">{{t "profile.verified"}}</p>{{end}}
+    {{if .Profile.Bio}}<p>{{.Profile.Bio}}</p>{{end}}
+    {{if .Profile.Location}}<p>{{.Profile.Location}}</p>{{end}}
+    {{if .Profile.Website}}<p><a href="{{.Profile.Website}}" rel="nofollow noopener noreferrer">{{.Profile.Website}}</a></p>{{end}}
+    {{if .Profile.Email}}<p><a href="mailto:{{.Profile.Email}}">{{.Profile.Email}}</a></p>{{end}}
+    <p>{{t "profile.joined"}} <time datetime="{{.Profile.CreatedAt.UTC.Format "2006-01-02T15:04:05Z07:00"}}">{{formatTime .Profile.CreatedAt}}</time></p>
+  </article>
+</section>
+{{end}}

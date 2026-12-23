@@ -1,0 +1,5 @@
+{app_name} needs operator action.
+Reason: {reason}
+Failed recovery attempts: {attempts}
+Maintenance started at: {since}
+Restart the server after resolving the problem.

@@ -1,0 +1,49 @@
+{{define "content"}}
+<header class="page-header">
+  <h1 class="page-title">{{t "admin.preferences.title"}}</h1>
+  <p class="page-lead">{{t "admin.preferences.description"}}</p>
+ </header>
+<section class="section-card" aria-labelledby="admin-preferences-heading">
+  <h2 id="admin-preferences-heading">{{t "admin.preferences.theme"}}</h2>
+<form method="post" action="{{.AdminBase}}/{{.AdminUsername}}/preferences" class="stack">
+  <div class="form-group">
+    <label for="theme">{{t "admin.preferences.theme"}}</label>
+    <select class="input" id="theme" name="theme" required>
+      <option value="dark" {{if eq .Preferences.Theme "dark"}}selected{{end}}>{{t "admin.preferences.dark"}}</option>
+      <option value="light" {{if eq .Preferences.Theme "light"}}selected{{end}}>{{t "admin.preferences.light"}}</option>
+      <option value="auto" {{if eq .Preferences.Theme "auto"}}selected{{end}}>{{t "admin.preferences.auto"}}</option>
+    </select>
+  </div>
+  <div class="form-group">
+    <label for="font_size">{{t "admin.preferences.font_size"}}</label>
+    <select class="input" id="font_size" name="font_size" required>
+      <option value="small" {{if eq .Preferences.FontSize "small"}}selected{{end}}>{{t "admin.preferences.small"}}</option>
+      <option value="medium" {{if eq .Preferences.FontSize "medium"}}selected{{end}}>{{t "admin.preferences.medium"}}</option>
+      <option value="large" {{if eq .Preferences.FontSize "large"}}selected{{end}}>{{t "admin.preferences.large"}}</option>
+    </select>
+  </div>
+  <div class="form-group">
+    <label><input class="check-box" type="checkbox" name="reduce_motion" {{if .Preferences.ReduceMotion}}checked{{end}}> {{t "admin.preferences.reduce_motion"}}</label>
+    <p>{{t "admin.preferences.reduce_motion_help"}}</p>
+  </div>
+  <div class="form-group">
+    <label for="date_format">{{t "admin.preferences.date_format"}}</label>
+    <select class="input" id="date_format" name="date_format" required>
+      <option value="auto" {{if eq .Preferences.DateFormat "auto"}}selected{{end}}>{{t "admin.preferences.auto"}}</option>
+      <option value="YYYY-MM-DD" {{if eq .Preferences.DateFormat "YYYY-MM-DD"}}selected{{end}}>YYYY-MM-DD</option>
+      <option value="MM/DD/YYYY" {{if eq .Preferences.DateFormat "MM/DD/YYYY"}}selected{{end}}>MM/DD/YYYY</option>
+      <option value="DD/MM/YYYY" {{if eq .Preferences.DateFormat "DD/MM/YYYY"}}selected{{end}}>DD/MM/YYYY</option>
+    </select>
+  </div>
+  <div class="form-group">
+    <label for="time_format">{{t "admin.preferences.time_format"}}</label>
+    <select class="input" id="time_format" name="time_format" required>
+      <option value="auto" {{if eq .Preferences.TimeFormat "auto"}}selected{{end}}>{{t "admin.preferences.auto"}}</option>
+      <option value="12h" {{if eq .Preferences.TimeFormat "12h"}}selected{{end}}>{{t "admin.preferences.hour_12"}}</option>
+      <option value="24h" {{if eq .Preferences.TimeFormat "24h"}}selected{{end}}>{{t "admin.preferences.hour_24"}}</option>
+    </select>
+  </div>
+  <button type="submit" class="btn btn-primary">{{t "admin.preferences.save"}}</button>
+</form>
+</section>
+{{end}}

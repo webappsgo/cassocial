@@ -12,12 +12,13 @@ type Store interface {
 	// Connection management
 	Ping() error
 	Close() error
-	Begin() (*sql.Tx, error)
-	BeginTx(ctx context.Context, opts *sql.TxOptions) (*sql.Tx, error)
+	Write(ctx context.Context, fn func(*sql.Tx) error) error
+	CleanupExpiredTokens(ctx context.Context, now time.Time) (int64, error)
 
 	// Settings operations (PART 5: Configuration)
 	GetSetting(key string) (string, error)
 	SetSetting(key, value string) error
+	DeleteSetting(key string) error
 	GetAllSettings() (map[string]string, error)
 
 	// User operations (Regular Users - PART 23)
@@ -39,6 +40,47 @@ type Store interface {
 	DeleteServerAdmin(id string) error
 	GetPrimaryAdmin() (*ServerAdmin, error)
 	ListServerAdmins() ([]*ServerAdmin, error)
+	UpdateAdminProfileIdentity(adminID, oldUsername, newUsername, accountEmail string, accountEmailVerified bool, notificationEmail sql.NullString, notificationEmailVerified bool) (bool, error)
+	GetAdminEmailSettings(adminID string) (*AdminEmailSettings, error)
+	SaveAdminEmailVerification(adminID, email, purpose, tokenHash string, expiresAt time.Time) error
+	AdminEmailVerificationValid(tokenHash string, now time.Time) (bool, error)
+	ApplyAdminEmailVerification(tokenHash string, now time.Time) error
+	UpdateAdminEmailImmediately(adminID, email, purpose string, now time.Time) error
+	RemoveAdminNotificationEmail(adminID string, now time.Time) error
+	DeleteAdminEmailVerification(tokenHash string) error
+
+	// External identities are keyed by their immutable provider source and ID.
+	LookupExternalOIDCIdentity(source, externalID string) (id, username, email, role, accountType string, groups []string, err error)
+	CreateExternalOIDCIdentity(source, externalID, username, email, role, accountType string, groups []string) (string, error)
+	SyncExternalOIDCIdentity(id, accountType, email, role string, groups []string) error
+	ExternalOIDCUsernameExists(username, accountType string) (bool, error)
+	RecordExternalOIDCSession(source, externalID, sid, sessionID, accountType, idToken string) error
+	LookupExternalOIDCSession(sessionID string) (source, externalID, accountType, idToken string, err error)
+	DeleteExternalOIDCSession(sessionID string) error
+	RevokeExternalOIDCSessions(source, subject, sid string) error
+	AcceptOIDCBackchannelLogoutJTI(source, jti string, expiresAt time.Time) (bool, error)
+
+	// Server admin preferences are private to the authenticated administrator.
+	GetAdminPreferences(adminID string) (*AdminPreferences, error)
+	SaveAdminPreferences(preferences *AdminPreferences) error
+
+	// Notification history is private to its admin or user owner.
+	AddAdminNotification(ownerID string, notification *WebNotification) error
+	ListAdminNotifications(ownerID string, unreadOnly bool, limit int) ([]WebNotification, error)
+	CountUnreadAdminNotifications(ownerID string) (int, error)
+	MarkAdminNotificationRead(ownerID, notificationID string) error
+	MarkAllAdminNotificationsRead(ownerID string) error
+	AddUserNotification(ownerID string, notification *WebNotification) error
+	ListUserNotifications(ownerID string, unreadOnly bool, limit int) ([]WebNotification, error)
+	CountUnreadUserNotifications(ownerID string) (int, error)
+	MarkUserNotificationRead(ownerID, notificationID string) error
+	MarkAllUserNotificationsRead(ownerID string) error
+
+	// Learned origins are populated only from trusted reverse-proxy requests.
+	RecordLearnedOrigin(host, scheme string, now time.Time) error
+	LatestLearnedOriginScheme() (string, error)
+	ListLearnedOrigins(now time.Time) ([]string, error)
+	CleanupLearnedOrigins(now time.Time) error
 
 	// Profile operations (PART 36: Profile model)
 	GetProfileByID(id string) (*Profile, error)
@@ -116,12 +158,6 @@ type Store interface {
 	DeletePasswordResetToken(token string) error
 	DeleteExpiredPasswordResetTokens() error
 
-	// 2FA backup code operations (PART 23)
-	StoreBackupCodes(userID string, codeHashes []string) error
-	GetUnusedBackupCodes(userID string) ([]BackupCode, error)
-	MarkBackupCodeUsed(id string) error
-	DeleteBackupCodes(userID string) error
-
 	// Analytics operations (PART 36: ProfileView and LinkClick models)
 	// Per PART 36: IP addresses are hashed for GDPR compliance
 	RecordProfileView(view *ProfileView) error
@@ -139,6 +175,18 @@ type Store interface {
 	UpdateNodeHeartbeat(id string) error
 	DeleteClusterNode(id string) error
 	GetPrimaryNode() (*ClusterNode, error)
+	CreateClusterNodeRecord(node ClusterNodeRecord) error
+	CompleteClusterJoinRegistration(ctx context.Context, tokenID string, node ClusterNodeRecord) error
+	UpdateClusterNodeHeartbeat(heartbeat ClusterNodeHeartbeat) (bool, error)
+	GetClusterNodeRecord(id string) (*ClusterNodeRecord, error)
+	ListClusterNodeRecords() ([]ClusterNodeRecord, error)
+	IsClusterNodeJoined(ctx context.Context, id string) (bool, error)
+	ApplyClusterNodeIdentity(ctx context.Context, currentID, nextID, displayName, publicURL string) (bool, error)
+	DeleteClusterNodeRecord(id string) (bool, error)
+	CreateClusterJoinToken(ctx context.Context, token ClusterJoinTokenRecord) error
+	GenerateClusterJoinToken(ctx context.Context, hostname, label, adminID, nodeID string, now time.Time) (string, *ClusterJoinTokenRecord, error)
+	ConsumeClusterJoinToken(ctx context.Context, token, hostname string, now time.Time) (*ClusterJoinTokenRecord, bool, error)
+	RecordClusterJoinTokenNode(ctx context.Context, tokenID, nodeID string) (bool, error)
 	MarkNodeOffline(id string) error
 
 	// Profile Tags operations (PART 36: search/categorization)
@@ -147,8 +195,22 @@ type Store interface {
 	GetProfileTags(profileID string) ([]string, error)
 	SearchProfilesByTag(tag string, limit, offset int) ([]*Profile, error)
 
-	// Migrations (PART 24: Self-creating schema)
-	RunMigrations() error
+	// Schema initialization (PART 10: Self-creating idempotent schema)
+	EnsureSchema() error
+}
+
+// SchedulerStore is the persistence boundary for built-in scheduler state,
+// execution history, and distributed task locks.
+type SchedulerStore interface {
+	ListSchedulerTasks() ([]SchedulerTask, error)
+	SaveSchedulerTask(SchedulerTask) error
+	UpdateSchedulerTaskState(SchedulerTask) error
+	BeginSchedulerRun(taskID, nodeID string, startedAt time.Time) (int64, error)
+	FinishSchedulerRun(SchedulerRun) error
+	ListSchedulerRuns(taskID string, limit int) ([]SchedulerRun, error)
+	AcquireSchedulerTaskLock(ctx context.Context, taskID, nodeID, taskType string, now time.Time, lease time.Duration) (bool, error)
+	ReleaseSchedulerTaskLock(taskID, nodeID, taskType string) error
+	RecoverSchedulerTasks(nodeID string, now time.Time) error
 }
 
 // User represents a user in the system (Regular User)
@@ -162,7 +224,7 @@ type User struct {
 	Status           string
 	EmailVerified    bool
 	TwoFactorEnabled bool
-	TwoFactorSecret  string
+	AccountType      string `json:"-" db:"-"`
 	CreatedAt        time.Time
 	UpdatedAt        time.Time
 	LastLogin        *time.Time
@@ -174,56 +236,76 @@ type ServerAdmin struct {
 	ID               string
 	Username         string
 	Email            string
+	EmailVerified    bool
 	PasswordHash     string
 	IsPrimary        bool
 	TwoFactorEnabled bool
-	TwoFactorSecret  string
 	CreatedAt        time.Time
 	UpdatedAt        time.Time
 	LastLogin        *time.Time
 }
 
+// AdminPreferences contains one server administrator's appearance and notification settings.
+type AdminPreferences struct {
+	AdminID       string `json:"admin_id"`
+	Theme         string `json:"theme"`
+	FontSize      string `json:"font_size"`
+	ReduceMotion  bool   `json:"reduce_motion"`
+	DateFormat    string `json:"date_format"`
+	TimeFormat    string `json:"time_format"`
+	Notifications string `json:"notifications"`
+}
+
+// WebNotification is a persisted notification-center entry.
+type WebNotification struct {
+	ID        string    `json:"id"`
+	Type      string    `json:"type"`
+	Title     string    `json:"title"`
+	Message   string    `json:"message"`
+	Link      string    `json:"link,omitempty"`
+	Read      bool      `json:"read"`
+	CreatedAt time.Time `json:"created_at"`
+}
+
 // Profile represents a user profile (landing page)
 // Per PART 36: Profile is a user's public landing page
 type Profile struct {
-	ID                  string
-	UserID              string
-	Slug                string
-	DisplayName         string
-	Bio                 string
-	AvatarURL           string
-	HeaderImageURL      string
-	ThemeID             string
-	CustomCSS           string
-	ShowUsernames       bool
-	IsPublic            bool
-	PasswordProtected   bool
-	ProtectionPassword  string
-	CustomDomain        string
-	DomainVerified      bool
-	AnalyticsEnabled    bool
-	MetaTitle           string
-	MetaDescription     string
-	OgImageURL          string
-	ViewCount           int
-	QRCodeEnabled       bool
-	CreatedAt           time.Time
-	UpdatedAt           time.Time
+	ID               string
+	UserID           string
+	Slug             string
+	DisplayName      string
+	Bio              string
+	AvatarURL        string
+	HeaderImageURL   string
+	ThemeID          string
+	CustomCSS        string
+	ShowUsernames    bool
+	IsPublic         bool
+	CustomDomain     string
+	DomainVerified   bool
+	AnalyticsEnabled bool
+	MetaTitle        string
+	MetaDescription  string
+	OgImageURL       string
+	ViewCount        int
+	QRCodeEnabled    bool
+	CreatedAt        time.Time
+	UpdatedAt        time.Time
 }
 
 // ProfileTheme represents custom theme settings for a profile
 // Per PART 36: Theme customization model
 type ProfileTheme struct {
-	ProfileID              string
-	BackgroundType         string
-	BackgroundValue        string
-	ButtonStyle            string
-	ButtonAnimation        string
-	ButtonShadow           string
-	FontOverride           string
-	CustomCSS              string
-	LinkThumbnailPosition  string
-	UpdatedAt              time.Time
+	ProfileID             string
+	BackgroundType        string
+	BackgroundValue       string
+	ButtonStyle           string
+	ButtonAnimation       string
+	ButtonShadow          string
+	FontOverride          string
+	CustomCSS             string
+	LinkThumbnailPosition string
+	UpdatedAt             time.Time
 }
 
 // QRCodeSettings represents QR code generation settings
@@ -308,13 +390,14 @@ type Shortlink struct {
 // Session represents a user session
 // Per PART 23: Session management for authentication
 type Session struct {
-	ID        string
-	UserID    string
-	UserType  string
-	Username  string
-	Role      string
-	ExpiresAt time.Time
-	CreatedAt time.Time
+	ID          string `json:"id"`
+	CookieToken string `json:"-"`
+	UserID      string
+	UserType    string
+	Username    string
+	Role        string
+	ExpiresAt   time.Time
+	CreatedAt   time.Time
 }
 
 // EmailVerificationToken represents an email verification token

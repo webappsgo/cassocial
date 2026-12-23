@@ -1,0 +1,11 @@
+{{template "base" .}}
+
+{{define "content"}}
+<div class="container container-sm">
+  <header class="page-header"><h1 class="page-title">{{t "auth.login"}}</h1></header>
+  <section class="section-card" aria-labelledby="oidc-complete-heading">
+    <h2 id="oidc-complete-heading">{{t "page.next_step"}}</h2>
+    <p>You may return to the application.</p>
+  </section>
+</div>
+{{end}}

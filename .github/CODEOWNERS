@@ -1,0 +1,13 @@
+# Global owners — review required for every repository path.
+* @webappsgo
+
+# CI and security policy changes require maintainer review.
+/.github/ @webappsgo
+/docker/ @webappsgo
+
+# Authentication, authorization, and cryptography require maintainer review.
+/src/server/auth.go @webappsgo
+/src/server/2fa.go @webappsgo
+/src/server/handler/auth_handlers.go @webappsgo
+/src/server/handler/admin_handlers.go @webappsgo
+/src/server/model/ @webappsgo

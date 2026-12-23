@@ -15,6 +15,50 @@ import (
 // documented by AI.md PART 33.
 var Supported = []string{"bash", "zsh", "fish", "sh", "dash", "ksh", "powershell", "pwsh"}
 
+// HelpRequested recognizes the dedicated `--shell --help` form before the
+// standard flag parser treats `--help` as the value of --shell.
+func HelpRequested(args []string) bool {
+	for index, argument := range args {
+		if argument == "--shell" {
+			return index+1 < len(args) && (args[index+1] == "--help" || args[index+1] == "-h")
+		}
+		if strings.HasPrefix(argument, "--shell=") {
+			value := strings.TrimPrefix(argument, "--shell=")
+			return value == "--help" || value == "-h"
+		}
+	}
+	return false
+}
+
+// PrintHelp writes the shell integration help without an exit-code block. This
+// command returns only success, usage, or error codes.
+func PrintHelp(binary string, w io.Writer) error {
+	_, err := fmt.Fprintf(w, `Shell integration commands:
+
+completions [SHELL]                   - Print shell completion script
+                                        Auto-detects shell if SHELL omitted
+                                        Supported: bash, zsh, fish, powershell, pwsh (sh, dash and ksh have no programmable completion: exit 2)
+init [SHELL]                          - Print shell init command for eval
+                                        Auto-detects shell if SHELL omitted
+
+Usage:
+  # Add to shell profile for persistent completions
+  # bash
+  %s --shell init >> ~/.bashrc
+  # zsh
+  %s --shell init >> ~/.zshrc
+  # fish
+  %s --shell init >> ~/.config/fish/config.fish
+
+  # Or eval directly for current session
+  eval "$(%s --shell init)"
+
+  # Generate completion script only
+  %s --shell completions bash > /etc/bash_completion.d/%s
+`, binary, binary, binary, binary, binary, binary)
+	return err
+}
+
 // Detect returns the caller's shell, derived from $SHELL, falling back to
 // "bash" when it cannot be determined.
 func Detect() string {
@@ -56,19 +100,19 @@ func Handle(binary, cmd string, args []string, flags []string, w io.Writer) int 
 		sh = strings.ToLower(args[0])
 	}
 	if !isSupported(sh) {
-		fmt.Fprintf(w, "unsupported shell %q (supported: %s)\n", sh, strings.Join(Supported, ", "))
+		_, _ = fmt.Fprintf(w, "unsupported shell %q (supported: %s)\n", sh, strings.Join(Supported, ", "))
 		return 1
 	}
 
 	switch cmd {
 	case "completions":
-		fmt.Fprint(w, Completions(binary, sh, flags))
+		_, _ = fmt.Fprint(w, Completions(binary, sh, flags))
 		return 0
 	case "init":
-		fmt.Fprint(w, Init(binary, sh))
+		_, _ = fmt.Fprint(w, Init(binary, sh))
 		return 0
 	default:
-		fmt.Fprintf(w, "unknown --shell command %q (expected completions|init)\n", cmd)
+		_, _ = fmt.Fprintf(w, "unknown --shell command %q (expected completions|init)\n", cmd)
 		return 1
 	}
 }

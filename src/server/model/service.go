@@ -38,7 +38,7 @@ const (
 )
 
 var (
-	ErrInvalidCategory = errors.New("invalid service category")
+	ErrInvalidCategory  = errors.New("invalid service category")
 	ErrServiceNameEmpty = errors.New("service name cannot be empty")
 )
 

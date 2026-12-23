@@ -1,0 +1,4 @@
+{app_name} maintenance has ended.
+Recovery cause: {cause}
+Recovered at: {recovered_at}
+Health status: {status}

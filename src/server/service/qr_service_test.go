@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/casapps/cassocial/src/server/model"
+	"github.com/webappsgo/cassocial/src/server/model"
 )
 
 // newTestQRService creates a QRService with nil db for testing pure helper methods.
@@ -156,7 +156,7 @@ func TestGenerateQRCode_PNG(t *testing.T) {
 	svc := newTestQRService()
 	settings := svc.GetDefaultSettings() // format=png, size=256
 
-	data, err := svc.GenerateQRCode("https://example.com", settings)
+	data, err := svc.GenerateQRCode("https://cassocial.invalid", settings)
 	if err != nil {
 		t.Fatalf("GenerateQRCode(png): %v", err)
 	}
@@ -180,7 +180,7 @@ func TestGenerateQRCode_PNG_WithColors(t *testing.T) {
 		Format:          "png",
 	}
 
-	data, err := svc.GenerateQRCode("https://example.com/test", settings)
+	data, err := svc.GenerateQRCode("https://cassocial.invalid/test", settings)
 	if err != nil {
 		t.Fatalf("GenerateQRCode custom colors: %v", err)
 	}
@@ -200,7 +200,7 @@ func TestGenerateQRCode_PNG_RoundedStyle(t *testing.T) {
 		Format:          "png",
 	}
 
-	data, err := svc.GenerateQRCode("https://example.com", settings)
+	data, err := svc.GenerateQRCode("https://cassocial.invalid", settings)
 	if err != nil {
 		t.Fatalf("GenerateQRCode rounded: %v", err)
 	}
@@ -220,7 +220,7 @@ func TestGenerateQRCode_PNG_DotsStyle(t *testing.T) {
 		Format:          "png",
 	}
 
-	data, err := svc.GenerateQRCode("https://example.com", settings)
+	data, err := svc.GenerateQRCode("https://cassocial.invalid", settings)
 	if err != nil {
 		t.Fatalf("GenerateQRCode dots: %v", err)
 	}
@@ -244,7 +244,7 @@ func TestGenerateQRCode_SVG(t *testing.T) {
 		Format:          "svg",
 	}
 
-	data, err := svc.GenerateQRCode("https://example.com", settings)
+	data, err := svc.GenerateQRCode("https://cassocial.invalid", settings)
 	if err != nil {
 		t.Fatalf("GenerateQRCode(svg): %v", err)
 	}
@@ -271,7 +271,7 @@ func TestGenerateQRCode_InvalidFormat(t *testing.T) {
 		LightColor:      "#ffffff",
 	}
 
-	_, err := svc.GenerateQRCode("https://example.com", settings)
+	_, err := svc.GenerateQRCode("https://cassocial.invalid", settings)
 	if err == nil {
 		t.Error("GenerateQRCode(invalid format) should return error")
 	}
@@ -288,7 +288,7 @@ func TestGenerateQRCode_InvalidSettings(t *testing.T) {
 		Format: "png",
 	}
 
-	_, err := svc.GenerateQRCode("https://example.com", settings)
+	_, err := svc.GenerateQRCode("https://cassocial.invalid", settings)
 	if err == nil {
 		t.Error("GenerateQRCode(invalid size=0) should return error")
 	}
@@ -302,7 +302,7 @@ func TestGenerateBase64(t *testing.T) {
 	svc := newTestQRService()
 	settings := svc.GetDefaultSettings()
 
-	b64, err := svc.GenerateBase64("https://example.com", settings)
+	b64, err := svc.GenerateBase64("https://cassocial.invalid", settings)
 	if err != nil {
 		t.Fatalf("GenerateBase64: %v", err)
 	}
@@ -325,7 +325,7 @@ func TestGenerateBase64_PropagatesError(t *testing.T) {
 		Format: "png",
 	}
 
-	_, err := svc.GenerateBase64("https://example.com", settings)
+	_, err := svc.GenerateBase64("https://cassocial.invalid", settings)
 	if err == nil {
 		t.Error("GenerateBase64 with invalid settings should return error")
 	}
@@ -345,7 +345,7 @@ func TestGenerateDataURI_PNG(t *testing.T) {
 	svc := newTestQRService()
 	settings := svc.GetDefaultSettings() // format=png
 
-	uri, err := svc.GenerateDataURI("https://example.com", settings)
+	uri, err := svc.GenerateDataURI("https://cassocial.invalid", settings)
 	if err != nil {
 		t.Fatalf("GenerateDataURI(png): %v", err)
 	}
@@ -369,7 +369,7 @@ func TestGenerateDataURI_SVG(t *testing.T) {
 		Format:          "svg",
 	}
 
-	uri, err := svc.GenerateDataURI("https://example.com", settings)
+	uri, err := svc.GenerateDataURI("https://cassocial.invalid", settings)
 	if err != nil {
 		t.Fatalf("GenerateDataURI(svg): %v", err)
 	}
@@ -386,7 +386,7 @@ func TestGenerateDataURI_PropagatesError(t *testing.T) {
 		Format: "png",
 	}
 
-	_, err := svc.GenerateDataURI("https://example.com", settings)
+	_, err := svc.GenerateDataURI("https://cassocial.invalid", settings)
 	if err == nil {
 		t.Error("GenerateDataURI with invalid settings should return error")
 	}
@@ -408,7 +408,7 @@ func TestGeneratePNG_InvalidColors_FallsBackToDefault(t *testing.T) {
 		Format:          "png",
 	}
 
-	data, err := svc.GenerateQRCode("https://example.com", settings)
+	data, err := svc.GenerateQRCode("https://cassocial.invalid", settings)
 	if err != nil {
 		t.Fatalf("generatePNG with invalid colors should use fallback, got: %v", err)
 	}
@@ -432,7 +432,7 @@ func TestGenerateSVG_ContainsSVGTag(t *testing.T) {
 		Format:          "svg",
 	}
 
-	data, err := svc.GenerateQRCode("https://cassocial.example.com/profile/test", settings)
+	data, err := svc.GenerateQRCode("https://cassocial.cassocial.invalid/profile/test", settings)
 	if err != nil {
 		t.Fatalf("generateSVG: %v", err)
 	}
@@ -454,7 +454,7 @@ func TestGenerateWithLogo_LogoDisabled(t *testing.T) {
 	settings := svc.GetDefaultSettings()
 	settings.LogoEnabled = false
 
-	data, err := svc.GenerateWithLogo("https://example.com", settings, nil)
+	data, err := svc.GenerateWithLogo("https://cassocial.invalid", settings, nil)
 	if err != nil {
 		t.Fatalf("GenerateWithLogo(logo disabled): %v", err)
 	}
@@ -470,7 +470,7 @@ func TestGenerateWithLogo_LogoEnabled_InvalidLogoData(t *testing.T) {
 	settings.LogoSize = 20
 
 	// Pass garbage logo bytes — should fail to decode the logo
-	_, err := svc.GenerateWithLogo("https://example.com", settings, []byte("not a valid image"))
+	_, err := svc.GenerateWithLogo("https://cassocial.invalid", settings, []byte("not a valid image"))
 	if err == nil {
 		t.Error("GenerateWithLogo with invalid logo data should return error")
 	}
@@ -493,7 +493,7 @@ func TestGeneratePDF_ReturnsData(t *testing.T) {
 		Format:          "pdf",
 	}
 
-	data, err := svc.generatePDF("https://example.com", settings)
+	data, err := svc.generatePDF("https://cassocial.invalid", settings)
 	if err != nil {
 		t.Fatalf("generatePDF: %v", err)
 	}
@@ -517,7 +517,7 @@ func TestGenerateQRCode_PDF(t *testing.T) {
 		Format:          "pdf",
 	}
 
-	data, err := svc.GenerateQRCode("https://example.com", settings)
+	data, err := svc.GenerateQRCode("https://cassocial.invalid", settings)
 	if err != nil {
 		t.Fatalf("GenerateQRCode(pdf): %v", err)
 	}
@@ -538,7 +538,7 @@ func TestGenerateDataURI_PDF(t *testing.T) {
 		Format:          "pdf",
 	}
 
-	uri, err := svc.GenerateDataURI("https://example.com", settings)
+	uri, err := svc.GenerateDataURI("https://cassocial.invalid", settings)
 	if err != nil {
 		t.Fatalf("GenerateDataURI(pdf): %v", err)
 	}
@@ -637,7 +637,7 @@ func TestGenerateWithLogo_LogoEnabled_ValidLogo(t *testing.T) {
 	// Create a small solid blue PNG to use as logo.
 	logoData := makeSolidPNG(t, 30, 30, color.RGBA{B: 255, A: 255})
 
-	data, err := svc.GenerateWithLogo("https://example.com/profile/test", settings, logoData)
+	data, err := svc.GenerateWithLogo("https://cassocial.invalid/profile/test", settings, logoData)
 	if err != nil {
 		t.Fatalf("GenerateWithLogo: %v", err)
 	}
@@ -668,7 +668,7 @@ func TestGenerateWithLogo_LogoEnabled_NonPNGBaseFormat(t *testing.T) {
 
 	logoData := makeSolidPNG(t, 30, 30, color.RGBA{B: 255, A: 255})
 
-	_, err := svc.GenerateWithLogo("https://example.com", settings, logoData)
+	_, err := svc.GenerateWithLogo("https://cassocial.invalid", settings, logoData)
 	if err == nil {
 		t.Error("GenerateWithLogo with SVG base and logo enabled should return error")
 	}

@@ -3,22 +3,18 @@ package service
 import (
 	"testing"
 
-	"github.com/casapps/cassocial/src/server/model"
-	"github.com/casapps/cassocial/src/server/store"
+	"github.com/webappsgo/cassocial/src/server/model"
+	"github.com/webappsgo/cassocial/src/server/store"
 )
 
-// newTestProfileDB creates an in-memory DB with all migrations run.
+// newTestProfileDB creates an in-memory DB with its schema initialized.
 func newTestProfileDB(t *testing.T) *store.DB {
 	t.Helper()
 
-	db, err := store.Connect("sqlite", ":memory:")
-	if err != nil {
-		t.Fatalf("store.Connect: %v", err)
-	}
-	t.Cleanup(func() { db.Close() })
+	db := connectLegacyTextUserDB(t)
 
-	if err := db.RunMigrations(); err != nil {
-		t.Fatalf("RunMigrations: %v", err)
+	if err := db.EnsureSchema(); err != nil {
+		t.Fatalf("EnsureSchema: %v", err)
 	}
 
 	return db
@@ -28,9 +24,9 @@ func newTestProfileDB(t *testing.T) *store.DB {
 func insertUser(t *testing.T, db *store.DB, id, username string) {
 	t.Helper()
 	_, err := db.Exec(
-		`INSERT INTO users (id, username, email, password_hash, role, status, email_verified, two_factor_enabled, created_at, updated_at)
-		 VALUES (?, ?, ?, '$argon2id$v=19$m=65536,t=3,p=4$s$h', 'user', 'active', 1, 0, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)`,
-		id, username, username+"@example.com",
+		`INSERT INTO users (id, username, email, password_hash, role, status, email_verified, created_at, updated_at)
+		 VALUES (?, ?, ?, '$argon2id$v=19$m=65536,t=3,p=4$s$h', 'user', 'active', 1, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)`,
+		id, username, username+"@cassocial.invalid",
 	)
 	if err != nil {
 		t.Fatalf("insertUser(%s): %v", id, err)
@@ -542,9 +538,9 @@ func TestProfileService_IsValidSlug(t *testing.T) {
 		{"my-profile", true},
 		{"my_profile", true},
 		{"ABC123", true},
-		{"ab", false},              // too short
-		{"bad slug", false},        // space
-		{"has!special", false},     // special char
+		{"ab", false},                      // too short
+		{"bad slug", false},                // space
+		{"has!special", false},             // special char
 		{string(make([]byte, 101)), false}, // too long
 	}
 
@@ -653,7 +649,7 @@ func TestProfileService_Create_MaxProfilesReached(t *testing.T) {
 func TestProfileService_Create_DBError(t *testing.T) {
 	// Closing DB forces CountByUserID (and subsequent DB calls) to fail.
 	svc, userID := newTestProfileService(t)
-	svc.db.DB.Close()
+	_ = svc.db.Close()
 
 	p := &model.Profile{Slug: "some-valid-slug", DisplayName: "Test", IsPublic: true}
 	err := svc.Create(userID, p)
@@ -683,7 +679,7 @@ func TestProfileService_Create_ValidationError(t *testing.T) {
 
 func TestProfileService_GetByID_DBError(t *testing.T) {
 	svc, _ := newTestProfileService(t)
-	svc.db.DB.Close()
+	_ = svc.db.Close()
 
 	_, err := svc.GetByID("any-id")
 	if err == nil {
@@ -700,7 +696,7 @@ func TestProfileService_GetByID_DBError(t *testing.T) {
 
 func TestProfileService_GetBySlug_DBError(t *testing.T) {
 	svc, _ := newTestProfileService(t)
-	svc.db.DB.Close()
+	_ = svc.db.Close()
 
 	_, err := svc.GetBySlug("any-slug")
 	if err == nil {
@@ -717,7 +713,7 @@ func TestProfileService_GetBySlug_DBError(t *testing.T) {
 
 func TestProfileService_GetByUserID_DBError(t *testing.T) {
 	svc, userID := newTestProfileService(t)
-	svc.db.DB.Close()
+	_ = svc.db.Close()
 
 	_, err := svc.GetByUserID(userID)
 	if err == nil {
@@ -766,7 +762,7 @@ func TestProfileService_Update_DBError(t *testing.T) {
 		t.Fatalf("Create: %v", err)
 	}
 
-	svc.db.DB.Close()
+	_ = svc.db.Close()
 
 	p.DisplayName = "Changed"
 	err := svc.Update(p)
@@ -787,7 +783,7 @@ func TestProfileService_Delete_DBError(t *testing.T) {
 		t.Fatalf("Create: %v", err)
 	}
 
-	svc.db.DB.Close()
+	_ = svc.db.Close()
 
 	err := svc.Delete(p.ID)
 	if err == nil {
@@ -835,7 +831,7 @@ func TestProfileService_Duplicate_CreateFails(t *testing.T) {
 
 func TestProfileService_IncrementViewCount_DBError(t *testing.T) {
 	svc, _ := newTestProfileService(t)
-	svc.db.DB.Close()
+	_ = svc.db.Close()
 
 	err := svc.IncrementViewCount("any-id")
 	if err == nil {
@@ -849,7 +845,7 @@ func TestProfileService_IncrementViewCount_DBError(t *testing.T) {
 
 func TestProfileService_SlugExists_DBError(t *testing.T) {
 	svc, _ := newTestProfileService(t)
-	svc.db.DB.Close()
+	_ = svc.db.Close()
 
 	_, err := svc.SlugExists("any-slug")
 	if err == nil {
@@ -863,7 +859,7 @@ func TestProfileService_SlugExists_DBError(t *testing.T) {
 
 func TestProfileService_CountByUserID_DBError(t *testing.T) {
 	svc, userID := newTestProfileService(t)
-	svc.db.DB.Close()
+	_ = svc.db.Close()
 
 	_, err := svc.CountByUserID(userID)
 	if err == nil {
@@ -884,7 +880,7 @@ func TestProfileService_VerifyDomain_DBError(t *testing.T) {
 		t.Fatalf("Create: %v", err)
 	}
 
-	svc.db.DB.Close()
+	_ = svc.db.Close()
 
 	err := svc.VerifyDomain(p.ID, "example.test")
 	if err == nil {
@@ -904,7 +900,7 @@ func TestProfileService_GetQRCodeSettings_DBError(t *testing.T) {
 		t.Fatalf("Create: %v", err)
 	}
 
-	svc.db.DB.Close()
+	_ = svc.db.Close()
 
 	_, err := svc.GetQRCodeSettings(p.ID)
 	if err == nil {
@@ -947,7 +943,7 @@ func TestProfileService_UpdateQRCodeSettings_DBError(t *testing.T) {
 		t.Fatalf("Create: %v", err)
 	}
 
-	svc.db.DB.Close()
+	_ = svc.db.Close()
 
 	settings := &model.QRCodeSettings{
 		ProfileID:       p.ID,
@@ -997,7 +993,7 @@ func TestProfileService_GenerateSlug_Counter(t *testing.T) {
 
 func TestProfileService_GenerateSlug_DBError(t *testing.T) {
 	svc, _ := newTestProfileService(t)
-	svc.db.DB.Close()
+	_ = svc.db.Close()
 
 	_, err := svc.generateSlug("Test Display Name")
 	if err == nil {

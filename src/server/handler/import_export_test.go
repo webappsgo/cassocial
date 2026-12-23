@@ -7,9 +7,10 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
-	"github.com/casapps/cassocial/src/config"
-	"github.com/casapps/cassocial/src/server/store"
+	"github.com/webappsgo/cassocial/src/config"
+	"github.com/webappsgo/cassocial/src/server/store"
 )
 
 func newTestImportExportHandler(t *testing.T) (*ImportExportHandler, *store.DB) {
@@ -19,10 +20,10 @@ func newTestImportExportHandler(t *testing.T) (*ImportExportHandler, *store.DB) 
 	if err != nil {
 		t.Fatalf("store.Connect: %v", err)
 	}
-	t.Cleanup(func() { db.Close() })
+	t.Cleanup(func() { _ = db.Close() })
 
-	if err := db.RunMigrations(); err != nil {
-		t.Fatalf("RunMigrations: %v", err)
+	if err := db.EnsureSchema(); err != nil {
+		t.Fatalf("EnsureSchema: %v", err)
 	}
 
 	return NewImportExportHandler(&config.Config{}, db), db
@@ -36,11 +37,24 @@ func TestNewImportExportHandler(t *testing.T) {
 	}
 }
 
+func TestLocalizedExportTimestampUsesRequestLocaleAndTorZone(t *testing.T) {
+	h, db := newTestImportExportHandler(t)
+	userID := createTestUser(t, db, "localized-export", "localized-export@cassocial.invalid")
+	request := httptest.NewRequest(http.MethodGet, "/api/export", nil)
+	request.Host = "cassocial.onion"
+	request.Header.Set("Accept-Language", "de")
+	value := time.Date(2024, time.December, 31, 14, 30, 5, 0, time.UTC)
+	got := localizedExportTimestamp(h.config, h.db, request, userID, value)
+	if got != "31.12.2024 14:30:05 UTC" {
+		t.Fatalf("localized export timestamp = %q, want German layout in the request zone", got)
+	}
+}
+
 // TestHandleImport covers: wrong method, bad JSON, missing auth, unsupported source,
 // and each supported import source.
 func TestHandleImport(t *testing.T) {
 	h, db := newTestImportExportHandler(t)
-	userID := createTestUser(t, db, "importuser", "importuser@example.com")
+	userID := createTestUser(t, db, "importuser", "importuser@cassocial.invalid")
 
 	t.Run("wrong method returns 405", func(t *testing.T) {
 		req := httptest.NewRequest(http.MethodGet, "/api/import", nil)
@@ -136,7 +150,7 @@ func TestHandleImport(t *testing.T) {
 	for _, s := range sources {
 		s := s
 		t.Run("source="+s.source+" returns 200", func(t *testing.T) {
-			sourceUserID := createTestUser(t, db, "importuser-"+s.source, s.source+"@example.com")
+			sourceUserID := createTestUser(t, db, "importuser-"+s.source, s.source+"@cassocial.invalid")
 			body, _ := json.Marshal(ImportRequest{Source: s.source, Data: s.data})
 			req := httptest.NewRequest(http.MethodPost, "/api/import", bytes.NewReader(body))
 			req.Header.Set("Content-Type", "application/json")
@@ -175,8 +189,8 @@ func TestHandleImport(t *testing.T) {
 // auth, unknown job, non-owner access, and a successful owner lookup.
 func TestHandleImportStatus(t *testing.T) {
 	h, db := newTestImportExportHandler(t)
-	userID := createTestUser(t, db, "importstatususer", "importstatus@example.com")
-	otherID := createTestUser(t, db, "importstatusother", "importstatusother@example.com")
+	userID := createTestUser(t, db, "importstatususer", "importstatus@cassocial.invalid")
+	otherID := createTestUser(t, db, "importstatusother", "importstatusother@cassocial.invalid")
 
 	body, _ := json.Marshal(ImportRequest{
 		Source: "json",
@@ -258,8 +272,8 @@ func TestHandleImportStatus(t *testing.T) {
 // export format produced by the delegated ExportService.
 func TestHandleExport(t *testing.T) {
 	h, db := newTestImportExportHandler(t)
-	userID := createTestUser(t, db, "exportuser", "export@example.com")
-	otherID := createTestUser(t, db, "exportother", "exportother@example.com")
+	userID := createTestUser(t, db, "exportuser", "export@cassocial.invalid")
+	otherID := createTestUser(t, db, "exportother", "exportother@cassocial.invalid")
 	profileID := "export-handler-profile-1"
 	if err := db.CreateProfile(&store.Profile{
 		ID:       profileID,
@@ -380,89 +394,6 @@ func TestHandleExport(t *testing.T) {
 		}
 		if !strings.HasPrefix(rr.Body.String(), "%PDF") {
 			t.Error("pdf export body does not start with %PDF")
-		}
-	})
-}
-
-// TestGenerateGraphiQLHTML verifies the generated HTML is a complete document
-// and embeds the supplied theme value.
-func TestGenerateGraphiQLHTML(t *testing.T) {
-	tests := []struct {
-		theme string
-	}{
-		{"dark"},
-		{"light"},
-		{""},
-	}
-
-	for _, tt := range tests {
-		tt := tt
-		t.Run("theme="+tt.theme, func(t *testing.T) {
-			html := generateGraphiQLHTML(tt.theme)
-
-			if !strings.Contains(html, "<!DOCTYPE html>") {
-				t.Error("generateGraphiQLHTML: missing DOCTYPE")
-			}
-			if !strings.Contains(html, "</html>") {
-				t.Error("generateGraphiQLHTML: missing closing html tag")
-			}
-			if !strings.Contains(html, "GraphiQL") {
-				t.Error("generateGraphiQLHTML: missing GraphiQL reference")
-			}
-			if !strings.Contains(html, "/graphql") {
-				t.Error("generateGraphiQLHTML: missing /graphql endpoint reference")
-			}
-			if !strings.Contains(html, tt.theme) && tt.theme != "" {
-				t.Errorf("generateGraphiQLHTML: theme %q not embedded in output", tt.theme)
-			}
-		})
-	}
-}
-
-// TestGetThemePreference verifies theme resolution from query param and cookie.
-func TestGetThemePreference(t *testing.T) {
-	t.Run("query param dark", func(t *testing.T) {
-		req := httptest.NewRequest(http.MethodGet, "/graphql?theme=dark", nil)
-		if got := getThemePreference(req); got != "dark" {
-			t.Errorf("got %q, want dark", got)
-		}
-	})
-
-	t.Run("query param light", func(t *testing.T) {
-		req := httptest.NewRequest(http.MethodGet, "/graphql?theme=light", nil)
-		if got := getThemePreference(req); got != "light" {
-			t.Errorf("got %q, want light", got)
-		}
-	})
-
-	t.Run("invalid query param falls through to cookie", func(t *testing.T) {
-		req := httptest.NewRequest(http.MethodGet, "/graphql?theme=blue", nil)
-		req.AddCookie(&http.Cookie{Name: "theme", Value: "light"})
-		if got := getThemePreference(req); got != "light" {
-			t.Errorf("got %q, want light", got)
-		}
-	})
-
-	t.Run("invalid query param invalid cookie returns dark default", func(t *testing.T) {
-		req := httptest.NewRequest(http.MethodGet, "/graphql?theme=invalid", nil)
-		req.AddCookie(&http.Cookie{Name: "theme", Value: "custom"})
-		if got := getThemePreference(req); got != "dark" {
-			t.Errorf("got %q, want dark", got)
-		}
-	})
-
-	t.Run("no param no cookie returns dark default", func(t *testing.T) {
-		req := httptest.NewRequest(http.MethodGet, "/graphql", nil)
-		if got := getThemePreference(req); got != "dark" {
-			t.Errorf("got %q, want dark", got)
-		}
-	})
-
-	t.Run("cookie dark no query param", func(t *testing.T) {
-		req := httptest.NewRequest(http.MethodGet, "/graphql", nil)
-		req.AddCookie(&http.Cookie{Name: "theme", Value: "dark"})
-		if got := getThemePreference(req); got != "dark" {
-			t.Errorf("got %q, want dark", got)
 		}
 	})
 }

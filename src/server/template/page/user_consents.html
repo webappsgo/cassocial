@@ -1,0 +1,27 @@
+{{define "content"}}
+<div class="container container-sm">
+  <header class="page-header"><h1 class="page-title">{{.MetaTitle}}</h1></header>
+  {{if .Saved}}<p role="status">{{t "status.saved"}}</p>{{end}}
+  {{if .Error}}<p role="alert">{{.Error}}</p>{{end}}
+  <section class="section-card" aria-labelledby="consent-settings-heading">
+    <h2 id="consent-settings-heading">{{t "preferences.title"}}</h2>
+    <form method="post" action="/users/consents">
+      <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+      <p>{{t "preferences.cookies.essential"}}</p>
+      <label><input class="check-box" type="checkbox" name="consent_preferences" value="true" {{if .Snapshot.Latest.preferences.Granted}}checked{{end}}> {{t "preferences.cookies.preferences"}}</label>
+      <label><input class="check-box" type="checkbox" name="consent_analytics" value="true" {{if .Snapshot.Latest.analytics.Granted}}checked{{end}}> {{t "preferences.cookies.analytics"}}</label>
+      <button class="btn" type="submit">{{t "button.save"}}</button>
+    </form>
+  </section>
+  <section class="section-card" aria-labelledby="consent-history-heading">
+    <h2 id="consent-history-heading">{{t "users.consents.history"}}</h2>
+    {{if .Snapshot.History}}
+    <ol>
+      {{range .Snapshot.History}}
+      <li>{{.Category}}: {{if .Granted}}{{t "users.consents.granted"}}{{else}}{{t "users.consents.declined"}}{{end}}; policy {{.PolicyVersion}}; {{.OccurredAt.Format "2006-01-02 15:04:05 UTC"}}; {{.Source}}</li>
+      {{end}}
+    </ol>
+    {{else}}<p>{{t "users.consents.empty"}}</p>{{end}}
+  </section>
+</div>
+{{end}}

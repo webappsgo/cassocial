@@ -1,0 +1,52 @@
+{{template "admin" .}}
+
+{{define "content"}}
+<header class="page-header" aria-labelledby="tracking-heading">
+  <h1 id="tracking-heading" class="page-title">{{t "admin.tracking.title"}}</h1>
+  <p>{{t "admin.tracking.description"}}</p>
+</header>
+{{if .FlashError}}<p class="alert alert-error" role="alert">{{.FlashError}}</p>{{end}}
+{{if .FlashSuccess}}<p class="alert alert-success" role="status">{{.FlashSuccess}}</p>{{end}}
+{{if .ReadOnlyOwner}}<p class="alert alert-warning" role="status">{{.ReadOnlyMessage}}</p>{{else}}
+<form method="post" action="{{.AdminBase}}/tracking">
+  <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+  <fieldset>
+    <legend>{{t "admin.tracking.provider"}}</legend>
+    <div class="form-group">
+      <label for="tracking-type">{{t "admin.tracking.type"}}</label>
+      <select class="input" id="tracking-type" name="type">
+        <option value=""{{if or (eq .Tracking.Type "") (eq .Tracking.Type "none")}} selected{{end}}>{{t "admin.tracking.none"}}</option>
+        <option value="google"{{if eq .Tracking.Type "google"}} selected{{end}}>Google Analytics</option>
+        <option value="matomo"{{if eq .Tracking.Type "matomo"}} selected{{end}}>Matomo</option>
+        <option value="piwik"{{if eq .Tracking.Type "piwik"}} selected{{end}}>Piwik (legacy)</option>
+        <option value="owa"{{if eq .Tracking.Type "owa"}} selected{{end}}>Open Web Analytics</option>
+        <option value="fathom"{{if eq .Tracking.Type "fathom"}} selected{{end}}>Fathom</option>
+        <option value="plausible"{{if eq .Tracking.Type "plausible"}} selected{{end}}>Plausible</option>
+        <option value="umami"{{if eq .Tracking.Type "umami"}} selected{{end}}>Umami</option>
+        <option value="simple"{{if eq .Tracking.Type "simple"}} selected{{end}}>Simple Analytics</option>
+        <option value="cloudflare"{{if eq .Tracking.Type "cloudflare"}} selected{{end}}>Cloudflare Web Analytics</option>
+      </select>
+      <button class="btn btn-secondary" type="submit" name="action" value="select_provider">{{t "admin.tracking.choose_provider"}}</button>
+    </div>
+    <div class="form-group">
+      <label for="tracking-id">{{t "admin.tracking.id"}}</label>
+      <input class="input" id="tracking-id" name="id" value="{{.Tracking.ID}}" autocomplete="off">
+      <p class="form-group-help">{{t "admin.tracking.id_help"}}</p>
+    </div>
+    {{if .URLVisible}}<div class="form-group">
+      <label for="tracking-url">{{t "admin.tracking.url"}}</label>
+      <input class="input" id="tracking-url" name="url" type="url" value="{{.Tracking.URL}}" autocomplete="url">
+      {{if .URLRequired}}<p class="form-group-help">{{t "admin.tracking.url_required"}}</p>{{else if .URLOptional}}<p class="form-group-help">{{t "admin.tracking.url_optional"}}</p>{{else}}<p class="form-group-help">{{t "admin.tracking.url_unused"}}</p>{{end}}
+    </div>{{end}}
+  </fieldset>
+  <div class="form-actions">
+    <button class="btn btn-primary" type="submit" name="action" value="save">{{t "admin.tracking.save"}}</button>
+    {{if .Tracking.URL}}<button class="btn btn-secondary" type="submit" name="action" value="test">{{t "admin.tracking.test"}}</button>{{end}}
+  </div>
+</form>
+{{end}}
+<section class="section-card" aria-labelledby="tracking-preview-heading">
+  <h2 id="tracking-preview-heading">{{t "admin.tracking.preview"}}</h2>
+  <pre><code>{{.Preview}}</code></pre>
+</section>
+{{end}}

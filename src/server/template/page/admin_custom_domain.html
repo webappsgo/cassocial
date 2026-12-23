@@ -1,0 +1,51 @@
+{{template "admin" .}}
+
+{{define "content"}}
+<header class="page-header">
+  <h1 class="page-title long-string">{{.Domain.Domain}}{{if .Domain.IsWildcard}} ({{t "admin.custom_domains.wildcard"}}){{end}}</h1>
+  <p class="page-lead">{{t "admin.custom_domains.detail_description"}}</p>
+</header>
+{{if .Saved}}<div class="alert alert-success" role="status">{{t (printf "admin.custom_domains.saved.%s" .Saved)}}</div>{{end}}
+{{if .Error}}<div class="alert alert-error" role="alert">{{t (printf "admin.custom_domains.error.%s" .Error)}}</div>{{end}}
+<section class="section-card" aria-labelledby="custom-domain-details-heading">
+  <h2 id="custom-domain-details-heading">{{t "admin.custom_domains.details"}}</h2>
+  <dl>
+    <dt>{{t "admin.custom_domains.domain"}}</dt><dd class="long-string">{{if .Domain.IsWildcard}}*.{{end}}{{.Domain.Domain}}</dd>
+    <dt>{{t "admin.custom_domains.owner"}}</dt><dd>{{t (printf "admin.custom_domains.owner_type.%s" .Domain.OwnerType)}} <span class="long-string">{{.Domain.OwnerID}}</span></dd>
+    <dt>{{t "admin.custom_domains.verification"}}</dt><dd>{{t (printf "admin.custom_domains.verification.%s" .Domain.VerificationStatus)}}</dd>
+    <dt>{{t "admin.custom_domains.status"}}</dt><dd>{{t (printf "admin.custom_domains.status.%s" .Domain.Status)}}</dd>
+    {{if .Domain.SuspendedReason.Valid}}<dt>{{t "admin.custom_domains.suspension_reason"}}</dt><dd>{{.Domain.SuspendedReason.String}}</dd>{{end}}
+    <dt>{{t "admin.custom_domains.ssl"}}</dt><dd>{{t (printf "admin.custom_domains.ssl_status.%s" .Domain.SSLStatus)}}</dd>
+    {{if .Domain.SSLExpiresAt.Valid}}<dt>{{t "admin.custom_domains.ssl_expires"}}</dt><dd><time datetime="{{.SSLExpiryISO}}">{{.SSLExpiryDisplay}}</time></dd>{{end}}
+    <dt>{{t "admin.custom_domains.created"}}</dt><dd><time datetime="{{.CreatedAtISO}}">{{.CreatedAtDisplay}}</time></dd>
+  </dl>
+</section>
+<section class="section-card" aria-labelledby="custom-domain-controls-heading">
+  <h2 id="custom-domain-controls-heading">{{t "admin.custom_domains.controls"}}</h2>
+  {{if eq .Domain.Status "suspended"}}
+  <form method="post" action="{{.AdminBase}}/domains/{{if .Domain.IsWildcard}}%2A.{{end}}{{urlquery .Domain.Domain}}/unsuspend">
+    <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+    <button class="btn btn-primary" type="submit">{{t "admin.custom_domains.unsuspend"}}</button>
+  </form>
+  {{else}}
+  <form method="post" action="{{.AdminBase}}/domains/{{if .Domain.IsWildcard}}%2A.{{end}}{{urlquery .Domain.Domain}}/suspend">
+    <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+    <div class="form-group"><label for="domain-suspension-reason">{{t "admin.custom_domains.suspension_reason"}}</label><input class="input" id="domain-suspension-reason" name="reason" maxlength="500" required></div>
+    <button class="btn btn-secondary" type="submit">{{t "admin.custom_domains.suspend"}}</button>
+  </form>
+  {{end}}
+  <form method="post" action="{{.AdminBase}}/domains/{{if .Domain.IsWildcard}}%2A.{{end}}{{urlquery .Domain.Domain}}/ssl/renew">
+    <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+    <button class="btn btn-secondary" type="submit">{{t "admin.custom_domains.renew_ssl"}}</button>
+  </form>
+</section>
+<section class="section-card" aria-labelledby="custom-domain-delete-heading">
+  <h2 id="custom-domain-delete-heading">{{t "admin.custom_domains.delete_title"}}</h2>
+  <p>{{t "admin.custom_domains.delete_help"}}</p>
+  <form method="post" action="{{.AdminBase}}/domains/{{if .Domain.IsWildcard}}%2A.{{end}}{{urlquery .Domain.Domain}}/delete">
+    <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+    <div class="form-group"><label for="domain-delete-confirm">{{t "admin.custom_domains.delete_confirm_label"}}</label><input class="input long-string" id="domain-delete-confirm" name="confirm" autocomplete="off" required></div>
+    <button class="btn btn-danger" type="submit">{{t "admin.custom_domains.delete"}}</button>
+  </form>
+</section>
+{{end}}

@@ -7,8 +7,8 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	"github.com/casapps/cassocial/src/config"
-	"github.com/casapps/cassocial/src/server/store"
+	"github.com/webappsgo/cassocial/src/config"
+	"github.com/webappsgo/cassocial/src/server/store"
 )
 
 // newTestUserHandler creates a UserHandler backed by an in-memory SQLite DB and default config.
@@ -19,14 +19,15 @@ func newTestUserHandler(t *testing.T) (*UserHandler, *store.DB) {
 	if err != nil {
 		t.Fatalf("store.Connect returned error: %v", err)
 	}
-	t.Cleanup(func() { db.Close() })
+	t.Cleanup(func() { _ = db.Close() })
 
-	if err := db.RunMigrations(); err != nil {
-		t.Fatalf("RunMigrations returned error: %v", err)
+	if err := db.EnsureSchema(); err != nil {
+		t.Fatalf("EnsureSchema returned error: %v", err)
 	}
 
 	cfg := &config.Config{}
-	cfg.Cassocial.AllowRegistration = true
+	cfg.Server.Users.Enabled = true
+	cfg.Server.Users.Registration.Mode = "open"
 
 	return NewUserHandler(cfg, db), db
 }
@@ -57,13 +58,13 @@ func TestUserHandler_HandleRegister_Disabled(t *testing.T) {
 	if err != nil {
 		t.Fatalf("store.Connect returned error: %v", err)
 	}
-	t.Cleanup(func() { db.Close() })
-	if err := db.RunMigrations(); err != nil {
-		t.Fatalf("RunMigrations returned error: %v", err)
+	t.Cleanup(func() { _ = db.Close() })
+	if err := db.EnsureSchema(); err != nil {
+		t.Fatalf("EnsureSchema returned error: %v", err)
 	}
 
 	cfg := &config.Config{}
-	cfg.Cassocial.AllowRegistration = false
+	cfg.Server.Users.Enabled = false
 	h := NewUserHandler(cfg, db)
 
 	body := map[string]string{"username": "user1", "email": "u@e.com", "password": "SecurePass1!"}
@@ -73,8 +74,8 @@ func TestUserHandler_HandleRegister_Disabled(t *testing.T) {
 	rr := httptest.NewRecorder()
 	h.HandleRegister(rr, req)
 
-	if rr.Code != http.StatusForbidden {
-		t.Errorf("HandleRegister (disabled) returned %d, want %d", rr.Code, http.StatusForbidden)
+	if rr.Code != http.StatusNotFound {
+		t.Errorf("HandleRegister (disabled) returned %d, want %d", rr.Code, http.StatusNotFound)
 	}
 }
 
@@ -146,7 +147,7 @@ func TestUserHandler_HandleRegister_Success(t *testing.T) {
 
 	body := map[string]string{
 		"username": "newreguser",
-		"email":    "newreg@example.com",
+		"email":    "newreg@cassocial.invalid",
 		"password": "SecurePass1!",
 	}
 	data, _ := json.Marshal(body)
@@ -226,7 +227,7 @@ func TestUserHandler_HandleRequestPasswordReset_InvalidBody(t *testing.T) {
 func TestUserHandler_HandleRequestPasswordReset_UnknownEmail(t *testing.T) {
 	h, _ := newTestUserHandler(t)
 
-	body := map[string]string{"email": "nobody@example.com"}
+	body := map[string]string{"email": "nobody@cassocial.invalid"}
 	data, _ := json.Marshal(body)
 	req := httptest.NewRequest(http.MethodPost, "/forgot-password", bytes.NewReader(data))
 	req.Header.Set("Content-Type", "application/json")
@@ -319,7 +320,7 @@ func TestUserHandler_HandleAccountSettings_GET_WithAuth(t *testing.T) {
 	user := &store.User{
 		ID:           "settings-user-get-001",
 		Username:     "settingsuser2",
-		Email:        "settings2@example.com",
+		Email:        "settings2@cassocial.invalid",
 		PasswordHash: "x",
 		Role:         "user",
 		Status:       "active",
@@ -355,7 +356,7 @@ func TestUserHandler_HandleAccountSettings_PUT_WithAuth(t *testing.T) {
 	user := &store.User{
 		ID:           "settings-user-put-001",
 		Username:     "settingsuser3",
-		Email:        "settings3@example.com",
+		Email:        "settings3@cassocial.invalid",
 		PasswordHash: "x",
 		Role:         "user",
 		Status:       "active",
@@ -364,7 +365,7 @@ func TestUserHandler_HandleAccountSettings_PUT_WithAuth(t *testing.T) {
 		t.Fatalf("CreateUser returned error: %v", err)
 	}
 
-	updates := map[string]string{"email": "newemail@example.com"}
+	updates := map[string]string{"email": "newemail@cassocial.invalid"}
 	data, _ := json.Marshal(updates)
 	req := httptest.NewRequest(http.MethodPut, "/settings", bytes.NewReader(data))
 	req.Header.Set("Content-Type", "application/json")
@@ -385,7 +386,7 @@ func TestUserHandler_HandleAccountSettings_WrongMethod(t *testing.T) {
 	user := &store.User{
 		ID:           "settings-user-del-001",
 		Username:     "settingsuser4",
-		Email:        "settings4@example.com",
+		Email:        "settings4@cassocial.invalid",
 		PasswordHash: "x",
 		Role:         "user",
 		Status:       "active",
@@ -404,19 +405,6 @@ func TestUserHandler_HandleAccountSettings_WrongMethod(t *testing.T) {
 	}
 }
 
-// Handle2FASetup must return 501.
-func TestUserHandler_Handle2FASetup_NotImplemented(t *testing.T) {
-	h, _ := newTestUserHandler(t)
-
-	req := httptest.NewRequest(http.MethodGet, "/2fa/setup", nil)
-	rr := httptest.NewRecorder()
-	h.Handle2FASetup(rr, req)
-
-	if rr.Code != http.StatusNotImplemented {
-		t.Errorf("Handle2FASetup returned %d, want %d", rr.Code, http.StatusNotImplemented)
-	}
-}
-
 // HandleVerifyEmail — valid token must mark email verified and return 200.
 func TestUserHandler_HandleVerifyEmail_Success(t *testing.T) {
 	h, db := newTestUserHandler(t)
@@ -425,7 +413,7 @@ func TestUserHandler_HandleVerifyEmail_Success(t *testing.T) {
 	user := &store.User{
 		ID:            "verify-user-001",
 		Username:      "verifyuser",
-		Email:         "verify@example.com",
+		Email:         "verify@cassocial.invalid",
 		PasswordHash:  "x",
 		Role:          "user",
 		Status:        "pending",
@@ -467,7 +455,7 @@ func TestUserHandler_HandleVerifyEmail_UserNotFound(t *testing.T) {
 	user := &store.User{
 		ID:           "verify-user-002",
 		Username:     "verifyuser2",
-		Email:        "verify2@example.com",
+		Email:        "verify2@cassocial.invalid",
 		PasswordHash: "x",
 		Role:         "user",
 		Status:       "pending",
@@ -490,8 +478,8 @@ func TestUserHandler_HandleVerifyEmail_UserNotFound(t *testing.T) {
 	rr := httptest.NewRecorder()
 	h.HandleVerifyEmail(rr, req)
 
-	if rr.Code != http.StatusInternalServerError {
-		t.Errorf("HandleVerifyEmail (user deleted) returned %d, want %d", rr.Code, http.StatusInternalServerError)
+	if rr.Code != http.StatusBadRequest {
+		t.Errorf("HandleVerifyEmail (user deleted) returned %d, want %d", rr.Code, http.StatusBadRequest)
 	}
 }
 
@@ -512,7 +500,7 @@ func TestUserHandler_GeneratePasswordResetToken_Success(t *testing.T) {
 	user := &store.User{
 		ID:           "reset-token-user-001",
 		Username:     "resetuser",
-		Email:        "reset@example.com",
+		Email:        "reset@cassocial.invalid",
 		PasswordHash: "x",
 		Role:         "user",
 		Status:       "active",
@@ -547,7 +535,7 @@ func TestUserHandler_HandleResetPassword_Success(t *testing.T) {
 	user := &store.User{
 		ID:           "reset-user-001",
 		Username:     "resetpassuser",
-		Email:        "resetpass@example.com",
+		Email:        "resetpass@cassocial.invalid",
 		PasswordHash: "x",
 		Role:         "user",
 		Status:       "active",
@@ -589,7 +577,7 @@ func TestUserHandler_HandleResetPassword_UserNotFound(t *testing.T) {
 	user := &store.User{
 		ID:           "reset-user-002",
 		Username:     "resetpassuser2",
-		Email:        "resetpass2@example.com",
+		Email:        "resetpass2@cassocial.invalid",
 		PasswordHash: "x",
 		Role:         "user",
 		Status:       "active",
@@ -615,8 +603,8 @@ func TestUserHandler_HandleResetPassword_UserNotFound(t *testing.T) {
 	rr := httptest.NewRecorder()
 	h.HandleResetPassword(rr, req)
 
-	if rr.Code != http.StatusInternalServerError {
-		t.Errorf("HandleResetPassword (user deleted) returned %d, want %d", rr.Code, http.StatusInternalServerError)
+	if rr.Code != http.StatusBadRequest {
+		t.Errorf("HandleResetPassword (user deleted) returned %d, want %d", rr.Code, http.StatusBadRequest)
 	}
 }
 
@@ -627,7 +615,7 @@ func TestUserHandler_HandleAccountSettings_POST_WithAuth(t *testing.T) {
 	user := &store.User{
 		ID:           "settings-user-post-001",
 		Username:     "settingsuserpost",
-		Email:        "settingspost@example.com",
+		Email:        "settingspost@cassocial.invalid",
 		PasswordHash: "x",
 		Role:         "user",
 		Status:       "active",
@@ -636,7 +624,7 @@ func TestUserHandler_HandleAccountSettings_POST_WithAuth(t *testing.T) {
 		t.Fatalf("CreateUser returned error: %v", err)
 	}
 
-	updates := map[string]string{"email": "updated@example.com"}
+	updates := map[string]string{"email": "updated@cassocial.invalid"}
 	data, _ := json.Marshal(updates)
 	req := httptest.NewRequest(http.MethodPost, "/settings", bytes.NewReader(data))
 	req.Header.Set("Content-Type", "application/json")
@@ -671,7 +659,7 @@ func TestUserHandler_HandleAccountSettings_POST_InvalidBody(t *testing.T) {
 	user := &store.User{
 		ID:           "settings-user-badjson-001",
 		Username:     "settingsuserj",
-		Email:        "settingsj@example.com",
+		Email:        "settingsj@cassocial.invalid",
 		PasswordHash: "x",
 		Role:         "user",
 		Status:       "active",
@@ -698,7 +686,7 @@ func TestUserHandler_HandleAccountSettings_POST_UserNotFound(t *testing.T) {
 	user := &store.User{
 		ID:           "settings-user-del2-001",
 		Username:     "settingsdel2",
-		Email:        "settingsdel2@example.com",
+		Email:        "settingsdel2@cassocial.invalid",
 		PasswordHash: "x",
 		Role:         "user",
 		Status:       "active",
@@ -712,7 +700,7 @@ func TestUserHandler_HandleAccountSettings_POST_UserNotFound(t *testing.T) {
 		t.Fatalf("DELETE user: %v", err)
 	}
 
-	updates := map[string]string{"email": "new@example.com"}
+	updates := map[string]string{"email": "new@cassocial.invalid"}
 	data, _ := json.Marshal(updates)
 	req := httptest.NewRequest(http.MethodPost, "/settings", bytes.NewReader(data))
 	req.Header.Set("Content-Type", "application/json")
@@ -731,7 +719,7 @@ func TestUserHandler_HandleRegister_DuplicateUser(t *testing.T) {
 
 	body := map[string]string{
 		"username": "dupuser",
-		"email":    "dup@example.com",
+		"email":    "dup@cassocial.invalid",
 		"password": "SecurePass1!",
 	}
 	data, _ := json.Marshal(body)
@@ -748,7 +736,7 @@ func TestUserHandler_HandleRegister_DuplicateUser(t *testing.T) {
 	// Second registration with same email should fail at CreateUser.
 	data2, _ := json.Marshal(map[string]string{
 		"username": "dupuser2",
-		"email":    "dup@example.com",
+		"email":    "dup@cassocial.invalid",
 		"password": "SecurePass1!",
 	})
 	req2 := httptest.NewRequest(http.MethodPost, "/register", bytes.NewReader(data2))
@@ -788,7 +776,7 @@ func TestUserHandler_HandleVerifyEmail_UpdateUserFails(t *testing.T) {
 	user := &store.User{
 		ID:           "verify-user-003",
 		Username:     "verifyuser3",
-		Email:        "verify3@example.com",
+		Email:        "verify3@cassocial.invalid",
 		PasswordHash: "x",
 		Role:         "user",
 		Status:       "pending",
@@ -806,7 +794,7 @@ func TestUserHandler_HandleVerifyEmail_UpdateUserFails(t *testing.T) {
 	if _, err := db.Exec(`CREATE TRIGGER block_user_update BEFORE UPDATE ON users BEGIN SELECT RAISE(ABORT,'update blocked'); END`); err != nil {
 		t.Fatalf("create trigger: %v", err)
 	}
-	t.Cleanup(func() { db.Exec(`DROP TRIGGER IF EXISTS block_user_update`) })
+	t.Cleanup(func() { _, _ = db.Exec(`DROP TRIGGER IF EXISTS block_user_update`) })
 
 	req := httptest.NewRequest(http.MethodGet, "/verify-email?token="+token, nil)
 	rr := httptest.NewRecorder()
@@ -825,7 +813,7 @@ func TestUserHandler_HandleResetPassword_UpdateUserFails(t *testing.T) {
 	user := &store.User{
 		ID:           "reset-user-003",
 		Username:     "resetpassuser3",
-		Email:        "resetpass3@example.com",
+		Email:        "resetpass3@cassocial.invalid",
 		PasswordHash: "x",
 		Role:         "user",
 		Status:       "active",
@@ -843,7 +831,7 @@ func TestUserHandler_HandleResetPassword_UpdateUserFails(t *testing.T) {
 	if _, err := db.Exec(`CREATE TRIGGER block_user_update2 BEFORE UPDATE ON users BEGIN SELECT RAISE(ABORT,'update blocked'); END`); err != nil {
 		t.Fatalf("create trigger: %v", err)
 	}
-	t.Cleanup(func() { db.Exec(`DROP TRIGGER IF EXISTS block_user_update2`) })
+	t.Cleanup(func() { _, _ = db.Exec(`DROP TRIGGER IF EXISTS block_user_update2`) })
 
 	body := map[string]string{"token": token, "new_password": "NewSecurePass1!"}
 	data, _ := json.Marshal(body)
@@ -865,7 +853,7 @@ func TestUserHandler_HandleAccountSettings_POST_UpdateUserFails(t *testing.T) {
 	user := &store.User{
 		ID:           "settings-user-updfail-001",
 		Username:     "settingsupdfail",
-		Email:        "settingsupdfail@example.com",
+		Email:        "settingsupdfail@cassocial.invalid",
 		PasswordHash: "x",
 		Role:         "user",
 		Status:       "active",
@@ -878,9 +866,9 @@ func TestUserHandler_HandleAccountSettings_POST_UpdateUserFails(t *testing.T) {
 	if _, err := db.Exec(`CREATE TRIGGER block_user_update3 BEFORE UPDATE ON users BEGIN SELECT RAISE(ABORT,'update blocked'); END`); err != nil {
 		t.Fatalf("create trigger: %v", err)
 	}
-	t.Cleanup(func() { db.Exec(`DROP TRIGGER IF EXISTS block_user_update3`) })
+	t.Cleanup(func() { _, _ = db.Exec(`DROP TRIGGER IF EXISTS block_user_update3`) })
 
-	updates := map[string]string{"email": "new@example.com"}
+	updates := map[string]string{"email": "new@cassocial.invalid"}
 	data, _ := json.Marshal(updates)
 	req := httptest.NewRequest(http.MethodPost, "/settings", bytes.NewReader(data))
 	req.Header.Set("Content-Type", "application/json")
@@ -901,7 +889,7 @@ func TestUserHandler_GenerateVerificationToken_TokenCreateFails(t *testing.T) {
 	user := &store.User{
 		ID:           "verify-token-fail-001",
 		Username:     "tokenfailuser",
-		Email:        "tokenfail@example.com",
+		Email:        "tokenfail@cassocial.invalid",
 		PasswordHash: "x",
 		Role:         "user",
 		Status:       "pending",
@@ -911,11 +899,11 @@ func TestUserHandler_GenerateVerificationToken_TokenCreateFails(t *testing.T) {
 	}
 
 	// Rename the token table so CreateEmailVerificationToken fails.
-	if _, err := db.Exec(`ALTER TABLE email_verification_tokens RENAME TO email_verification_tokens_bak`); err != nil {
+	if _, err := db.Exec(`ALTER TABLE email_verifications RENAME TO email_verifications_bak`); err != nil {
 		t.Fatalf("rename table: %v", err)
 	}
 	t.Cleanup(func() {
-		db.Exec(`ALTER TABLE email_verification_tokens_bak RENAME TO email_verification_tokens`)
+		_, _ = db.Exec(`ALTER TABLE email_verifications_bak RENAME TO email_verifications`)
 	})
 
 	_, err := h.generateVerificationToken(user.Email)
@@ -931,7 +919,7 @@ func TestUserHandler_GeneratePasswordResetToken_TokenCreateFails(t *testing.T) {
 	user := &store.User{
 		ID:           "reset-token-fail-001",
 		Username:     "resettokenfailuser",
-		Email:        "resettokenfail@example.com",
+		Email:        "resettokenfail@cassocial.invalid",
 		PasswordHash: "x",
 		Role:         "user",
 		Status:       "active",
@@ -941,11 +929,11 @@ func TestUserHandler_GeneratePasswordResetToken_TokenCreateFails(t *testing.T) {
 	}
 
 	// Rename the token table so CreatePasswordResetToken fails.
-	if _, err := db.Exec(`ALTER TABLE password_reset_tokens RENAME TO password_reset_tokens_bak`); err != nil {
+	if _, err := db.Exec(`ALTER TABLE password_resets RENAME TO password_resets_bak`); err != nil {
 		t.Fatalf("rename table: %v", err)
 	}
 	t.Cleanup(func() {
-		db.Exec(`ALTER TABLE password_reset_tokens_bak RENAME TO password_reset_tokens`)
+		_, _ = db.Exec(`ALTER TABLE password_resets_bak RENAME TO password_resets`)
 	})
 
 	_, err := h.generatePasswordResetToken(user.Email)
@@ -961,7 +949,7 @@ func TestUserHandler_HandleRequestPasswordReset_KnownEmail(t *testing.T) {
 	user := &store.User{
 		ID:           "pwreset-req-user-001",
 		Username:     "pwresetuser",
-		Email:        "pwreset@example.com",
+		Email:        "pwreset@cassocial.invalid",
 		PasswordHash: "x",
 		Role:         "user",
 		Status:       "active",

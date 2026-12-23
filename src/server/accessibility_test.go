@@ -39,14 +39,30 @@ func TestAccessibilityMiddleware_SetsHeader(t *testing.T) {
 	}
 }
 
-// TestCheckContrast_ReturnsTrue verifies that CheckContrast always returns true (stub implementation).
-func TestCheckContrast_ReturnsTrue(t *testing.T) {
+// TestCheckContrast verifies WCAG AA contrast thresholds and malformed colors.
+func TestCheckContrast(t *testing.T) {
 	c := &ColorContrastChecker{}
-	if !c.CheckContrast("#000000", "#ffffff", false) {
-		t.Error("CheckContrast should return true")
-	}
-	if !c.CheckContrast("#333333", "#eeeeee", true) {
-		t.Error("CheckContrast should return true for large text")
+	for _, test := range []struct {
+		name       string
+		foreground string
+		background string
+		large      bool
+		want       bool
+	}{
+		{name: "black on white", foreground: "#000000", background: "#ffffff", want: true},
+		{name: "AA normal threshold", foreground: "#767676", background: "#ffffff", want: true},
+		{name: "fails normal threshold", foreground: "#777777", background: "#ffffff", want: false},
+		{name: "large text threshold", foreground: "#949494", background: "#ffffff", large: true, want: true},
+		{name: "fails large text threshold", foreground: "#959595", background: "#ffffff", large: true, want: false},
+		{name: "short hex", foreground: "#000", background: "#fff", want: true},
+		{name: "invalid foreground", foreground: "not-a-color", background: "#ffffff", want: false},
+		{name: "invalid background", foreground: "#000000", background: "#fffffg", want: false},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			if got := c.CheckContrast(test.foreground, test.background, test.large); got != test.want {
+				t.Errorf("CheckContrast(%q, %q, %t) = %t, want %t", test.foreground, test.background, test.large, got, test.want)
+			}
+		})
 	}
 }
 

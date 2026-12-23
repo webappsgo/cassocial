@@ -1,80 +1,158 @@
-<!DOCTYPE html>
-<html lang="en" data-theme="dark">
+{{define "admin"}}<!DOCTYPE html>
+<html lang="{{.Lang}}" dir="{{.Direction}}" class="theme-{{.AdminTheme}}" data-theme="{{.AdminTheme}}" data-admin-theme="true" data-font-size="{{.AdminFontSize}}" data-reduce-motion="{{.AdminReduceMotion}}">
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <meta name="theme-color" content="#282a36" media="(prefers-color-scheme: dark)">
   <meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
-  {{if .MetaTitle}}<title>{{.MetaTitle}} | Admin | {{.SiteName}}</title>{{else}}<title>Admin | {{.SiteName}}</title>{{end}}
+  {{if .MetaTitle}}<title>{{.MetaTitle}} | {{t "admin.title"}} | {{.SiteName}}</title>{{else}}<title>{{t "admin.title"}} | {{.SiteName}}</title>{{end}}
   <meta name="robots" content="noindex, nofollow">
-  <link rel="stylesheet" href="/static/css/main.css">
-  <link rel="stylesheet" href="/static/css/themes.css">
-  <link rel="stylesheet" href="/static/css/admin.css">
-  <link rel="icon" href="/static/images/logo.svg" type="image/svg+xml">
-  <script src="/static/js/theme-init.js"></script>
+  <link rel="stylesheet" href="{{asset "css/common.css"}}">
+  <link rel="stylesheet" href="{{.RuntimeCSSURL}}">
+  <link rel="stylesheet" href="{{asset "css/components.css"}}">
+  <link rel="stylesheet" href="{{asset "css/admin.css"}}">
+  <link rel="icon" href="{{asset "images/logo.svg"}}" type="image/svg+xml">
 </head>
-<body class="admin-layout">
-  <a href="#main-content" class="skip-link">Skip to main content</a>
+<body>
+  <a href="#main-content" class="skip-link">{{t "a11y.skip_to_content"}}</a>
+  {{if .SessionlessMaintenance}}
+  <header class="topbar" role="banner">
+    <a href="{{.AdminBase}}" class="site-brand" aria-label="{{.SiteName}} administration">
+      <img src="{{asset "images/logo.svg"}}" alt="{{.SiteName}}" width="160" height="48">
+    </a>
+    <span class="status status-warning" role="status">{{t "admin.maintenance"}}</span>
+  </header>
+  <main id="main-content" class="site-main">
+    <div class="container container-lg">{{template "content" .}}</div>
+  </main>
+  {{template "footer" .}}
+  {{else}}
+  <a href="#navigation" class="skip-link">{{t "a11y.skip_to_navigation"}}</a>
 
-  {{template "header" .}}
+  {{template "admin_header" .}}
 
-  <div class="admin-container">
-    <aside class="admin-sidebar" aria-label="Admin navigation">
-      <nav class="admin-nav">
-        <div class="admin-nav-section">
-          <span class="admin-nav-heading">Overview</span>
-          <ul class="admin-nav-list">
-            <li><a href="/admin" class="admin-nav-link {{if eq .ActiveNav "dashboard"}}active{{end}}">
-              <span class="admin-nav-icon" aria-hidden="true">&#9632;</span>
-              Dashboard
+  {{if and .IsAdmin .UpdateNotice}}
+  <div class="site-banner site-banner-info" role="status" data-update-version="{{.UpdateNotice.ID}}">
+    <strong>{{.UpdateNotice.Title}}</strong><span class="site-banner-text">{{.UpdateNotice.Message}}</span>
+    <form method="post" action="{{.UpdateNoticeDismissURL}}" class="site-banner-dismiss">
+      <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+      <button type="submit" class="site-banner-close" aria-label="{{t "action.dismiss"}}">&times;</button>
+    </form>
+  </div>
+  {{end}}
+
+  {{if and .IsAdmin .RestartPending}}
+  <div class="site-banner site-banner-warning" role="alert">
+    <strong>{{t "health.status.restart_required"}}</strong>
+    <span class="site-banner-text">{{t "admin.settings.restart_description"}} <a href="{{.AdminBase}}/settings">{{t "admin.settings"}}</a></span>
+    <ul class="site-banner-text">
+      {{range .RestartReasons}}<li><code>{{.}}</code></li>{{end}}
+    </ul>
+  </div>
+  {{end}}
+
+  <main id="main-content" class="site-main page-admin grid">
+    <input type="checkbox" id="admin-nav-toggle" class="nav-checkbox visually-hidden" aria-label="{{t "navigation.toggle"}}">
+    <aside id="admin-nav-panel" class="sidebar nav-panel" aria-label="{{t "admin.dashboard"}}">
+      <label for="admin-nav-toggle" class="nav-close btn btn-icon" aria-label="{{t "navigation.close"}}">×</label>
+      <nav id="navigation" class="stack" aria-label="{{t "navigation.main"}}">
+        {{if .AdminUsername}}
+        <div class="stack">
+          <span class="text-muted">{{t "users.settings.nav.account"}}</span>
+          <ul class="stack">
+            <li><a href="{{.AdminBase}}/{{.AdminUsername}}/profile" class="nav-link"{{if eq .ActiveNav "profile"}} aria-current="page"{{end}}>{{t "admin.profile.title"}}</a></li>
+            <li><a href="{{.AdminBase}}/{{.AdminUsername}}/preferences" class="nav-link"{{if eq .ActiveNav "preferences"}} aria-current="page"{{end}}>{{t "admin.preferences.title"}}</a></li>
+            <li><a href="{{.AdminBase}}/{{.AdminUsername}}/notifications" class="nav-link"{{if eq .ActiveNav "notification-center"}} aria-current="page"{{end}}>{{t "notifications.center.title"}}</a></li>
+            <li><a href="{{.AdminBase}}/{{.AdminUsername}}/notifications/preferences" class="nav-link"{{if eq .ActiveNav "notifications"}} aria-current="page"{{end}}>{{t "admin.notifications.preferences.title"}}</a></li>
+          </ul>
+        </div>
+        {{end}}
+        <div class="stack">
+          <span class="text-muted">{{t "admin.dashboard"}}</span>
+          <ul class="stack">
+            <li><a href="{{.AdminBase}}" class="nav-link"{{if eq .ActiveNav ""}} aria-current="page"{{end}}>
+              <span class="icon" aria-hidden="true">&#9632;</span>
+              {{t "nav.dashboard"}}
             </a></li>
           </ul>
         </div>
-        <div class="admin-nav-section">
-          <span class="admin-nav-heading">Management</span>
-          <ul class="admin-nav-list">
-            <li><a href="/admin/users" class="admin-nav-link {{if eq .ActiveNav "users"}}active{{end}}">
-              <span class="admin-nav-icon" aria-hidden="true">&#9632;</span>
-              Users
+        <div class="stack">
+          <span class="text-muted">{{t "admin.management"}}</span>
+          <ul class="stack">
+            <li><a href="{{.AdminBase}}/users" class="nav-link"{{if eq .ActiveNav "users"}} aria-current="page"{{end}}>
+              <span class="icon" aria-hidden="true">&#9632;</span>
+              {{t "admin.users"}}
             </a></li>
-            <li><a href="/admin/profiles" class="admin-nav-link {{if eq .ActiveNav "profiles"}}active{{end}}">
-              <span class="admin-nav-icon" aria-hidden="true">&#9632;</span>
-              Profiles
-            </a></li>
-            <li><a href="/admin/services" class="admin-nav-link {{if eq .ActiveNav "services"}}active{{end}}">
-              <span class="admin-nav-icon" aria-hidden="true">&#9632;</span>
-              Services
-            </a></li>
+            <li><a href="{{.AdminBase}}/users/roles" class="nav-link"{{if eq .ActiveNav "user-roles"}} aria-current="page"{{end}}>{{t "admin.roles.nav"}}</a></li>
+            {{if .MultiUserEnabled}}<li><a href="{{.AdminBase}}/users/invites" class="nav-link"{{if eq .ActiveNav "user-invites"}} aria-current="page"{{end}}>{{t "admin.user_invites.title"}}</a></li>{{end}}
+            <li><a href="{{.AdminBase}}/admins/invite" class="nav-link"{{if eq .ActiveNav "admin-invites"}} aria-current="page"{{end}}>{{t "admin.invites.title"}}</a></li>
           </ul>
         </div>
-        <div class="admin-nav-section">
-          <span class="admin-nav-heading">System</span>
-          <ul class="admin-nav-list">
-            <li><a href="/admin/settings" class="admin-nav-link {{if eq .ActiveNav "settings"}}active{{end}}">
-              <span class="admin-nav-icon" aria-hidden="true">&#9632;</span>
-              Settings
+        <div class="stack">
+          <span class="text-muted">{{t "admin.configuration"}}</span>
+          <ul class="stack">
+            <li><a href="{{.AdminBase}}/url" class="nav-link"{{if eq .ActiveNav "url"}} aria-current="page"{{end}}>{{t "admin.url.title"}}</a></li>
+            <li><a href="{{.AdminBase}}/nodes" class="nav-link"{{if eq .ActiveNav "nodes"}} aria-current="page"{{end}}>{{t "admin.nodes.nav"}}</a></li>
+          </ul>
+        </div>
+        <div class="stack">
+          <span class="text-muted">{{t "admin.pages.nav"}}</span>
+          <ul class="stack">
+            <li><a href="{{.AdminBase}}/pages" class="nav-link"{{if eq .ActiveNav "pages"}} aria-current="page"{{end}}>{{t "admin.pages.title"}}</a></li>
+            <li><a href="{{.AdminBase}}/pages/about" class="nav-link"{{if eq .ActiveNav "pages/about"}} aria-current="page"{{end}}>{{t "admin.pages.about.nav"}}</a></li>
+            <li><a href="{{.AdminBase}}/pages/privacy" class="nav-link"{{if eq .ActiveNav "pages/privacy"}} aria-current="page"{{end}}>{{t "admin.pages.privacy.nav"}}</a></li>
+            <li><a href="{{.AdminBase}}/pages/terms" class="nav-link"{{if eq .ActiveNav "pages/terms"}} aria-current="page"{{end}}>{{t "admin.pages.terms.nav"}}</a></li>
+            <li><a href="{{.AdminBase}}/pages/help" class="nav-link"{{if eq .ActiveNav "pages/help"}} aria-current="page"{{end}}>{{t "admin.pages.help.nav"}}</a></li>
+            <li><a href="{{.AdminBase}}/pages/help/mcp" class="nav-link"{{if eq .ActiveNav "pages/help/mcp"}} aria-current="page"{{end}}>{{t "admin.pages.help.content"}}</a></li>
+          </ul>
+        </div>
+        <div class="stack">
+          <span class="text-muted">{{t "admin.security"}}</span>
+          <ul class="stack">
+            <li><a href="{{.AdminBase}}/security/policy" class="nav-link"{{if eq .ActiveNav "security/policy"}} aria-current="page"{{end}}>{{t "admin.security_policy.title"}}</a></li>
+            <li><a href="{{.AdminBase}}/security/reports" class="nav-link"{{if eq .ActiveNav "security/reports"}} aria-current="page"{{end}}>{{t "security.reports.title"}}</a></li>
+            <li><a href="{{.AdminBase}}/security/keypair" class="nav-link"{{if eq .ActiveNav "security/keypair"}} aria-current="page"{{end}}>{{t "admin.pgp.title"}}</a></li>
+          </ul>
+        </div>
+        <div class="stack">
+          <span class="text-muted">{{t "admin.system"}}</span>
+          <ul class="stack">
+            <li><a href="{{.AdminBase}}/settings" class="nav-link"{{if eq .ActiveNav "settings"}} aria-current="page"{{end}}>
+              <span class="icon" aria-hidden="true">&#9632;</span>
+              {{t "admin.settings"}}
             </a></li>
-            <li><a href="/admin/backup" class="admin-nav-link {{if eq .ActiveNav "backup"}}active{{end}}">
-              <span class="admin-nav-icon" aria-hidden="true">&#9632;</span>
+            <li><a href="{{.AdminBase}}/email" class="nav-link"{{if eq .ActiveNav "email"}} aria-current="page"{{end}}>{{t "admin.email.nav"}}</a></li>
+            <li><a href="{{.AdminBase}}/tracking" class="nav-link"{{if eq .ActiveNav "tracking"}} aria-current="page"{{end}}>{{t "admin.tracking.nav"}}</a></li>
+            <li><a href="{{.AdminBase}}/announcements" class="nav-link"{{if eq .ActiveNav "announcements"}} aria-current="page"{{end}}>{{t "admin.announcements.nav"}}</a></li>
+            <li><a href="{{.AdminBase}}/footer" class="nav-link"{{if eq .ActiveNav "footer"}} aria-current="page"{{end}}>{{t "admin.footer.nav"}}</a></li>
+            <li><a href="{{.AdminBase}}/network/i2p" class="nav-link"{{if eq .ActiveNav "i2p"}} aria-current="page"{{end}}>{{t "admin.i2p.nav"}}</a></li>
+            <li><a href="{{.AdminBase}}/network/tor" class="nav-link"{{if eq .ActiveNav "tor"}} aria-current="page"{{end}}>{{t "admin.tor.nav"}}</a></li>
+            <li><a href="{{.AdminBase}}/network/geoip" class="nav-link"{{if eq .ActiveNav "geoip"}} aria-current="page"{{end}}>{{t "admin.geoip.title"}}</a></li>
+            <li><a href="{{.AdminBase}}/network/blocklists" class="nav-link"{{if eq .ActiveNav "blocklists"}} aria-current="page"{{end}}>{{t "admin.blocklists.title"}}</a></li>
+            <li><a href="{{.AdminBase}}/security/allowlist" class="nav-link"{{if eq .ActiveNav "allowlist"}} aria-current="page"{{end}}>{{t "admin.allowlist.title"}}</a></li>
+            <li><a href="{{.AdminBase}}/security/encryption" class="nav-link"{{if eq .ActiveNav "security/encryption"}} aria-current="page"{{end}}>{{t "admin.encryption.nav"}}</a></li>
+            <li><a href="{{.AdminBase}}/security/ratelimit" class="nav-link"{{if eq .ActiveNav "security/ratelimit"}} aria-current="page"{{end}}>{{t "admin.rate_limit.nav"}}</a></li>
+            <li><a href="{{.AdminBase}}/security/tokens" class="nav-link"{{if eq .ActiveNav "security/tokens"}} aria-current="page"{{end}}>{{t "admin.tokens.nav"}}</a></li>
+            <li><a href="{{.AdminBase}}/scheduler" class="nav-link"{{if eq .ActiveNav "scheduler"}} aria-current="page"{{end}}>{{t "admin.scheduler.title"}}</a></li>
+            <li><a href="{{.AdminBase}}/logs" class="nav-link"{{if eq .ActiveNav "logs"}} aria-current="page"{{end}}>{{t "admin.logs.nav"}}</a></li>
+            <li><a href="{{.AdminBase}}/backup" class="nav-link"{{if eq .ActiveNav "backup"}} aria-current="page"{{end}}>
+              <span class="icon" aria-hidden="true">&#9632;</span>
               Backup
-            </a></li>
-            <li><a href="/admin/stats" class="admin-nav-link {{if eq .ActiveNav "stats"}}active{{end}}">
-              <span class="admin-nav-icon" aria-hidden="true">&#9632;</span>
-              Statistics
             </a></li>
           </ul>
         </div>
       </nav>
     </aside>
 
-    <main id="main-content" class="admin-main">
-      {{template "content" .}}
-    </main>
-  </div>
+    <div class="container container-lg">{{template "content" .}}</div>
+    <label for="admin-nav-toggle" class="nav-overlay" aria-hidden="true"></label>
+  </main>
 
   {{template "footer" .}}
 
-  <script src="/static/js/main.js"></script>
-  <script src="/static/js/admin.js"></script>
+  <div id="toast-container" class="toast-container" role="status" aria-label="{{t "settings.notifications"}}" data-toast-duration="{{.ToastDuration}}" data-toast-warning-duration="{{.ToastWarningDuration}}" data-toast-dismiss-label="{{.ToastDismissLabel}}"></div>
+
+  <script src="{{asset "js/app.js"}}"></script>
+  {{end}}
 </body>
-</html>
+</html>{{end}}

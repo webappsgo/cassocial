@@ -1,0 +1,89 @@
+{{template "admin" .}}
+
+{{define "content"}}
+<header class="page-header" aria-labelledby="privacy-heading">
+  <h1 id="privacy-heading" class="page-title">{{t "admin.privacy.title"}}</h1>
+  <p>{{t "admin.privacy.description"}}</p>
+</header>
+{{if .FlashError}}<p class="alert alert-error" role="alert">{{.FlashError}}</p>{{end}}
+{{if .FlashSuccess}}<p class="alert alert-success" role="status">{{.FlashSuccess}}</p>{{end}}
+<form method="post" action="{{.AdminBase}}/privacy">
+  <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+  <fieldset>
+    <legend>{{t "admin.privacy.data_policies"}}</legend>
+    <div class="form-group">
+      <label><input type="checkbox" name="data.sold"{{if .Privacy.Data.Sold}} checked{{end}}> {{t "admin.privacy.data_sold"}}</label>
+      {{if .Privacy.Data.Sold}}<p class="form-group-help">{{t "admin.privacy.sold_warning"}}</p>{{end}}
+    </div>
+    <div class="form-group">
+      <label><input type="checkbox" checked disabled> {{t "admin.privacy.stored_on_server"}}</label>
+    </div>
+    <h2>{{t "admin.privacy.sharing"}}</h2>
+    {{range $i, $item := .SharingRows}}
+    <fieldset>
+      <legend>{{t "admin.privacy.sharing_entry"}} {{$i}}</legend>
+      <div class="form-group"><label for="sharing-{{$i}}-condition">{{t "admin.privacy.condition"}}</label><input class="input" id="sharing-{{$i}}-condition" name="sharing[{{$i}}].condition" value="{{$item.Condition}}" maxlength="500"></div>
+      <div class="form-group"><label for="sharing-{{$i}}-when">{{t "admin.privacy.when"}}</label><input class="input" id="sharing-{{$i}}-when" name="sharing[{{$i}}].when" value="{{$item.When}}" maxlength="500"></div>
+      <div class="form-group"><label for="sharing-{{$i}}-data">{{t "admin.privacy.data"}}</label><input class="input" id="sharing-{{$i}}-data" name="sharing[{{$i}}].data" value="{{$item.Data}}" maxlength="500"></div>
+    </fieldset>
+    {{end}}
+  </fieldset>
+  <fieldset>
+    <legend>{{t "admin.privacy.consent"}}</legend>
+    <div class="form-group"><label for="privacy-consent-message">{{t "admin.privacy.message_not_sold"}}</label><textarea class="input" id="privacy-consent-message" name="consent.message" maxlength="2000" rows="4">{{.Privacy.Consent.Message}}</textarea></div>
+    <div class="form-group"><label for="privacy-consent-message-sold">{{t "admin.privacy.message_sold"}}</label><textarea class="input" id="privacy-consent-message-sold" name="consent.message_if_sold" maxlength="2000" rows="4"{{if not .Privacy.Data.Sold}} disabled{{end}}>{{.Privacy.Consent.MessageIfSold}}</textarea></div>
+    <div class="form-group"><label for="privacy-policy-text">{{t "admin.privacy.policy_text"}}</label><input class="input" id="privacy-policy-text" name="consent.policy.text" value="{{.Privacy.Consent.Policy.Text}}" maxlength="80"></div>
+    <div class="form-group"><label for="privacy-policy-url">{{t "admin.privacy.policy_url"}}</label><input class="input" id="privacy-policy-url" name="consent.policy.url" value="{{.Privacy.Consent.Policy.URL}}" maxlength="2048"></div>
+    <div class="form-group"><label for="privacy-policy-version">{{t "admin.privacy.policy_version"}}</label><input class="input" id="privacy-policy-version" name="consent.policy.version" value="{{.Privacy.Consent.Policy.Version}}" maxlength="32" pattern="[A-Za-z0-9._-]{1,32}"></div>
+    <div class="form-group"><label for="privacy-accept">{{t "admin.privacy.accept_label"}}</label><input class="input" id="privacy-accept" name="consent.buttons.accept" value="{{.Privacy.Consent.Buttons.Accept}}" maxlength="40"></div>
+    <div class="form-group"><label for="privacy-decline">{{t "admin.privacy.decline_label"}}</label><input class="input" id="privacy-decline" name="consent.buttons.decline" value="{{.Privacy.Consent.Buttons.Decline}}" maxlength="40"></div>
+    <div class="form-group"><label for="privacy-preferences-text">{{t "admin.privacy.preferences_label"}}</label><input class="input" id="privacy-preferences-text" name="consent.preferences_text" value="{{.Privacy.Consent.PreferencesText}}" maxlength="40"></div>
+    <div class="form-group"><label><input type="checkbox" name="consent.show_until_acknowledged"{{if .Privacy.Consent.ShowUntilAcknowledged}} checked{{end}}> {{t "admin.privacy.show_banner"}}</label></div>
+    <div class="form-group"><label><input type="checkbox" name="consent.show_preferences"{{if .Privacy.Consent.ShowPreferences}} checked{{end}}> {{t "admin.privacy.show_preferences"}}</label></div>
+  </fieldset>
+  <fieldset>
+    <legend>{{t "admin.privacy.cookies"}}</legend>
+    <section class="section-card">
+      <h2>{{t "preferences.cookies.preferences"}}</h2>
+      <label><input type="checkbox" name="cookies.preferences_enabled"{{if .Privacy.Cookies.PreferencesEnabled}} checked{{end}}> {{t "admin.privacy.category_offered"}}</label>
+    </section>
+    <section class="section-card">
+      <h2>{{t "preferences.cookies.analytics"}}</h2>
+      <label><input type="checkbox" name="cookies.analytics_enabled"{{if .Privacy.Cookies.AnalyticsEnabled}} checked{{end}}> {{t "admin.privacy.category_offered"}}</label>
+    </section>
+    <p>{{t "preferences.cookies.essential"}}</p>
+  </fieldset>
+  <fieldset>
+    <legend>{{t "admin.privacy.retention"}}</legend>
+    <div class="form-group"><label for="retention-period">{{t "admin.privacy.retention_period"}}</label><textarea class="input" id="retention-period" name="retention.period" maxlength="2000" rows="4">{{.Privacy.Retention.Period}}</textarea></div>
+    <div class="form-group"><label><input type="checkbox" name="retention.export_available"{{if .Privacy.Retention.ExportEnabled}} checked{{end}}> {{t "admin.privacy.export_available"}}</label></div>
+    <div class="form-group"><label><input type="checkbox" name="retention.deletion_available"{{if .Privacy.Retention.DeletionEnabled}} checked{{end}}> {{t "admin.privacy.deletion_available"}}</label></div>
+  </fieldset>
+  <fieldset>
+    <legend>{{t "admin.privacy.third_party"}}</legend>
+    {{range $i, $service := .ServiceRows}}
+    <fieldset>
+      <legend>{{t "admin.privacy.service"}} {{$i}}</legend>
+      <div class="form-group"><label for="service-{{$i}}-name">{{t "admin.privacy.service_name"}}</label><input class="input" id="service-{{$i}}-name" name="services[{{$i}}].name" value="{{$service.Name}}" maxlength="200"></div>
+      <div class="form-group"><label for="service-{{$i}}-purpose">{{t "admin.privacy.service_purpose"}}</label><input class="input" id="service-{{$i}}-purpose" name="services[{{$i}}].purpose" value="{{$service.Purpose}}" maxlength="200"></div>
+      <div class="form-group"><label for="service-{{$i}}-data">{{t "admin.privacy.data_sent"}}</label><input class="input" id="service-{{$i}}-data" name="services[{{$i}}].data_sent" value="{{$service.DataSent}}" maxlength="200"></div>
+      <div class="form-group"><label for="service-{{$i}}-policy">{{t "admin.privacy.service_policy"}}</label><input class="input" id="service-{{$i}}-policy" name="services[{{$i}}].policy_url" type="url" value="{{$service.PolicyURL}}" maxlength="2048"></div>
+    </fieldset>
+    {{end}}
+  </fieldset>
+  <div class="form-actions"><button class="btn btn-primary" type="submit">{{t "admin.privacy.save"}}</button></div>
+</form>
+<section class="section-card" aria-labelledby="privacy-preview-heading">
+  <h2 id="privacy-preview-heading">{{t "admin.privacy.preview"}}</h2>
+  <p><a class="btn btn-secondary" href="{{.AdminBase}}/privacy?preview=not-sold">{{t "admin.privacy.preview_not_sold"}}</a> <a class="btn btn-secondary" href="{{.AdminBase}}/privacy?preview=sold">{{t "admin.privacy.preview_sold"}}</a></p>
+  {{if .PreviewSold}}<p class="alert alert-warning" role="status">{{t "admin.privacy.sold_warning"}}</p>{{end}}
+  <p>{{.PreviewMessage}}</p>
+  <h3>{{t "admin.privacy.data_collection"}}</h3><p>{{.PreviewCollection}}</p>
+  <h3>{{t "privacy.data_usage"}}</h3><p>{{.PreviewUsage}}</p>
+  <h3>{{t "privacy.data_security"}}</h3><p>{{.PreviewSecurity}}</p>
+  <h3>{{t "admin.privacy.data_policies"}}</h3><p>{{.PreviewStorage}}</p>
+  <h3>{{t "admin.privacy.cookies"}}</h3><p>{{.PreviewCookies}}</p>
+  <h3>{{t "admin.privacy.retention"}}</h3><p>{{.PreviewRetention}}</p>
+  <h3>{{t "admin.privacy.third_party"}}</h3><p>{{.PreviewThirdParty}}</p>
+</section>
+{{end}}

@@ -4,28 +4,25 @@ import (
 	"encoding/json"
 	"testing"
 
-	"github.com/casapps/cassocial/src/server/store"
+	"github.com/webappsgo/cassocial/src/server/store"
 )
 
-// newTestImportDB creates an in-memory DB with migrations run and a seeded user.
+// newTestImportDB creates an initialized in-memory DB with a seeded user.
 func newTestImportDB(t *testing.T) (*store.DB, string) {
 	t.Helper()
 
-	db, err := store.Connect("sqlite", ":memory:")
-	if err != nil {
-		t.Fatalf("store.Connect: %v", err)
-	}
-	t.Cleanup(func() { db.Close() })
+	db := connectLegacyTextUserDB(t)
+	var err error
 
-	if err := db.RunMigrations(); err != nil {
-		t.Fatalf("RunMigrations: %v", err)
+	if err := db.EnsureSchema(); err != nil {
+		t.Fatalf("EnsureSchema: %v", err)
 	}
 
 	userID := "import-user-001"
 	_, err = db.Exec(
-		`INSERT INTO users (id, username, email, password_hash, role, status, email_verified, two_factor_enabled, created_at, updated_at)
+		`INSERT INTO users (id, username, email, password_hash, role, status, email_verified, created_at, updated_at)
 		 VALUES (?, 'importuser', 'import@example.com',
-		         '$argon2id$v=19$m=65536,t=3,p=4$s$h', 'user', 'active', 1, 0,
+		         '$argon2id$v=19$m=65536,t=3,p=4$s$h', 'user', 'active', 1,
 		         CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)`,
 		userID,
 	)
@@ -96,7 +93,7 @@ func TestImportService_ImportData_JSON(t *testing.T) {
 func TestImportService_ImportData_CSV(t *testing.T) {
 	svc, userID := newTestImportService(t)
 
-	csvData := []byte("title,url,username\nGitHub,https://github.com/test,testuser\nBlog,https://blog.example.com,")
+	csvData := []byte("title,url,username\nGitHub,https://github.com/test,testuser\nBlog,https://example.com/blog,")
 
 	jobID, err := svc.ImportData(userID, "csv", csvData)
 	if err != nil {
@@ -224,8 +221,8 @@ func TestImportService_ImportFromJSON(t *testing.T) {
 			"bio": "Test"
 		},
 		"links": [
-			{"title": "Link1", "url": "https://link1.example.com"},
-			{"title": "Link2", "url": "https://link2.example.com"}
+			{"title": "Link1", "url": "https://example.com/1"},
+			{"title": "Link2", "url": "https://example.com/2"}
 		]
 	}`)
 
@@ -269,7 +266,7 @@ func TestImportService_ImportFromJSON_EmptySlug(t *testing.T) {
 func TestImportService_ImportFromCSV(t *testing.T) {
 	svc, userID := newTestImportService(t)
 
-	csvData := []byte("title,url\nMyBlog,https://blog.example.com\nPortfolio,https://portfolio.example.com")
+	csvData := []byte("title,url\nMyBlog,https://example.com/blog\nPortfolio,https://example.com/portfolio")
 
 	result, err := svc.importFromCSV(userID, csvData)
 	if err != nil {
@@ -299,7 +296,7 @@ func TestImportService_ImportFromLinktree(t *testing.T) {
 			"profilePictureUrl": "",
 		},
 		"links": []map[string]interface{}{
-			{"title": "Site", "url": "https://site.example.com"},
+			{"title": "Site", "url": "https://example.com/site"},
 		},
 	}
 
@@ -350,8 +347,8 @@ func TestImportService_ImportFromLinkstack(t *testing.T) {
 			"avatar":   "https://example.com/avatar.png",
 		},
 		"links": []map[string]interface{}{
-			{"title": "Website", "url": "https://site.example.com", "order": 1},
-			{"title": "Blog", "url": "https://blog.example.com", "order": 2},
+			{"title": "Website", "url": "https://example.com/site", "order": 1},
+			{"title": "Blog", "url": "https://example.com/blog", "order": 2},
 		},
 	}
 
@@ -660,7 +657,7 @@ func TestImportService_ImportFromAboutMe_WithMultipleLinks(t *testing.T) {
 		"links": []map[string]interface{}{
 			{"label": "GitHub", "url": "https://github.com/user"},
 			{"label": "Twitter", "url": "https://twitter.com/user"},
-			{"label": "Blog", "url": "https://blog.example.com"},
+			{"label": "Blog", "url": "https://example.com/blog"},
 		},
 	}
 
@@ -682,7 +679,7 @@ func TestImportService_ImportFromAboutMe_WithMultipleLinks(t *testing.T) {
 func TestImportService_ImportFromCSV_WithUsername(t *testing.T) {
 	svc, userID := newTestImportService(t)
 
-	csvData := []byte("title,url,username\nGitHub,https://github.com/user,ghuser\nBlog,https://blog.example.com,")
+	csvData := []byte("title,url,username\nGitHub,https://github.com/user,ghuser\nBlog,https://example.com/blog,")
 
 	result, err := svc.importFromCSV(userID, csvData)
 	if err != nil {
@@ -835,7 +832,7 @@ func TestImportService_ImportFromLinktree_InvalidLinkURL(t *testing.T) {
 		},
 		"links": []map[string]interface{}{
 			{"title": "Bad Link", "url": "not-a-valid-url"},
-			{"title": "Good Link", "url": "https://good.example.com"},
+			{"title": "Good Link", "url": "https://example.com/good"},
 		},
 	}
 
@@ -863,7 +860,7 @@ func TestImportService_ImportFromLinkstack_InvalidLinkURL(t *testing.T) {
 		},
 		"links": []map[string]interface{}{
 			{"title": "Bad", "url": "not-valid", "order": 1},
-			{"title": "Good", "url": "https://valid.example.com", "order": 2},
+			{"title": "Good", "url": "https://example.com/valid", "order": 2},
 		},
 	}
 
@@ -884,7 +881,7 @@ func TestImportService_ImportFromCarrd_InvalidLinkURL(t *testing.T) {
 	input := map[string]interface{}{
 		"title": "Carrd Invalid URL Test",
 		"bio":   "testing",
-		"links": []string{"not-valid-url", "https://valid.example.com"},
+		"links": []string{"not-valid-url", "https://example.com/valid"},
 	}
 
 	data, _ := json.Marshal(input)
@@ -908,7 +905,7 @@ func TestImportService_ImportFromAboutMe_InvalidLinkURL(t *testing.T) {
 		"avatar":   "",
 		"links": []map[string]interface{}{
 			{"label": "Bad", "url": "not-a-url"},
-			{"label": "Good", "url": "https://good.example.com"},
+			{"label": "Good", "url": "https://example.com/good"},
 		},
 	}
 
@@ -930,7 +927,7 @@ func TestImportService_ImportFromJSON_InvalidLinkURL(t *testing.T) {
 		"profile": {"slug": "json-invalid-url", "display_name": "Invalid URL"},
 		"links": [
 			{"title": "Bad", "url": "not-valid"},
-			{"title": "Good", "url": "https://valid.example.com"}
+			{"title": "Good", "url": "https://example.com/valid"}
 		]
 	}`)
 
@@ -952,7 +949,7 @@ func TestImportService_ImportFromCSV_ShortRecord(t *testing.T) {
 	svc, userID := newTestImportService(t)
 
 	// One good row, one short row (only 1 column), one more good row.
-	csvData := []byte("title,url\nGoodLink,https://good.example.com\nbadrow\nGoodLink2,https://good2.example.com")
+	csvData := []byte("title,url\nGoodLink,https://example.com/good\nbadrow\nGoodLink2,https://example.com/good2")
 
 	result, err := svc.importFromCSV(userID, csvData)
 	if err != nil {
@@ -968,7 +965,7 @@ func TestImportService_ImportFromCSV_ShortRecord(t *testing.T) {
 func TestImportService_ImportFromCSV_InvalidLinkURL(t *testing.T) {
 	svc, userID := newTestImportService(t)
 
-	csvData := []byte("title,url\nBadLink,not-a-valid-url\nGoodLink,https://good.example.com")
+	csvData := []byte("title,url\nBadLink,not-a-valid-url\nGoodLink,https://example.com/good")
 
 	result, err := svc.importFromCSV(userID, csvData)
 	if err != nil {

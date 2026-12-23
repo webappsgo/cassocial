@@ -1,0 +1,40 @@
+{{template "base" .}}
+
+{{define "content"}}
+<div class="container container-md">
+  <header class="page-header">
+    <nav class="breadcrumb" aria-label="{{t "navigation.breadcrumb"}}"><a href="/server/preferences">← {{t "navigation.preferences"}}</a></nav>
+    <h1 class="page-title">{{t "preferences.sync.title"}}</h1>
+    <p class="page-lead">{{t "preferences.sync.lead"}}</p>
+  </header>
+  {{if .ConsentRequired}}
+  <section class="section-card alert alert-warning" role="status" aria-labelledby="consent-required-heading">
+    <h2 id="consent-required-heading">{{t "preferences.consent_required.title"}}</h2>
+    <p>{{t "preferences.consent_required.body"}} <a href="/server/preferences#cookie-consent">{{t "preferences.consent_required.link"}}</a></p>
+  </section>
+  {{end}}
+  <section class="section-card" aria-labelledby="export-heading">
+    <h2 id="export-heading">{{t "preferences.sync.export"}}</h2>
+    <div class="form-group">
+      <label for="preference-export-url">{{t "preferences.sync.export_url"}}</label>
+      <output id="preference-export-url" class="copy-value">{{.ExportURL}}</output>
+      <button type="button" class="copy-btn btn btn-secondary" data-js-copy data-copy="{{.ExportURL}}" data-copied-label="{{t "copied"}}" data-copy-failed="{{t "action.copy_failed"}}"><span class="copy-icon" aria-hidden="true">📋</span><span class="copy-text" aria-live="polite">{{t "action.copy"}}</span></button>
+    </div>
+    <div class="form-group">
+      <label for="preference-export-code">{{t "preferences.sync.export_code"}}</label>
+      <output id="preference-export-code" class="copy-value">{{.ExportCode}}</output>
+      <button type="button" class="copy-btn btn btn-secondary" data-js-copy data-copy="{{.ExportCode}}" data-copied-label="{{t "copied"}}" data-copy-failed="{{t "action.copy_failed"}}"><span class="copy-icon" aria-hidden="true">📋</span><span class="copy-text" aria-live="polite">{{t "action.copy"}}</span></button>
+    </div>
+    <span class="visually-hidden" aria-live="polite" data-copy-feedback></span>
+  </section>
+  <form method="POST" action="/server/preferences/sync" class="section-card" aria-labelledby="import-heading">
+    <h2 id="import-heading">{{t "preferences.sync.import"}}</h2>
+    <input type="hidden" name="redirect" value="/server/preferences/sync">
+    <div class="form-group">
+      <label for="preference-import-code">{{t "preferences.sync.import_code"}}</label>
+      <textarea class="input" id="preference-import-code" name="code" maxlength="2048" rows="4" autocomplete="off"></textarea>
+    </div>
+    <button type="submit" class="btn btn-primary">{{t "preferences.sync.import"}}</button>
+  </form>
+</div>
+{{end}}

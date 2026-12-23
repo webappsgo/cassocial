@@ -5,11 +5,13 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
+	"time"
 
-	"github.com/casapps/cassocial/src/server"
-	"github.com/casapps/cassocial/src/server/store"
-	"github.com/casapps/cassocial/src/service"
+	"github.com/webappsgo/cassocial/src/server"
+	"github.com/webappsgo/cassocial/src/server/store"
+	"github.com/webappsgo/cassocial/src/service"
 )
 
 // newTestAuthHandlers creates an AuthHandlers backed by an in-memory SQLite database.
@@ -20,18 +22,27 @@ func newTestAuthHandlers(t *testing.T) *AuthHandlers {
 	if err != nil {
 		t.Fatalf("store.Connect returned error: %v", err)
 	}
-	t.Cleanup(func() { db.Close() })
+	t.Cleanup(func() { _ = db.Close() })
 
-	if err := db.RunMigrations(); err != nil {
-		t.Fatalf("RunMigrations returned error: %v", err)
+	if err := db.EnsureSchema(); err != nil {
+		t.Fatalf("EnsureSchema returned error: %v", err)
 	}
 
 	authService := server.NewAuth(db, "test-jwt-secret-for-tests")
+	authService.SetEncryptionKey([]byte(strings.Repeat("k", 32)))
 	mailer, err := service.NewMailer(nil, "Test App", "https://test.example")
 	if err != nil {
 		t.Fatalf("service.NewMailer returned error: %v", err)
 	}
 	return NewAuthHandlers(authService, db, mailer, "https://test.example")
+}
+
+func storeActiveTestTOTP(t *testing.T, h *AuthHandlers, userID, secret string) {
+	t.Helper()
+	key := []byte(strings.Repeat("k", 32))
+	if _, err := h.db.StoreTOTPSecret("user", userID, secret, "active", nil, key, time.Now().UTC()); err != nil {
+		t.Fatalf("store active TOTP credential: %v", err)
+	}
 }
 
 // newTestAuthHandlersEnabled creates an AuthHandlers backed by an in-memory
@@ -44,13 +55,14 @@ func newTestAuthHandlersEnabled(t *testing.T) *AuthHandlers {
 	if err != nil {
 		t.Fatalf("store.Connect returned error: %v", err)
 	}
-	t.Cleanup(func() { db.Close() })
+	t.Cleanup(func() { _ = db.Close() })
 
-	if err := db.RunMigrations(); err != nil {
-		t.Fatalf("RunMigrations returned error: %v", err)
+	if err := db.EnsureSchema(); err != nil {
+		t.Fatalf("EnsureSchema returned error: %v", err)
 	}
 
 	authService := server.NewAuth(db, "test-jwt-secret-for-tests")
+	authService.SetEncryptionKey([]byte(strings.Repeat("k", 32)))
 	return NewAuthHandlers(authService, db, newEnabledTestMailer(t), "https://test.example")
 }
 
@@ -76,13 +88,196 @@ func TestRegisterValidUser(t *testing.T) {
 
 	rr := postJSON(t, h.Register, "/api/auth/register", map[string]string{
 		"username": "newuser",
-		"email":    "newuser@example.com",
+		"email":    "newuser@cassocial.invalid",
 		"password": "ValidPass1",
 	})
 
 	if rr.Code != http.StatusCreated {
 		t.Errorf("Register with valid body returned %d, want %d; body: %s",
 			rr.Code, http.StatusCreated, rr.Body.String())
+	}
+}
+
+func TestRegisterURLFormCreatesUserSession(t *testing.T) {
+	h := newTestAuthHandlers(t)
+	attachTestSessionManager(t, h)
+	req := httptest.NewRequest(http.MethodPost, "/server/auth/register", strings.NewReader("username=formuser&email=formuser%40cassocial.invalid&password=ValidPass1&password_confirm=ValidPass1"))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	response := httptest.NewRecorder()
+	h.Register(response, req)
+	if response.Code != http.StatusSeeOther {
+		t.Fatalf("form registration returned %d, want %d: %s", response.Code, http.StatusSeeOther, response.Body.String())
+	}
+	if response.Header().Get("Location") != "/users/" {
+		t.Errorf("registration redirect = %q, want user dashboard after SMTP-disabled auto-verification", response.Header().Get("Location"))
+	}
+	cookie := response.Result().Cookies()
+	if len(cookie) != 1 {
+		t.Errorf("SMTP-disabled auto-verified registration should create one session cookie, got %#v", cookie)
+	}
+}
+
+func TestAdminURLFormCreatesAdminOnlySessionCookie(t *testing.T) {
+	h := newTestAuthHandlers(t)
+	attachTestSessionManager(t, h)
+	h.adminBase = "/server/manage"
+	hash, err := server.HashPassword("ValidPass1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	admin := &store.ServerAdmin{ID: "admin-form-test", Username: "formadmin", Email: "formadmin@cassocial.invalid", PasswordHash: hash, IsPrimary: true}
+	if err := h.db.CreateServerAdmin(admin); err != nil {
+		t.Fatal(err)
+	}
+	req := httptest.NewRequest(http.MethodPost, "/server/auth/login", strings.NewReader("username=formadmin&password=ValidPass1"))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	response := httptest.NewRecorder()
+	h.Login(response, req)
+	if response.Code != http.StatusSeeOther {
+		t.Fatalf("admin form login returned %d, want %d: %s", response.Code, http.StatusSeeOther, response.Body.String())
+	}
+	if response.Header().Get("Location") != "/server/manage/" {
+		t.Errorf("admin redirect = %q, want /server/manage/", response.Header().Get("Location"))
+	}
+	cookie := response.Result().Cookies()
+	if len(cookie) != 1 || cookie[0].Name != "admin_session" || cookie[0].Path != "/" {
+		t.Errorf("admin login cookies = %#v, want admin_session scoped to /", cookie)
+	}
+}
+
+func attachTestSessionManager(t *testing.T, h *AuthHandlers) {
+	t.Helper()
+	sessions, err := server.NewPersistentSessionManager(0, h.db)
+	if err != nil {
+		t.Fatalf("NewPersistentSessionManager: %v", err)
+	}
+	h.sessions = sessions
+}
+
+func TestScopedLogoutDestroysOnlyMatchingSessionType(t *testing.T) {
+	h := newTestAuthHandlers(t)
+	attachTestSessionManager(t, h)
+	h.adminBase = "/server/manage"
+	passwordHash, err := server.HashPassword("Correct horse battery staple 42!")
+	if err != nil {
+		t.Fatal(err)
+	}
+	admin := &store.ServerAdmin{ID: "admin-logout", Username: "operator", Email: "operator@cassocial.invalid", PasswordHash: passwordHash}
+	if err := h.db.CreateServerAdmin(admin); err != nil {
+		t.Fatal(err)
+	}
+	userSession, err := h.sessions.CreateSession("user-logout", "regular", "user", "127.0.0.1", "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	adminSession, err := h.sessions.CreateAdminSession(admin.ID, "operator", "admin", "127.0.0.1", "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	req := httptest.NewRequest(http.MethodPost, "/users/logout", nil)
+	req.AddCookie(&http.Cookie{Name: "user_session", Value: userSession.CookieToken, Path: "/"})
+	req.AddCookie(&http.Cookie{Name: "admin_session", Value: adminSession.CookieToken, Path: "/"})
+	response := httptest.NewRecorder()
+	h.Logout(response, req)
+	if response.Code != http.StatusSeeOther {
+		t.Fatalf("scoped logout returned %d, want %d", response.Code, http.StatusSeeOther)
+	}
+	if _, err := h.sessions.GetTypedSession(userSession.CookieToken, "user"); err == nil {
+		t.Error("user session remains after user logout")
+	}
+	if _, err := h.sessions.GetTypedSession(adminSession.CookieToken, "admin"); err != nil {
+		t.Errorf("admin session was affected by user logout: %v", err)
+	}
+}
+
+func TestRefreshTokenRotatesBrowserSession(t *testing.T) {
+	h := newTestAuthHandlers(t)
+	attachTestSessionManager(t, h)
+	session, err := h.sessions.CreateSession("refresh-user", "regular", "user", "127.0.0.1", "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	request := httptest.NewRequest(http.MethodPost, "/api/v1/server/auth/refresh", nil)
+	request.AddCookie(&http.Cookie{Name: "user_session", Value: session.CookieToken})
+	response := httptest.NewRecorder()
+	h.RefreshToken(response, request)
+	if response.Code != http.StatusOK {
+		t.Fatalf("refresh status = %d, want %d: %s", response.Code, http.StatusOK, response.Body.String())
+	}
+	if _, err := h.sessions.GetTypedSession(session.CookieToken, "user"); err == nil {
+		t.Fatal("old session remains valid after refresh")
+	}
+	cookies := response.Result().Cookies()
+	if len(cookies) != 1 || cookies[0].Name != "user_session" || cookies[0].Value == session.CookieToken {
+		t.Fatalf("refresh cookies = %#v, want one rotated user_session", cookies)
+	}
+	if _, err := h.sessions.GetTypedSession(cookies[0].Value, "user"); err != nil {
+		t.Fatalf("rotated session is not valid: %v", err)
+	}
+	var body map[string]time.Time
+	if err := json.NewDecoder(response.Body).Decode(&body); err != nil {
+		t.Fatalf("decode refresh response: %v", err)
+	}
+	if body["expires_at"].IsZero() {
+		t.Fatal("refresh response omitted expires_at")
+	}
+}
+
+func TestRefreshTokenRejectsBearerAndAmbiguousCookies(t *testing.T) {
+	h := newTestAuthHandlers(t)
+	attachTestSessionManager(t, h)
+	bearer := httptest.NewRequest(http.MethodPost, "/api/v1/server/auth/refresh", nil)
+	bearer.Header.Set("Authorization", "Bearer token")
+	bearerResponse := httptest.NewRecorder()
+	h.RefreshToken(bearerResponse, bearer)
+	if bearerResponse.Code != http.StatusBadRequest {
+		t.Fatalf("bearer refresh status = %d, want %d", bearerResponse.Code, http.StatusBadRequest)
+	}
+
+	ambiguous := httptest.NewRequest(http.MethodPost, "/api/v1/server/auth/refresh", nil)
+	ambiguous.AddCookie(&http.Cookie{Name: "admin_session", Value: "admin-id"})
+	ambiguous.AddCookie(&http.Cookie{Name: "user_session", Value: "user-id"})
+	ambiguousResponse := httptest.NewRecorder()
+	h.RefreshToken(ambiguousResponse, ambiguous)
+	if ambiguousResponse.Code != http.StatusBadRequest {
+		t.Fatalf("ambiguous refresh status = %d, want %d", ambiguousResponse.Code, http.StatusBadRequest)
+	}
+}
+
+func TestSharedLogoutRevokesBothTypedSessions(t *testing.T) {
+	h := newTestAuthHandlers(t)
+	attachTestSessionManager(t, h)
+	userSession, err := h.sessions.CreateSession("shared-user", "regular", "user", "127.0.0.1", "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	adminSession, err := h.sessions.CreateAdminSession("shared-admin", "operator", "admin", "127.0.0.1", "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	req := httptest.NewRequest(http.MethodPost, "/server/auth/logout", nil)
+	req.AddCookie(&http.Cookie{Name: "user_session", Value: userSession.CookieToken, Path: "/"})
+	req.AddCookie(&http.Cookie{Name: "admin_session", Value: adminSession.CookieToken, Path: "/"})
+	response := httptest.NewRecorder()
+	h.Logout(response, req)
+	if response.Code != http.StatusSeeOther {
+		t.Fatalf("shared logout returned %d, want %d", response.Code, http.StatusSeeOther)
+	}
+	if _, err := h.sessions.GetTypedSession(userSession.CookieToken, "user"); err == nil {
+		t.Error("user session remains after shared logout")
+	}
+	if _, err := h.sessions.GetTypedSession(adminSession.CookieToken, "admin"); err == nil {
+		t.Error("admin session remains after shared logout")
+	}
+	cookies := response.Result().Cookies()
+	cleared := map[string]bool{}
+	for _, cookie := range cookies {
+		if (cookie.Name == "admin_session" || cookie.Name == "user_session") && cookie.Path == "/" && cookie.MaxAge < 0 {
+			cleared[cookie.Name] = true
+		}
+	}
+	if !cleared["admin_session"] || !cleared["user_session"] {
+		t.Errorf("shared logout did not clear both root-scoped cookies: %#v", cookies)
 	}
 }
 
@@ -140,7 +335,7 @@ func TestRegisterDuplicateUsername(t *testing.T) {
 
 	body := map[string]string{
 		"username": "dupuser",
-		"email":    "dup@example.com",
+		"email":    "dup@cassocial.invalid",
 		"password": "ValidPass1",
 	}
 
@@ -152,7 +347,7 @@ func TestRegisterDuplicateUsername(t *testing.T) {
 	}
 
 	// Second registration with the same username must fail.
-	body["email"] = "different@example.com"
+	body["email"] = "different@cassocial.invalid"
 	rr2 := postJSON(t, h.Register, "/api/auth/register", body)
 
 	if rr2.Code != http.StatusConflict && rr2.Code != http.StatusBadRequest {
@@ -165,11 +360,7 @@ func TestLoginCorrectCredentials(t *testing.T) {
 	h := newTestAuthHandlers(t)
 
 	// Disable email verification so registered users can log in immediately.
-	if _, err := h.db.Exec(
-		`UPDATE settings SET value = 'false' WHERE key = 'email_verification_required'`,
-	); err != nil {
-		t.Fatalf("updating email_verification_required returned error: %v", err)
-	}
+	h.auth.SetEmailVerificationRequired(false)
 
 	const username = "loginuser"
 	const password = "ValidPass1"
@@ -177,7 +368,7 @@ func TestLoginCorrectCredentials(t *testing.T) {
 	// Register the user.
 	rr := postJSON(t, h.Register, "/api/auth/register", map[string]string{
 		"username": username,
-		"email":    "loginuser@example.com",
+		"email":    "loginuser@cassocial.invalid",
 		"password": password,
 	})
 	if rr.Code != http.StatusCreated {
@@ -212,16 +403,12 @@ func TestLoginWrongPassword(t *testing.T) {
 	h := newTestAuthHandlers(t)
 
 	// Disable email verification so the login attempt reaches the password check.
-	if _, err := h.db.Exec(
-		`UPDATE settings SET value = 'false' WHERE key = 'email_verification_required'`,
-	); err != nil {
-		t.Fatalf("updating email_verification_required returned error: %v", err)
-	}
+	h.auth.SetEmailVerificationRequired(false)
 
 	// Register a user.
 	rr := postJSON(t, h.Register, "/api/auth/register", map[string]string{
 		"username": "wrongpassuser",
-		"email":    "wrongpass@example.com",
+		"email":    "wrongpass@cassocial.invalid",
 		"password": "ValidPass1",
 	})
 	if rr.Code != http.StatusCreated {

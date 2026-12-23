@@ -1,0 +1,80 @@
+{{template "admin" .}}
+
+{{define "content"}}
+<div class="page-header">
+  <h1 class="page-title">{{t "admin.tor.title"}}</h1>
+  <p class="text-muted">{{t "admin.tor.description"}}</p>
+</div>
+<section class="section-card" aria-labelledby="tor-status-heading">
+  <h2 id="tor-status-heading">{{t "admin.tor.status"}}</h2>
+  <dl>
+    <dt>{{t "admin.tor.state"}}</dt><dd>{{index .Status "state"}}</dd>
+    <dt>{{t "admin.tor.binary_path"}}</dt><dd class="long-string">{{index .Status "binary_path"}}</dd>
+    <dt>{{t "admin.tor.binary_version"}}</dt><dd>{{index .Status "binary_version"}}</dd>
+    <dt>{{t "admin.tor.address"}}</dt><dd class="long-string">{{index .Status "onion_address"}}</dd>
+    <dt>{{t "admin.tor.uptime"}}</dt><dd>{{index .Status "uptime_seconds"}}</dd>
+    <dt>{{t "admin.tor.circuits"}}</dt><dd>{{index .Status "circuits_active"}}</dd>
+  </dl>
+  {{if not (index .Status "available")}}<p role="status">{{t "admin.tor.unavailable"}}</p>{{end}}
+</section>
+<section class="section-card" aria-labelledby="tor-vanity-heading">
+  <h2 id="tor-vanity-heading">{{t "admin.tor.vanity"}}</h2>
+  <p>{{t "admin.tor.vanity_status"}}: {{.Vanity.State}}; {{t "admin.tor.vanity_prefix"}}: {{.Vanity.Prefix}}; {{t "admin.tor.vanity_workers"}}: {{.Vanity.Workers}}; {{t "admin.tor.vanity_attempts"}}: {{.Vanity.Attempts}}; {{t "admin.tor.vanity_rate"}}: {{.Vanity.Rate}}; {{t "admin.tor.vanity_elapsed"}}: {{.Vanity.ElapsedSeconds}}</p>
+  {{if eq .Vanity.State "running"}}
+  <form method="post" action="{{.AdminBase}}/network/tor/vanity/cancel"><input type="hidden" name="csrf_token" value="{{.CSRFToken}}"><button class="btn btn-secondary" type="submit">{{t "admin.tor.vanity_cancel"}}</button></form>
+  {{else}}
+  <form method="post" action="{{.AdminBase}}/network/tor/vanity">
+    <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+    <div class="form-group"><label for="tor-vanity-prefix">{{t "admin.tor.vanity_prefix"}}</label><input id="tor-vanity-prefix" name="prefix" minlength="1" maxlength="6" pattern="[a-z2-7]{1,6}" required></div>
+    <div class="form-group"><label for="tor-vanity-workers">{{t "admin.tor.vanity_workers"}}</label><input id="tor-vanity-workers" name="workers" type="number" min="0" value="0"></div>
+    <button class="btn btn-primary" type="submit">{{t "admin.tor.vanity_start"}}</button>
+  </form>
+  {{end}}
+  {{range .Vanity.Candidates}}
+  <p class="long-string">{{.}}</p>
+  <form method="post" action="{{$.AdminBase}}/network/tor/vanity/apply">
+    <input type="hidden" name="csrf_token" value="{{$.CSRFToken}}"><input type="hidden" name="address" value="{{.}}">
+    <label><input class="check-box" type="checkbox" name="confirm" value="yes" required> {{t "admin.tor.vanity_confirm"}}</label>
+    <button class="btn btn-primary" type="submit"{{if or (not (index $.Status "available")) (not $.Config.Enabled)}} disabled{{end}}>{{t "admin.tor.vanity_apply"}}</button>
+  </form>
+  {{end}}
+  <form method="post" action="{{.AdminBase}}/network/tor/import" enctype="multipart/form-data">
+    <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+    <div class="form-group"><label for="tor-key-file">{{t "admin.tor.import_keys"}}</label><input id="tor-key-file" type="file" name="key" accept="application/octet-stream,.zip" required></div>
+    <button class="btn btn-secondary" type="submit">{{t "admin.tor.import_keys"}}</button>
+  </form>
+  <details>
+    <summary>{{t "admin.tor.external_vanity_help"}}</summary>
+    <p>{{t "admin.tor.external_vanity_prefix"}}</p>
+    <pre><code>git clone https://github.com/cathugger/mkp224o
+cd mkp224o &amp;&amp; ./autogen.sh &amp;&amp; ./configure &amp;&amp; make
+./mkp224o -d ./keys myapp12</code></pre>
+    <p>{{t "admin.tor.external_vanity_import"}}</p>
+  </details>
+</section>
+<section class="section-card" aria-labelledby="tor-settings-heading">
+  <h2 id="tor-settings-heading">{{t "page.configuration"}}</h2>
+  <form method="post" action="{{.AdminBase}}/network/tor">
+    <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+    <fieldset{{if not (index .Status "available")}} disabled{{end}}>
+      <legend>{{t "admin.tor.hidden_service"}}</legend>
+      <div class="form-group"><label><input class="check-box" type="checkbox" name="enabled"{{if .Config.Enabled}} checked{{end}}> {{t "admin.tor.enable"}}</label></div>
+    </fieldset>
+    <fieldset{{if not (index .Status "available")}} disabled{{end}}>
+      <legend>{{t "admin.tor.network_usage"}}</legend>
+      <div class="form-group"><label><input class="check-box" type="checkbox" name="use_network"{{if .Config.UseNetwork}} checked{{end}}> {{t "admin.tor.use_network"}}</label></div>
+      <div class="form-group"><label><input class="check-box" type="checkbox" name="allow_user_preference"{{if .Config.AllowUserPreference}} checked{{end}}> {{t "admin.tor.allow_user_preference"}}</label></div>
+    </fieldset>
+    <button class="btn btn-primary" type="submit"{{if not (index .Status "available")}} disabled{{end}}>{{t "button.save"}}</button>
+  </form>
+  <div class="form-actions">
+    <form method="post" action="{{.AdminBase}}/network/tor/restart"><input type="hidden" name="csrf_token" value="{{.CSRFToken}}"><button class="btn btn-secondary" type="submit"{{if not (index .Status "available")}} disabled{{end}}>{{t "admin.tor.restart"}}</button></form>
+    <form method="post" action="{{.AdminBase}}/network/tor/regenerate">
+      <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+      <label for="tor-regenerate-confirm">{{t "admin.tor.regenerate_confirm"}}</label>
+      <input id="tor-regenerate-confirm" name="confirm" autocomplete="off" required>
+      <button class="btn btn-danger" type="submit"{{if or (not (index .Status "available")) (not .Config.Enabled)}} disabled{{end}}>{{t "admin.tor.regenerate"}}</button>
+    </form>
+  </div>
+</section>
+{{end}}

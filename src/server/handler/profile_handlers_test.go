@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 )
 
@@ -22,7 +23,7 @@ func TestListProfiles_NoAuth(t *testing.T) {
 
 func TestListProfiles_EmptyForNewUser(t *testing.T) {
 	h, db := newTestProfileHandlers(t)
-	userID := createTestUser(t, db, "listprofileuser", "listprofile@example.com")
+	userID := createTestUser(t, db, "listprofileuser", "listprofile@cassocial.invalid")
 
 	req := httptest.NewRequest(http.MethodGet, "/api/profiles", nil)
 	req = withUserID(req, userID)
@@ -44,12 +45,12 @@ func TestListProfiles_EmptyForNewUser(t *testing.T) {
 
 func TestCreateProfile_Valid(t *testing.T) {
 	h, db := newTestProfileHandlers(t)
-	userID := createTestUser(t, db, "createprofuser", "createprof@example.com")
+	userID := createTestUser(t, db, "createprofuser", "createprof@cassocial.invalid")
 
 	body := map[string]interface{}{
 		"slug":         "myprofile",
 		"display_name": "My Profile",
-		"is_public":    true,
+		"visibility":   "public",
 	}
 	data, _ := json.Marshal(body)
 
@@ -64,6 +65,71 @@ func TestCreateProfile_Valid(t *testing.T) {
 		t.Errorf("CreateProfile returned %d, want %d; body: %s", rr.Code, http.StatusCreated, rr.Body.String())
 	}
 }
+
+func TestRequestedProfileVisibilityContract(t *testing.T) {
+	public := "public"
+	private := "private"
+	legacyPublic := true
+	legacyPrivate := false
+	for _, test := range []struct {
+		name       string
+		visibility *string
+		legacy     *bool
+		current    bool
+		want       bool
+		wantError  bool
+	}{
+		{name: "public", visibility: &public, want: true},
+		{name: "private", visibility: &private},
+		{name: "legacy alias", legacy: &legacyPublic, want: true},
+		{name: "unchanged", current: true, want: true},
+		{name: "unknown", visibility: profileVisibilityPointer("unlisted"), wantError: true},
+		{name: "conflicting aliases", visibility: &public, legacy: &legacyPrivate, wantError: true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			got, err := requestedProfileVisibility(test.visibility, test.legacy, test.current)
+			if (err != nil) != test.wantError || (err == nil && got != test.want) {
+				t.Fatalf("requestedProfileVisibility() = %t, %v; want %t, error=%t", got, err, test.want, test.wantError)
+			}
+		})
+	}
+}
+
+func TestCreateProfileFormDescriptor(t *testing.T) {
+	h, _ := newTestProfileHandlers(t)
+	request := httptest.NewRequest(http.MethodGet, "/api/v2/users/profiles/new", nil)
+	response := httptest.NewRecorder()
+	h.CreateProfileFormDescriptor(response, request)
+	if response.Code != http.StatusOK {
+		t.Fatalf("status = %d, body = %s", response.Code, response.Body.String())
+	}
+	var body struct {
+		Data struct {
+			Method string `json:"method"`
+			Action string `json:"action"`
+			Fields []struct {
+				Name string `json:"name"`
+			} `json:"fields"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(response.Body.Bytes(), &body); err != nil {
+		t.Fatal(err)
+	}
+	if body.Data.Method != http.MethodPost || body.Data.Action != "/api/v2/users/profiles" {
+		t.Fatalf("descriptor method/action = %q %q", body.Data.Method, body.Data.Action)
+	}
+	fields := make(map[string]bool, len(body.Data.Fields))
+	for _, field := range body.Data.Fields {
+		fields[field.Name] = true
+	}
+	for _, name := range []string{"slug", "display_name", "bio", "avatar_url", "header_image_url", "visibility", "show_usernames"} {
+		if !fields[name] {
+			t.Errorf("descriptor is missing field %q", name)
+		}
+	}
+}
+
+func profileVisibilityPointer(value string) *string { return &value }
 
 func TestCreateProfile_NoAuth(t *testing.T) {
 	h, _ := newTestProfileHandlers(t)
@@ -81,7 +147,7 @@ func TestCreateProfile_NoAuth(t *testing.T) {
 
 func TestCreateProfile_InvalidBody(t *testing.T) {
 	h, db := newTestProfileHandlers(t)
-	userID := createTestUser(t, db, "invbodyuser", "invbody@example.com")
+	userID := createTestUser(t, db, "invbodyuser", "invbody@cassocial.invalid")
 
 	req := httptest.NewRequest(http.MethodPost, "/api/profiles", bytes.NewBufferString("not json"))
 	req.Header.Set("Content-Type", "application/json")
@@ -97,7 +163,7 @@ func TestCreateProfile_InvalidBody(t *testing.T) {
 
 func TestCreateProfile_DuplicateSlug(t *testing.T) {
 	h, db := newTestProfileHandlers(t)
-	userID := createTestUser(t, db, "dupsluguser", "dupslug@example.com")
+	userID := createTestUser(t, db, "dupsluguser", "dupslug@cassocial.invalid")
 
 	createTestProfile(t, h, userID, "dupslug")
 
@@ -117,7 +183,7 @@ func TestCreateProfile_DuplicateSlug(t *testing.T) {
 
 func TestGetProfile_Valid(t *testing.T) {
 	h, db := newTestProfileHandlers(t)
-	userID := createTestUser(t, db, "getprofuser", "getprof@example.com")
+	userID := createTestUser(t, db, "getprofuser", "getprof@cassocial.invalid")
 	profileID := createTestProfile(t, h, userID, "getprofslug")
 
 	req := httptest.NewRequest(http.MethodGet, "/api/profiles/"+profileID, nil)
@@ -134,7 +200,7 @@ func TestGetProfile_Valid(t *testing.T) {
 
 func TestGetProfile_NotFound(t *testing.T) {
 	h, db := newTestProfileHandlers(t)
-	userID := createTestUser(t, db, "getprofnotfound", "getprofnf@example.com")
+	userID := createTestUser(t, db, "getprofnotfound", "getprofnf@cassocial.invalid")
 
 	req := httptest.NewRequest(http.MethodGet, "/api/profiles/nonexistent", nil)
 	req.SetPathValue("id", "nonexistent-id")
@@ -150,8 +216,8 @@ func TestGetProfile_NotFound(t *testing.T) {
 
 func TestGetProfile_WrongUser(t *testing.T) {
 	h, db := newTestProfileHandlers(t)
-	ownerID := createTestUser(t, db, "owner1", "owner1@example.com")
-	otherID := createTestUser(t, db, "other1", "other1@example.com")
+	ownerID := createTestUser(t, db, "owner1", "owner1@cassocial.invalid")
+	otherID := createTestUser(t, db, "other1", "other1@cassocial.invalid")
 	profileID := createTestProfile(t, h, ownerID, "ownedprofile")
 
 	// Other user tries to access owner's profile.
@@ -169,7 +235,7 @@ func TestGetProfile_WrongUser(t *testing.T) {
 
 func TestUpdateProfile_Valid(t *testing.T) {
 	h, db := newTestProfileHandlers(t)
-	userID := createTestUser(t, db, "updateprofuser", "updateprof@example.com")
+	userID := createTestUser(t, db, "updateprofuser", "updateprof@cassocial.invalid")
 	profileID := createTestProfile(t, h, userID, "updateslug")
 
 	update := map[string]interface{}{
@@ -207,7 +273,7 @@ func TestUpdateProfile_NoAuth(t *testing.T) {
 
 func TestDeleteProfile_Valid(t *testing.T) {
 	h, db := newTestProfileHandlers(t)
-	userID := createTestUser(t, db, "delprofuser", "delprof@example.com")
+	userID := createTestUser(t, db, "delprofuser", "delprof@cassocial.invalid")
 	profileID := createTestProfile(t, h, userID, "delslug")
 
 	req := httptest.NewRequest(http.MethodDelete, "/api/profiles/"+profileID, nil)
@@ -217,8 +283,8 @@ func TestDeleteProfile_Valid(t *testing.T) {
 	rr := httptest.NewRecorder()
 	h.DeleteProfile(rr, req)
 
-	if rr.Code != http.StatusOK {
-		t.Errorf("DeleteProfile returned %d, want %d; body: %s", rr.Code, http.StatusOK, rr.Body.String())
+	if rr.Code != http.StatusNoContent {
+		t.Errorf("DeleteProfile returned %d, want %d; body: %s", rr.Code, http.StatusNoContent, rr.Body.String())
 	}
 }
 
@@ -238,8 +304,8 @@ func TestDeleteProfile_NoAuth(t *testing.T) {
 
 func TestDeleteProfile_WrongUser(t *testing.T) {
 	h, db := newTestProfileHandlers(t)
-	ownerID := createTestUser(t, db, "delowner2", "delowner2@example.com")
-	otherID := createTestUser(t, db, "delother2", "delother2@example.com")
+	ownerID := createTestUser(t, db, "delowner2", "delowner2@cassocial.invalid")
+	otherID := createTestUser(t, db, "delother2", "delother2@cassocial.invalid")
 	profileID := createTestProfile(t, h, ownerID, "delownedprofile")
 
 	req := httptest.NewRequest(http.MethodDelete, "/api/profiles/"+profileID, nil)
@@ -256,7 +322,7 @@ func TestDeleteProfile_WrongUser(t *testing.T) {
 
 func TestListProfiles_ShowsCreatedProfile(t *testing.T) {
 	h, db := newTestProfileHandlers(t)
-	userID := createTestUser(t, db, "listshowuser", "listshow@example.com")
+	userID := createTestUser(t, db, "listshowuser", "listshow@cassocial.invalid")
 	createTestProfile(t, h, userID, "listshowslug")
 
 	req := httptest.NewRequest(http.MethodGet, "/api/profiles", nil)
@@ -279,7 +345,7 @@ func TestListProfiles_ShowsCreatedProfile(t *testing.T) {
 
 func TestDuplicateProfile_Valid(t *testing.T) {
 	h, db := newTestProfileHandlers(t)
-	userID := createTestUser(t, db, "duprofuser", "duprof@example.com")
+	userID := createTestUser(t, db, "duprofuser", "duprof@cassocial.invalid")
 	profileID := createTestProfile(t, h, userID, "origslug")
 
 	req := httptest.NewRequest(http.MethodPost, "/api/profiles/"+profileID+"/duplicate", nil)
@@ -294,7 +360,9 @@ func TestDuplicateProfile_Valid(t *testing.T) {
 	}
 
 	var resp map[string]interface{}
-	json.NewDecoder(rr.Body).Decode(&resp)
+	if err := json.NewDecoder(rr.Body).Decode(&resp); err != nil {
+		t.Fatalf("decode response: %v", err)
+	}
 	slug, _ := resp["slug"].(string)
 	if slug == "" || slug == "origslug" {
 		t.Errorf("DuplicateProfile should return a new slug, got %q", slug)
@@ -302,8 +370,9 @@ func TestDuplicateProfile_Valid(t *testing.T) {
 }
 
 func TestGenerateQRCode_Valid(t *testing.T) {
+	t.Setenv("DOMAIN", "cassocial.example.com")
 	h, db := newTestProfileHandlers(t)
-	userID := createTestUser(t, db, "qruser", "qr@example.com")
+	userID := createTestUser(t, db, "qruser", "qr@cassocial.invalid")
 	profileID := createTestProfile(t, h, userID, "qrslug")
 
 	req := httptest.NewRequest(http.MethodGet, "/api/profiles/"+profileID+"/qr", nil)
@@ -316,6 +385,12 @@ func TestGenerateQRCode_Valid(t *testing.T) {
 	if rr.Code != http.StatusOK {
 		t.Errorf("GenerateQRCode returned %d, want %d; body: %s", rr.Code, http.StatusOK, rr.Body.String())
 	}
+	if got := rr.Header().Get("Content-Type"); got != "image/png" {
+		t.Errorf("GenerateQRCode Content-Type = %q, want image/png", got)
+	}
+	if !strings.HasPrefix(rr.Body.String(), "\x89PNG\r\n\x1a\n") {
+		t.Error("GenerateQRCode response is not a PNG image")
+	}
 }
 
 // ---------------------------------------------------------------------------
@@ -324,8 +399,8 @@ func TestGenerateQRCode_Valid(t *testing.T) {
 
 func TestListProfiles_IsolatedByUser(t *testing.T) {
 	h, db := newTestProfileHandlers(t)
-	ownerID := createTestUser(t, db, "listowner", "listowner@example.com")
-	otherID := createTestUser(t, db, "listother", "listother@example.com")
+	ownerID := createTestUser(t, db, "listowner", "listowner@cassocial.invalid")
+	otherID := createTestUser(t, db, "listother", "listother@cassocial.invalid")
 	createTestProfile(t, h, ownerID, "owner-slug")
 
 	// otherID should see zero profiles even though ownerID has one.
@@ -338,7 +413,9 @@ func TestListProfiles_IsolatedByUser(t *testing.T) {
 		t.Errorf("ListProfiles returned %d, want %d", rr.Code, http.StatusOK)
 	}
 	var profiles []interface{}
-	json.NewDecoder(rr.Body).Decode(&profiles)
+	if err := json.NewDecoder(rr.Body).Decode(&profiles); err != nil {
+		t.Fatalf("decode profiles: %v", err)
+	}
 	if len(profiles) != 0 {
 		t.Errorf("expected 0 profiles for other user, got %d", len(profiles))
 	}
@@ -350,10 +427,12 @@ func TestListProfiles_IsolatedByUser(t *testing.T) {
 
 func TestCreateProfile_MaxProfilesReached(t *testing.T) {
 	h, db := newTestProfileHandlers(t)
-	userID := createTestUser(t, db, "maxprofuser", "maxprof@example.com")
+	userID := createTestUser(t, db, "maxprofuser", "maxprof@cassocial.invalid")
 
 	// Set max_profiles_per_user to 1.
-	db.Exec("INSERT OR REPLACE INTO settings (key, value) VALUES ('max_profiles_per_user', '1')")
+	if _, err := db.Exec("INSERT OR REPLACE INTO settings (key, value) VALUES ('max_profiles_per_user', '1')"); err != nil {
+		t.Fatalf("set profile limit: %v", err)
+	}
 
 	createTestProfile(t, h, userID, "firstslug")
 
@@ -372,7 +451,7 @@ func TestCreateProfile_MaxProfilesReached(t *testing.T) {
 
 func TestCreateProfile_ValidationFailure(t *testing.T) {
 	h, db := newTestProfileHandlers(t)
-	userID := createTestUser(t, db, "valuser", "val@example.com")
+	userID := createTestUser(t, db, "valuser", "val@cassocial.invalid")
 
 	// Slug with invalid characters triggers Validate().
 	body := map[string]interface{}{"slug": "bad slug!", "display_name": "Bad"}
@@ -394,7 +473,7 @@ func TestCreateProfile_ValidationFailure(t *testing.T) {
 
 func TestUpdateProfile_NoProfileID(t *testing.T) {
 	h, db := newTestProfileHandlers(t)
-	userID := createTestUser(t, db, "updnoid", "updnoid@example.com")
+	userID := createTestUser(t, db, "updnoid", "updnoid@cassocial.invalid")
 
 	data, _ := json.Marshal(map[string]interface{}{"display_name": "x"})
 	req := httptest.NewRequest(http.MethodPut, "/api/profiles/", bytes.NewReader(data))
@@ -410,7 +489,7 @@ func TestUpdateProfile_NoProfileID(t *testing.T) {
 
 func TestUpdateProfile_ProfileNotFound(t *testing.T) {
 	h, db := newTestProfileHandlers(t)
-	userID := createTestUser(t, db, "updnotfound", "updnotfound@example.com")
+	userID := createTestUser(t, db, "updnotfound", "updnotfound@cassocial.invalid")
 
 	data, _ := json.Marshal(map[string]interface{}{"display_name": "x"})
 	req := httptest.NewRequest(http.MethodPut, "/api/profiles/ghost", bytes.NewReader(data))
@@ -426,8 +505,8 @@ func TestUpdateProfile_ProfileNotFound(t *testing.T) {
 
 func TestUpdateProfile_WrongUser(t *testing.T) {
 	h, db := newTestProfileHandlers(t)
-	ownerID := createTestUser(t, db, "updowner", "updowner@example.com")
-	otherID := createTestUser(t, db, "updother", "updother@example.com")
+	ownerID := createTestUser(t, db, "updowner", "updowner@cassocial.invalid")
+	otherID := createTestUser(t, db, "updother", "updother@cassocial.invalid")
 	profileID := createTestProfile(t, h, ownerID, "updowned")
 
 	data, _ := json.Marshal(map[string]interface{}{"display_name": "Hacked"})
@@ -444,7 +523,7 @@ func TestUpdateProfile_WrongUser(t *testing.T) {
 
 func TestUpdateProfile_InvalidBody(t *testing.T) {
 	h, db := newTestProfileHandlers(t)
-	userID := createTestUser(t, db, "updbadjson", "updbadjson@example.com")
+	userID := createTestUser(t, db, "updbadjson", "updbadjson@cassocial.invalid")
 	profileID := createTestProfile(t, h, userID, "updbadslug")
 
 	req := httptest.NewRequest(http.MethodPut, "/api/profiles/"+profileID, bytes.NewBufferString("not json"))
@@ -461,7 +540,7 @@ func TestUpdateProfile_InvalidBody(t *testing.T) {
 
 func TestUpdateProfile_ValidationFailure(t *testing.T) {
 	h, db := newTestProfileHandlers(t)
-	userID := createTestUser(t, db, "updvaluser", "updval@example.com")
+	userID := createTestUser(t, db, "updvaluser", "updval@cassocial.invalid")
 	profileID := createTestProfile(t, h, userID, "updvalslug")
 
 	// bio over 500 chars triggers Validate().
@@ -485,24 +564,22 @@ func TestUpdateProfile_ValidationFailure(t *testing.T) {
 
 func TestUpdateProfile_AllOptionalFields(t *testing.T) {
 	h, db := newTestProfileHandlers(t)
-	userID := createTestUser(t, db, "updallfields", "updallfields@example.com")
+	userID := createTestUser(t, db, "updallfields", "updallfields@cassocial.invalid")
 	profileID := createTestProfile(t, h, userID, "updallfslug")
 
 	trueVal := true
 	falseVal := false
 	body := map[string]interface{}{
-		"avatar_url":          "https://example.com/avatar.png",
-		"header_image_url":    "https://example.com/header.png",
-		"show_usernames":      &trueVal,
-		"is_public":           &falseVal,
-		"password_protected":  &trueVal,
-		"protection_password": "secret",
-		"analytics_enabled":   &falseVal,
-		"qr_code_enabled":     &falseVal,
-		"meta_title":          "Meta",
-		"meta_description":    "Desc",
-		"og_image_url":        "https://example.com/og.png",
-		"custom_css":          "body { color: red; }",
+		"avatar_url":        "https://cassocial.invalid/avatar.png",
+		"header_image_url":  "https://cassocial.invalid/header.png",
+		"show_usernames":    &trueVal,
+		"visibility":        "private",
+		"analytics_enabled": &falseVal,
+		"qr_code_enabled":   &falseVal,
+		"meta_title":        "Meta",
+		"meta_description":  "Desc",
+		"og_image_url":      "https://cassocial.invalid/og.png",
+		"custom_css":        "body { color: red; }",
 	}
 	data, _ := json.Marshal(body)
 	req := httptest.NewRequest(http.MethodPut, "/api/profiles/"+profileID, bytes.NewReader(data))
@@ -523,7 +600,7 @@ func TestUpdateProfile_AllOptionalFields(t *testing.T) {
 
 func TestDeleteProfile_NoProfileID(t *testing.T) {
 	h, db := newTestProfileHandlers(t)
-	userID := createTestUser(t, db, "delnoid", "delnoid@example.com")
+	userID := createTestUser(t, db, "delnoid", "delnoid@cassocial.invalid")
 
 	req := httptest.NewRequest(http.MethodDelete, "/api/profiles/", nil)
 	// No SetPathValue → empty path value.
@@ -538,7 +615,7 @@ func TestDeleteProfile_NoProfileID(t *testing.T) {
 
 func TestDeleteProfile_NotFound(t *testing.T) {
 	h, db := newTestProfileHandlers(t)
-	userID := createTestUser(t, db, "delnotfound", "delnotfound@example.com")
+	userID := createTestUser(t, db, "delnotfound", "delnotfound@cassocial.invalid")
 
 	req := httptest.NewRequest(http.MethodDelete, "/api/profiles/ghost", nil)
 	req.SetPathValue("id", "ghost-id")
@@ -570,7 +647,7 @@ func TestDuplicateProfile_NoAuth(t *testing.T) {
 
 func TestDuplicateProfile_NoProfileID(t *testing.T) {
 	h, db := newTestProfileHandlers(t)
-	userID := createTestUser(t, db, "dupnoid", "dupnoid@example.com")
+	userID := createTestUser(t, db, "dupnoid", "dupnoid@cassocial.invalid")
 
 	req := httptest.NewRequest(http.MethodPost, "/api/profiles//duplicate", nil)
 	// No SetPathValue → empty path value.
@@ -585,7 +662,7 @@ func TestDuplicateProfile_NoProfileID(t *testing.T) {
 
 func TestDuplicateProfile_NotFound(t *testing.T) {
 	h, db := newTestProfileHandlers(t)
-	userID := createTestUser(t, db, "dupnotfound", "dupnf@example.com")
+	userID := createTestUser(t, db, "dupnotfound", "dupnf@cassocial.invalid")
 
 	req := httptest.NewRequest(http.MethodPost, "/api/profiles/ghost/duplicate", nil)
 	req.SetPathValue("id", "ghost-id")
@@ -600,8 +677,8 @@ func TestDuplicateProfile_NotFound(t *testing.T) {
 
 func TestDuplicateProfile_WrongUser(t *testing.T) {
 	h, db := newTestProfileHandlers(t)
-	ownerID := createTestUser(t, db, "dupowner", "dupowner@example.com")
-	otherID := createTestUser(t, db, "dupother", "dupother@example.com")
+	ownerID := createTestUser(t, db, "dupowner", "dupowner@cassocial.invalid")
+	otherID := createTestUser(t, db, "dupother", "dupother@cassocial.invalid")
 	profileID := createTestProfile(t, h, ownerID, "dupownedslug")
 
 	req := httptest.NewRequest(http.MethodPost, "/api/profiles/"+profileID+"/duplicate", nil)
@@ -617,9 +694,11 @@ func TestDuplicateProfile_WrongUser(t *testing.T) {
 
 func TestDuplicateProfile_MaxProfilesReached(t *testing.T) {
 	h, db := newTestProfileHandlers(t)
-	userID := createTestUser(t, db, "dupmaxuser", "dupmax@example.com")
+	userID := createTestUser(t, db, "dupmaxuser", "dupmax@cassocial.invalid")
 
-	db.Exec("INSERT OR REPLACE INTO settings (key, value) VALUES ('max_profiles_per_user', '1')")
+	if _, err := db.Exec("INSERT OR REPLACE INTO settings (key, value) VALUES ('max_profiles_per_user', '1')"); err != nil {
+		t.Fatalf("set profile limit: %v", err)
+	}
 
 	profileID := createTestProfile(t, h, userID, "dupmaxslug")
 
@@ -636,9 +715,11 @@ func TestDuplicateProfile_MaxProfilesReached(t *testing.T) {
 
 func TestDuplicateProfile_SlugCollision(t *testing.T) {
 	h, db := newTestProfileHandlers(t)
-	userID := createTestUser(t, db, "dupslugcoll", "dupslugcoll@example.com")
+	userID := createTestUser(t, db, "dupslugcoll", "dupslugcoll@cassocial.invalid")
 
-	db.Exec("INSERT OR REPLACE INTO settings (key, value) VALUES ('max_profiles_per_user', '10')")
+	if _, err := db.Exec("INSERT OR REPLACE INTO settings (key, value) VALUES ('max_profiles_per_user', '10')"); err != nil {
+		t.Fatalf("set profile limit: %v", err)
+	}
 
 	profileID := createTestProfile(t, h, userID, "collslug")
 	// Pre-create the first -copy slug so the handler must try -copy-1.
@@ -654,7 +735,9 @@ func TestDuplicateProfile_SlugCollision(t *testing.T) {
 		t.Errorf("DuplicateProfile slug collision returned %d, want %d; body: %s", rr.Code, http.StatusCreated, rr.Body.String())
 	}
 	var resp map[string]interface{}
-	json.NewDecoder(rr.Body).Decode(&resp)
+	if err := json.NewDecoder(rr.Body).Decode(&resp); err != nil {
+		t.Fatalf("decode response: %v", err)
+	}
 	slug, _ := resp["slug"].(string)
 	if slug != "collslug-copy-1" {
 		t.Errorf("expected slug 'collslug-copy-1', got %q", slug)
@@ -680,7 +763,7 @@ func TestGenerateQRCode_NoAuth(t *testing.T) {
 
 func TestGenerateQRCode_NoProfileID(t *testing.T) {
 	h, db := newTestProfileHandlers(t)
-	userID := createTestUser(t, db, "qrnoid", "qrnoid@example.com")
+	userID := createTestUser(t, db, "qrnoid", "qrnoid@cassocial.invalid")
 
 	req := httptest.NewRequest(http.MethodGet, "/api/profiles//qr", nil)
 	// No SetPathValue → empty path value.
@@ -695,7 +778,7 @@ func TestGenerateQRCode_NoProfileID(t *testing.T) {
 
 func TestGenerateQRCode_NotFound(t *testing.T) {
 	h, db := newTestProfileHandlers(t)
-	userID := createTestUser(t, db, "qrnotfound", "qrnf@example.com")
+	userID := createTestUser(t, db, "qrnotfound", "qrnf@cassocial.invalid")
 
 	req := httptest.NewRequest(http.MethodGet, "/api/profiles/ghost/qr", nil)
 	req.SetPathValue("id", "ghost-id")
@@ -710,8 +793,8 @@ func TestGenerateQRCode_NotFound(t *testing.T) {
 
 func TestGenerateQRCode_WrongUser(t *testing.T) {
 	h, db := newTestProfileHandlers(t)
-	ownerID := createTestUser(t, db, "qrowner", "qrowner@example.com")
-	otherID := createTestUser(t, db, "qrother", "qrother@example.com")
+	ownerID := createTestUser(t, db, "qrowner", "qrowner@cassocial.invalid")
+	otherID := createTestUser(t, db, "qrother", "qrother@cassocial.invalid")
 	profileID := createTestProfile(t, h, ownerID, "qrownedslug")
 
 	req := httptest.NewRequest(http.MethodGet, "/api/profiles/"+profileID+"/qr", nil)
@@ -744,7 +827,7 @@ func TestVerifyDomain_NoAuth(t *testing.T) {
 
 func TestVerifyDomain_NoProfileID(t *testing.T) {
 	h, db := newTestProfileHandlers(t)
-	userID := createTestUser(t, db, "vdnoid", "vdnoid@example.com")
+	userID := createTestUser(t, db, "vdnoid", "vdnoid@cassocial.invalid")
 
 	req := httptest.NewRequest(http.MethodPost, "/api/profiles//verify-domain", nil)
 	// No SetPathValue → empty path value.
@@ -759,7 +842,7 @@ func TestVerifyDomain_NoProfileID(t *testing.T) {
 
 func TestVerifyDomain_NotFound(t *testing.T) {
 	h, db := newTestProfileHandlers(t)
-	userID := createTestUser(t, db, "vdnotfound", "vdnf@example.com")
+	userID := createTestUser(t, db, "vdnotfound", "vdnf@cassocial.invalid")
 
 	req := httptest.NewRequest(http.MethodPost, "/api/profiles/ghost/verify-domain", nil)
 	req.SetPathValue("id", "ghost-id")
@@ -774,8 +857,8 @@ func TestVerifyDomain_NotFound(t *testing.T) {
 
 func TestVerifyDomain_WrongUser(t *testing.T) {
 	h, db := newTestProfileHandlers(t)
-	ownerID := createTestUser(t, db, "vdowner", "vdowner@example.com")
-	otherID := createTestUser(t, db, "vdother", "vdother@example.com")
+	ownerID := createTestUser(t, db, "vdowner", "vdowner@cassocial.invalid")
+	otherID := createTestUser(t, db, "vdother", "vdother@cassocial.invalid")
 	profileID := createTestProfile(t, h, ownerID, "vdownedslug")
 
 	req := httptest.NewRequest(http.MethodPost, "/api/profiles/"+profileID+"/verify-domain", nil)
@@ -791,15 +874,24 @@ func TestVerifyDomain_WrongUser(t *testing.T) {
 
 func TestVerifyDomain_Valid(t *testing.T) {
 	h, db := newTestProfileHandlers(t)
-	userID := createTestUser(t, db, "vdvalid", "vdvalid@example.com")
+	originalTXT := lookupCustomDomainTXT
+	verificationRecord := ""
+	lookupCustomDomainTXT = func(name string) ([]string, error) {
+		if name != "_verify.example.com" {
+			t.Errorf("TXT lookup name = %q, want %q", name, "_verify.example.com")
+		}
+		return []string{verificationRecord}, nil
+	}
+	t.Cleanup(func() { lookupCustomDomainTXT = originalTXT })
+	userID := createTestUser(t, db, "vdvalid", "vdvalid@cassocial.invalid")
 	profileID := createTestProfile(t, h, userID, "vdvalidslug")
 
-	// Set a real public domain so DNS resolution succeeds.
-	// TXT record will not be present, so the response is 200 verified=false.
+	// Stub public DNS resolution so the SSRF check is deterministic and offline.
 	_, err := db.ExecR("UPDATE profiles SET custom_domain = ? WHERE id = ?", "example.com", profileID)
 	if err != nil {
 		t.Fatalf("set custom_domain: %v", err)
 	}
+	verificationRecord = "cassocial-verify=" + profileID
 
 	req := httptest.NewRequest(http.MethodPost, "/api/profiles/"+profileID+"/verify-domain", nil)
 	req.SetPathValue("id", profileID)
@@ -831,7 +923,7 @@ func TestGetProfile_NoAuth(t *testing.T) {
 
 func TestGetProfile_NoProfileID(t *testing.T) {
 	h, db := newTestProfileHandlers(t)
-	userID := createTestUser(t, db, "getnoid", "getnoid@example.com")
+	userID := createTestUser(t, db, "getnoid", "getnoid@cassocial.invalid")
 
 	req := httptest.NewRequest(http.MethodGet, "/api/profiles/", nil)
 	// No SetPathValue → empty path value.
@@ -850,10 +942,12 @@ func TestGetProfile_NoProfileID(t *testing.T) {
 
 func TestCreateProfile_MaxProfilesDefault(t *testing.T) {
 	h, db := newTestProfileHandlers(t)
-	userID := createTestUser(t, db, "defmaxuser", "defmax@example.com")
+	userID := createTestUser(t, db, "defmaxuser", "defmax@cassocial.invalid")
 
 	// Remove max_profiles_per_user so the handler falls back to the default of 5.
-	db.Exec("DELETE FROM settings WHERE key = 'max_profiles_per_user'")
+	if _, err := db.Exec("DELETE FROM settings WHERE key = 'max_profiles_per_user'"); err != nil {
+		t.Fatalf("delete profile limit: %v", err)
+	}
 
 	// Creating one profile should still succeed with the default limit of 5.
 	body := map[string]interface{}{"slug": "defmaxslug", "display_name": "Default"}
@@ -869,16 +963,35 @@ func TestCreateProfile_MaxProfilesDefault(t *testing.T) {
 	}
 }
 
+func TestCreateProfile_DatabaseReadError(t *testing.T) {
+	h := NewProfileHandlers(newClosedDB(t))
+	body := map[string]interface{}{"slug": "readerrorprofile", "display_name": "Read Error"}
+	data, err := json.Marshal(body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	request := httptest.NewRequest(http.MethodPost, "/api/profiles", bytes.NewReader(data))
+	request.Header.Set("Content-Type", "application/json")
+	request = withUserID(request, "read-error-user")
+	response := httptest.NewRecorder()
+	h.CreateProfile(response, request)
+	if response.Code != http.StatusInternalServerError {
+		t.Fatalf("CreateProfile with closed DB returned %d, want %d; body: %s", response.Code, http.StatusInternalServerError, response.Body.String())
+	}
+}
+
 // ---------------------------------------------------------------------------
 // DuplicateProfile – max_profiles default (when setting row missing)
 // ---------------------------------------------------------------------------
 
 func TestDuplicateProfile_MaxProfilesDefault(t *testing.T) {
 	h, db := newTestProfileHandlers(t)
-	userID := createTestUser(t, db, "dupdefmax", "dupdefmax@example.com")
+	userID := createTestUser(t, db, "dupdefmax", "dupdefmax@cassocial.invalid")
 
 	// Remove the setting so the handler uses the coded default of 5.
-	db.Exec("DELETE FROM settings WHERE key = 'max_profiles_per_user'")
+	if _, err := db.Exec("DELETE FROM settings WHERE key = 'max_profiles_per_user'"); err != nil {
+		t.Fatalf("delete profile limit: %v", err)
+	}
 
 	profileID := createTestProfile(t, h, userID, "dupdefmaxslug")
 
@@ -900,10 +1013,10 @@ func TestDuplicateProfile_MaxProfilesDefault(t *testing.T) {
 
 func TestListProfiles_DBError(t *testing.T) {
 	h, db := newTestProfileHandlers(t)
-	userID := createTestUser(t, db, "listerr", "listerr@example.com")
+	userID := createTestUser(t, db, "listerr", "listerr@cassocial.invalid")
 
 	// Close the DB to force a query error.
-	db.Close()
+	_ = db.Close()
 
 	req := httptest.NewRequest(http.MethodGet, "/api/profiles", nil)
 	req = withUserID(req, userID)
@@ -921,12 +1034,14 @@ func TestListProfiles_DBError(t *testing.T) {
 
 func TestUpdateProfile_DBError(t *testing.T) {
 	h, db := newTestProfileHandlers(t)
-	userID := createTestUser(t, db, "upddberr", "upddberr@example.com")
+	userID := createTestUser(t, db, "upddberr", "upddberr@cassocial.invalid")
 	profileID := createTestProfile(t, h, userID, "upddberrslug")
 
 	// Install a BEFORE UPDATE trigger that always raises an error.
-	db.Exec(`CREATE TRIGGER block_profile_update BEFORE UPDATE ON profiles
-		BEGIN SELECT RAISE(ABORT,'update blocked by test trigger'); END`)
+	if _, err := db.Exec(`CREATE TRIGGER block_profile_update BEFORE UPDATE ON profiles
+		BEGIN SELECT RAISE(ABORT,'update blocked by test trigger'); END`); err != nil {
+		t.Fatalf("create test trigger: %v", err)
+	}
 
 	data, _ := json.Marshal(map[string]interface{}{"display_name": "New Name"})
 	req := httptest.NewRequest(http.MethodPut, "/api/profiles/"+profileID, bytes.NewReader(data))
@@ -947,12 +1062,14 @@ func TestUpdateProfile_DBError(t *testing.T) {
 
 func TestDeleteProfile_DBError(t *testing.T) {
 	h, db := newTestProfileHandlers(t)
-	userID := createTestUser(t, db, "deldberr", "deldberr@example.com")
+	userID := createTestUser(t, db, "deldberr", "deldberr@cassocial.invalid")
 	profileID := createTestProfile(t, h, userID, "deldberrslug")
 
 	// Install a BEFORE DELETE trigger that always raises an error.
-	db.Exec(`CREATE TRIGGER block_profile_delete BEFORE DELETE ON profiles
-		BEGIN SELECT RAISE(ABORT,'delete blocked by test trigger'); END`)
+	if _, err := db.Exec(`CREATE TRIGGER block_profile_delete BEFORE DELETE ON profiles
+		BEGIN SELECT RAISE(ABORT,'delete blocked by test trigger'); END`); err != nil {
+		t.Fatalf("create test trigger: %v", err)
+	}
 
 	req := httptest.NewRequest(http.MethodDelete, "/api/profiles/"+profileID, nil)
 	req.SetPathValue("id", profileID)
@@ -971,14 +1088,16 @@ func TestDeleteProfile_DBError(t *testing.T) {
 
 func TestDuplicateProfile_DBError(t *testing.T) {
 	h, db := newTestProfileHandlers(t)
-	userID := createTestUser(t, db, "dupdberr", "dupdberr@example.com")
+	userID := createTestUser(t, db, "dupdberr", "dupdberr@cassocial.invalid")
 	profileID := createTestProfile(t, h, userID, "dupdberrslug")
 
 	// Install a BEFORE INSERT trigger that always raises an error.
 	// We first need to remove the trigger after the initial profile is created.
 	// The createTestProfile helper already ran its INSERT so we add it now.
-	db.Exec(`CREATE TRIGGER block_profile_insert BEFORE INSERT ON profiles
-		BEGIN SELECT RAISE(ABORT,'insert blocked by test trigger'); END`)
+	if _, err := db.Exec(`CREATE TRIGGER block_profile_insert BEFORE INSERT ON profiles
+		BEGIN SELECT RAISE(ABORT,'insert blocked by test trigger'); END`); err != nil {
+		t.Fatalf("create test trigger: %v", err)
+	}
 
 	req := httptest.NewRequest(http.MethodPost, "/api/profiles/"+profileID+"/duplicate", nil)
 	req.SetPathValue("id", profileID)
@@ -997,11 +1116,13 @@ func TestDuplicateProfile_DBError(t *testing.T) {
 
 func TestCreateProfile_DBError(t *testing.T) {
 	h, db := newTestProfileHandlers(t)
-	userID := createTestUser(t, db, "createdbuser", "createdb@example.com")
+	userID := createTestUser(t, db, "createdbuser", "createdb@cassocial.invalid")
 
 	// Install a BEFORE INSERT trigger that always raises an error.
-	db.Exec(`CREATE TRIGGER block_new_profile_insert BEFORE INSERT ON profiles
-		BEGIN SELECT RAISE(ABORT,'insert blocked by test trigger'); END`)
+	if _, err := db.Exec(`CREATE TRIGGER block_new_profile_insert BEFORE INSERT ON profiles
+		BEGIN SELECT RAISE(ABORT,'insert blocked by test trigger'); END`); err != nil {
+		t.Fatalf("create test trigger: %v", err)
+	}
 
 	body := map[string]interface{}{"slug": "dbfailslug", "display_name": "DB Fail"}
 	data, _ := json.Marshal(body)

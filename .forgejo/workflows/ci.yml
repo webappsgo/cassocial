@@ -2,9 +2,17 @@ name: CI
 
 on:
   push:
-    branches: [main, master]
+    branches: [main]
+    paths-ignore:
+      - '**.md'
+      - 'docs/**'
+      - '.claude/**'
   pull_request:
-    branches: [main, master]
+    branches: [main]
+    paths-ignore:
+      - '**.md'
+      - 'docs/**'
+      - '.claude/**'
   schedule:
     - cron: '0 6 * * 1'
   workflow_dispatch:
@@ -25,13 +33,6 @@ jobs:
       options: "--user 0:0"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
-        with:
-          path: |
-            /usr/local/share/go/pkg/mod
-            /usr/local/share/go/cache
-          key: go-${{ runner.os }}-${{ hashFiles('**/go.sum') }}
-          restore-keys: go-${{ runner.os }}-
       - run: go vet ./...
       - run: staticcheck ./...
 
@@ -42,28 +43,31 @@ jobs:
       image: casjaysdev/go:latest
       options: "--user 0:0"
     env:
+      TMPDIR: /root/.local/tmp
+      PROJECT_ORG: webappsgo
+      INTERNAL_NAME: cassocial
+      PROJECT_TMP_DIR: /root/.local/tmp/webappsgo/cassocial
+      GOMODCACHE: /root/.local/tmp/webappsgo/cassocial/go/mod
+      GOCACHE: /root/.local/tmp/webappsgo/cassocial/go/build
       CGO_ENABLED: "0"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
-        with:
-          path: |
-            /usr/local/share/go/pkg/mod
-            /usr/local/share/go/cache
-          key: go-${{ runner.os }}-${{ hashFiles('**/go.sum') }}
-          restore-keys: go-${{ runner.os }}-
       - name: Run tests with coverage
         run: |
-          mkdir -p "/tmp/${{ forgejo.repository_owner }}"
-          COVDIR=$(mktemp -d "/tmp/${{ forgejo.repository_owner }}/$(basename "${{ forgejo.repository }}")-XXXXXX")
-          echo "COVDIR=$COVDIR" >> "$FORGEJO_ENV"
-          go test -cover -coverprofile="$COVDIR/coverage.out" ./...
-      - name: Enforce coverage threshold
-        run: |
-          THRESHOLD=60
-          PCT=$(go tool cover -func="$COVDIR/coverage.out" | awk '/^total:/ {gsub("%","",$3); print int($3)}')
-          if [ "$PCT" -lt "$THRESHOLD" ]; then
-            echo "::error::coverage $PCT% < threshold $THRESHOLD%"
+          mkdir -p "$GOMODCACHE" "$GOCACHE" "$PROJECT_TMP_DIR/runs"
+          RUN_DIR=$(mktemp -d "$PROJECT_TMP_DIR/runs/${INTERNAL_NAME}-XXXXXX")
+          trap 'rm -r -- "$RUN_DIR"' EXIT
+          mkdir -p "$RUN_DIR/generated-api" "$RUN_DIR/data"
+          go run ./src/cmd/graphql-schema "$RUN_DIR/generated-api/schema.graphql"
+          cmp src/graphql/schema.graphql "$RUN_DIR/generated-api/schema.graphql"
+          go run ./src/cmd/openapi-schema "$RUN_DIR/generated-api/openapi.json"
+          cmp src/swagger/openapi.json "$RUN_DIR/generated-api/openapi.json"
+          COVDIR="$RUN_DIR"
+          TMPDIR="$COVDIR" go test -cover ./... -timeout=30m -args -test.gocoverdir="$COVDIR/data"
+          go tool covdata textfmt -i="$COVDIR/data" -o="$COVDIR/coverage.out"
+          PCT=$(go tool cover -func="$COVDIR/coverage.out" | awk '/^total:/ {gsub("%", "", $3); print int($3)}')
+          if [ "$PCT" -lt 60 ]; then
+            echo "::error::coverage $PCT% < threshold 60%"
             exit 1
           fi
 
@@ -78,35 +82,7 @@ jobs:
       CGO_ENABLED: "0"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
-        with:
-          path: |
-            /usr/local/share/go/pkg/mod
-            /usr/local/share/go/cache
-          key: go-${{ runner.os }}-${{ hashFiles('**/go.sum') }}
-          restore-keys: go-${{ runner.os }}-
-      - name: Build all supported server and client platforms
-        run: |
-          mkdir -p binaries
-          VERSION=$(git rev-parse --short=7 HEAD)
-          COMMIT_ID=$(git rev-parse --short=7 HEAD)
-          BUILD_EPOCH=$(date -u +%s)
-          BUILD_DATE=$(date -u -d "@$BUILD_EPOCH" +"%Y-%m-%dT%H:%M:%SZ")
-          if [ -f site.txt ]; then OFFICIAL_SITE=$(cat site.txt); else OFFICIAL_SITE=""; fi
-          LDFLAGS="-s -w -X main.Version=$VERSION -X main.CommitID=$COMMIT_ID -X main.BuildEpoch=$BUILD_EPOCH -X main.OfficialSite=$OFFICIAL_SITE"
-          for platform in linux/amd64 linux/arm64 darwin/amd64 darwin/arm64 windows/amd64 windows/arm64 freebsd/amd64 freebsd/arm64; do
-            GOOS=${platform%/*}
-            GOARCH=${platform#*/}
-            ext=""
-            if [ "$GOOS" = windows ]; then ext=.exe; fi
-            CGO_ENABLED=0 GOOS="$GOOS" GOARCH="$GOARCH" go build -buildvcs=false -trimpath -ldflags "$LDFLAGS" -o "binaries/cassocial-${GOOS}-${GOARCH}${ext}" ./src
-            CGO_ENABLED=0 GOOS="$GOOS" GOARCH="$GOARCH" go build -buildvcs=false -trimpath -ldflags "$LDFLAGS" -o "binaries/cassocial-cli-${GOOS}-${GOARCH}${ext}" ./src/client
-          done
-      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a  # v7.0.1
-        with:
-          name: all-platform-binaries
-          path: binaries/
-          retention-days: 7
+      - run: mkdir -p "$GOMODCACHE" "$GOCACHE" && go build -buildvcs=false ./...
 
   vuln-scan:
     runs-on: ubuntu-26.04
@@ -115,13 +91,6 @@ jobs:
       options: "--user 0:0"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
-        with:
-          path: |
-            /usr/local/share/go/pkg/mod
-            /usr/local/share/go/cache
-          key: go-${{ runner.os }}-${{ hashFiles('**/go.sum') }}
-          restore-keys: go-${{ runner.os }}-
       - run: govulncheck ./...
 
   license-scan:
@@ -131,13 +100,6 @@ jobs:
       options: "--user 0:0"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
-        with:
-          path: |
-            /usr/local/share/go/pkg/mod
-            /usr/local/share/go/cache
-          key: go-${{ runner.os }}-${{ hashFiles('**/go.sum') }}
-          restore-keys: go-${{ runner.os }}-
       - name: Check dependency licenses
         run: |
           set -e
@@ -157,7 +119,7 @@ jobs:
       - name: Verify action pinning and forbidden triggers
         run: |
           fail=0
-          for f in .forgejo/workflows/*.yml; do
+          for f in .github/workflows/*.yml .gitea/workflows/*.yml .forgejo/workflows/*.yml; do
             while IFS= read -r line; do
               case "$line" in
                 *uses:*)
@@ -203,11 +165,13 @@ jobs:
           push: false
           provenance: false
           tags: cassocial:ci-scan
+      - name: Check image runtime and Tor health
+        run: tests/image.sh cassocial:ci-scan
       - name: Scan image
         run: |
-          docker run --rm \
+          docker run --rm --name "cassocial-trivy-$(tr -dc 'a-z0-9' </dev/urandom | head -c8)" \
             -v /var/run/docker.sock:/var/run/docker.sock \
-            aquasec/trivy:0.70.0 image \
+            aquasec/trivy@sha256:be1190afcb28352bfddc4ddeb71470835d16462af68d310f9f4bca710961a41e image \
             --exit-code 1 --severity CRITICAL,HIGH cassocial:ci-scan
 
   secret-scan:

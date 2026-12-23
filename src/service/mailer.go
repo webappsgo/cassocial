@@ -4,8 +4,9 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"time"
 
-	models "github.com/casapps/cassocial/src/server/model"
+	models "github.com/webappsgo/cassocial/src/server/model"
 )
 
 var (
@@ -55,6 +56,15 @@ func (m *Mailer) IsEnabled() bool {
 	return m.enabled && m.client != nil
 }
 
+// SendPlain delivers a plain-text message with an explicit Reply-To address.
+// It never retries; public report delivery must not cause duplicate reports.
+func (m *Mailer) SendPlain(to, replyTo, subject, body string) error {
+	if !m.IsEnabled() {
+		return errors.New("SMTP is disabled")
+	}
+	return m.client.SendPlain(to, replyTo, subject, body)
+}
+
 // SendWelcome sends a welcome email to a new user
 func (m *Mailer) SendWelcome(to, username, verificationURL string) error {
 	if !m.IsEnabled() {
@@ -75,6 +85,11 @@ func (m *Mailer) SendWelcome(to, username, verificationURL string) error {
 
 // SendPasswordReset sends a password reset email
 func (m *Mailer) SendPasswordReset(to, username, resetURL string) error {
+	return m.SendPasswordResetWithTTL(to, username, resetURL, time.Hour)
+}
+
+// SendPasswordResetWithTTL sends a reset message with its configured lifetime.
+func (m *Mailer) SendPasswordResetWithTTL(to, username, resetURL string, ttl time.Duration) error {
 	if !m.IsEnabled() {
 		return nil
 	}
@@ -85,9 +100,39 @@ func (m *Mailer) SendPasswordReset(to, username, resetURL string) error {
 
 	// Prepare template data
 	data := NewTemplateData(m.siteName, m.siteURL, username)
-	tmpl := PasswordResetEmail(data, resetURL)
+	tmpl := PasswordResetEmailWithTTL(data, resetURL, ttl)
 
 	// Send email with retry (high priority)
+	return m.client.SendWithRetry([]string{to}, tmpl.Subject, tmpl.HTMLBody, true, 3)
+}
+
+// SendUsernameReminder sends the username reminder to a verified account address.
+func (m *Mailer) SendUsernameReminder(to, username, language, customBody string) error {
+	if !m.IsEnabled() {
+		return nil
+	}
+	if to == "" {
+		return ErrRecipientRequired
+	}
+	tmpl := UsernameReminderEmail(NewTemplateData(m.siteName, m.siteURL, username), language, customBody)
+	return m.client.SendWithRetry([]string{to}, tmpl.Subject, tmpl.HTMLBody, true, 3)
+}
+
+// SendAdminPasswordReset sends the privacy-preserving admin-initiated reset email.
+func (m *Mailer) SendAdminPasswordReset(to, username, resetURL string) error {
+	return m.SendAdminPasswordResetWithTTL(to, username, resetURL, time.Hour)
+}
+
+// SendAdminPasswordResetWithTTL sends an admin reset with the configured lifetime.
+func (m *Mailer) SendAdminPasswordResetWithTTL(to, username, resetURL string, ttl time.Duration) error {
+	if !m.IsEnabled() {
+		return nil
+	}
+	if to == "" {
+		return ErrRecipientRequired
+	}
+	data := NewTemplateData(m.siteName, m.siteURL, username)
+	tmpl := PasswordResetAdminEmailWithTTL(data, resetURL, ttl)
 	return m.client.SendWithRetry([]string{to}, tmpl.Subject, tmpl.HTMLBody, true, 3)
 }
 

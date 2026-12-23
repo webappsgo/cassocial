@@ -1,25 +1,59 @@
-name: cassocial-test
+name: ${TEST_RUN_NAME:?set by the test script}
+
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "5m"
+    max-file: "1"
 
 services:
   cassocial:
-    image: ghcr.io/casapps/cassocial:latest
-    container_name: cassocial-test
+    image: ghcr.io/webappsgo/cassocial:devel
+    container_name: ${TEST_RUN_NAME:?}-app
+    hostname: cassocial
     restart: "no"
+    pull_policy: always
+    logging: *default-logging
     environment:
-      - MODE=development
-      - DEBUG=true
-      - TZ=America/New_York
-    ports:
-      - "64581:80"
+      DEBUG: true
+      MODE: development
+      PORT: 80
+      TZ: ${TZ:-America/New_York}
+      CACHE_URL: valkey://cassocial-cache:6379
     volumes:
-      # TEMP DIR WORKFLOW: ./rootfs/ resolves to $TEMP_DIR/rootfs/
-      # NEVER run from project directory - always use temp dir workflow
-      - ./rootfs/config:/config
-      - ./rootfs/data:/data
+      - ./volumes/config:/config
+      - ./volumes/data:/data
+    ports:
+      - "172.17.0.1:${TEST_HOST_PORT:?}:80"
+    healthcheck:
+      test: ["CMD", "/usr/local/bin/cassocial", "--status"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+      start_period: 90s
+    depends_on:
+      cassocial-cache:
+        condition: service_healthy
     networks:
-      - cassocial-test
+      - cassocial
+
+  cassocial-cache:
+    image: valkey/valkey:alpine
+    container_name: ${TEST_RUN_NAME:?}-cache
+    restart: "no"
+    logging: *default-logging
+    tmpfs:
+      - /data
+    healthcheck:
+      test: ["CMD-SHELL", "valkey-cli ping || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
+    networks:
+      - cassocial
 
 networks:
-  cassocial-test:
-    name: cassocial-test
+  cassocial:
+    name: ${TEST_RUN_NAME:?}
     external: false

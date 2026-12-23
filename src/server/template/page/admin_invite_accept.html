@@ -1,0 +1,18 @@
+{{template "base" .}}
+
+{{define "content"}}
+<section class="auth-card" aria-labelledby="admin-invite-title">
+  <h1 id="admin-invite-title">{{t "auth.admin_invite.title"}}</h1>
+  <p>{{t "auth.admin_invite.description"}}</p>
+  {{if .FlashError}}<div class="alert alert-error" role="alert">{{t "auth.admin_invite.invalid"}}</div>{{end}}
+  <form method="post" action="{{.AuthBase}}/invite/server/{{.InviteCode}}">
+    <label for="admin-invite-username">{{t "auth.username"}}</label>
+    <input class="input" id="admin-invite-username" name="username" minlength="3" maxlength="30" autocomplete="username" required>
+    <label for="admin-invite-email">{{t "auth.email"}}</label>
+    <input class="input" id="admin-invite-email" name="email" type="email" autocomplete="email" required>
+    <label for="admin-invite-password">{{t "auth.password"}}</label>
+    <input class="input" id="admin-invite-password" name="password" type="password" autocomplete="new-password" required>
+    <button class="btn btn-primary" type="submit">{{t "auth.admin_invite.accept"}}</button>
+  </form>
+</section>
+{{end}}

@@ -2,6 +2,7 @@ package path
 
 import (
 	"os"
+	"path/filepath"
 	"runtime"
 	"strings"
 	"testing"
@@ -28,7 +29,7 @@ func TestResolve_AllFieldsNonEmpty(t *testing.T) {
 		"Database": p.Database,
 	}
 	for name, val := range fields {
-		if val == "" {
+		if val == "" && (name != "PID" || (runtime.GOOS != "windows" && !IsContainer())) {
 			t.Errorf("Resolve().%s is empty, want non-empty path", name)
 		}
 	}
@@ -94,6 +95,12 @@ func TestGetBackupDir(t *testing.T) {
 
 func TestGetPIDFile(t *testing.T) {
 	f := GetPIDFile()
+	if runtime.GOOS == "windows" || IsContainer() {
+		if f != "" {
+			t.Errorf("GetPIDFile() = %q, want empty because Windows uses SCM", f)
+		}
+		return
+	}
 	if f == "" {
 		t.Error("GetPIDFile() returned empty string")
 	}
@@ -137,6 +144,10 @@ func TestLinuxPaths_Root(t *testing.T) {
 	if !strings.HasSuffix(p.PID, ".pid") {
 		t.Errorf("linuxPaths(root).PID = %q, want .pid suffix", p.PID)
 	}
+	want := filepath.Join("/var/run", projectOrg, projectName, projectName+".pid")
+	if p.PID != want {
+		t.Errorf("linuxPaths(root).PID = %q, want %q", p.PID, want)
+	}
 }
 
 func TestLinuxPaths_User(t *testing.T) {
@@ -166,6 +177,29 @@ func TestIsRunningInDocker(t *testing.T) {
 	_ = isRunningInDocker()
 }
 
+func TestSystemdContainerUsesHostPaths(t *testing.T) {
+	originalStat := statFn
+	originalGOOS := getGOOS
+	originalEUID := getEUID
+	statFn = func(path string) (os.FileInfo, error) {
+		if path == "/run/systemd/system" {
+			return nil, nil
+		}
+		return nil, os.ErrNotExist
+	}
+	getGOOS = func() string { return "linux" }
+	getEUID = func() int { return 0 }
+	t.Cleanup(func() {
+		statFn = originalStat
+		getGOOS = originalGOOS
+		getEUID = originalEUID
+	})
+	paths := Resolve()
+	if paths.Config != "/etc/casapps/cassocial" || paths.Data != "/var/lib/casapps/cassocial" {
+		t.Fatalf("systemd container paths = config %q, data %q; want Linux host paths", paths.Config, paths.Data)
+	}
+}
+
 func TestIsPrivileged(t *testing.T) {
 	// Just ensure the function runs without panic.
 	_ = isPrivileged()
@@ -183,6 +217,10 @@ func TestDarwinPaths_Root(t *testing.T) {
 	}
 	if p.PID == "" {
 		t.Error("darwinPaths(true).PID is empty")
+	}
+	want := filepath.Join("/var/run", projectOrg, projectName, projectName+".pid")
+	if p.PID != want {
+		t.Errorf("darwinPaths(true).PID = %q, want %q", p.PID, want)
 	}
 	if !strings.Contains(p.Config, "cassocial") && !strings.Contains(p.Config, "casapps") {
 		t.Errorf("darwinPaths(true).Config = %q, want path containing project/org name", p.Config)
@@ -238,6 +276,10 @@ func TestBSDPaths_Root(t *testing.T) {
 	if !strings.HasSuffix(p.PID, ".pid") {
 		t.Errorf("bsdPaths(true).PID = %q, want .pid suffix", p.PID)
 	}
+	want := filepath.Join("/var/run", projectOrg, projectName, projectName+".pid")
+	if p.PID != want {
+		t.Errorf("bsdPaths(true).PID = %q, want %q", p.PID, want)
+	}
 }
 
 func TestBSDPaths_User(t *testing.T) {
@@ -285,8 +327,8 @@ func TestWindowsPaths_Root_DefaultProgramData(t *testing.T) {
 	if !strings.Contains(p.Config, "cassocial") && !strings.Contains(p.Config, "casapps") {
 		t.Errorf("windowsPaths(true).Config = %q, want path containing project/org name", p.Config)
 	}
-	if !strings.HasSuffix(p.PID, ".pid") {
-		t.Errorf("windowsPaths(true).PID = %q, want .pid suffix", p.PID)
+	if p.PID != "" {
+		t.Errorf("windowsPaths(true).PID = %q, want empty because Windows uses SCM", p.PID)
 	}
 }
 
@@ -423,7 +465,7 @@ func TestResolve_BothPrivilegeLevels(t *testing.T) {
 		if p == nil {
 			t.Fatalf("OS-specific paths(isRoot=%v) returned nil", isRoot)
 		}
-		if p.Config == "" || p.Data == "" || p.PID == "" {
+		if p.Config == "" || p.Data == "" || (runtime.GOOS != "windows" && p.PID == "") {
 			t.Errorf("OS-specific paths(isRoot=%v) has empty required fields", isRoot)
 		}
 	}
@@ -508,7 +550,7 @@ func TestWindowsPaths_AllFieldsNonEmpty(t *testing.T) {
 			"Database": p.Database,
 		}
 		for name, val := range fields {
-			if val == "" {
+			if val == "" && name != "PID" {
 				t.Errorf("windowsPaths(%v).%s is empty", isRoot, name)
 			}
 		}
@@ -617,11 +659,10 @@ func TestResolve_DefaultGOOS(t *testing.T) {
 // isPrivileged — Windows branch
 // ---------------------------------------------------------------------------
 
-func TestIsPrivileged_Windows_AlwaysFalse(t *testing.T) {
+func TestIsPrivileged_Windows(t *testing.T) {
 	withGOOS(t, "windows")
-	got := isPrivileged()
-	if got {
-		t.Error("isPrivileged() on windows should always return false")
+	if got, want := isPrivileged(), windowsIsElevated(); got != want {
+		t.Errorf("isPrivileged() on windows = %t, want token elevation %t", got, want)
 	}
 }
 

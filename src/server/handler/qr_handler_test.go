@@ -16,6 +16,30 @@ func TestNewQRHandler(t *testing.T) {
 	}
 }
 
+func TestProfilePublicURLUsesValidatedCurrentOrigin(t *testing.T) {
+	t.Setenv("DOMAIN", "public.example.com")
+	request := httptest.NewRequest(http.MethodGet, "http://public.example.com/", nil)
+	if got, want := profilePublicURL(nil, request, "/social", "myprofile", "", false), "http://public.example.com/social/myprofile"; got != want {
+		t.Fatalf("profilePublicURL() = %q, want %q", got, want)
+	}
+}
+
+func TestProfilePublicURLUsesVerifiedCustomDomain(t *testing.T) {
+	request := httptest.NewRequest(http.MethodGet, "http://public.example.com/", nil)
+	if got, want := profilePublicURL(nil, request, "", "myprofile", "profile.example.net", true), "https://profile.example.net"; got != want {
+		t.Fatalf("profilePublicURL() = %q, want %q", got, want)
+	}
+}
+
+func TestProfilePublicURLIsEmptyWithoutSafeOrigin(t *testing.T) {
+	t.Setenv("DOMAIN", "")
+	request := httptest.NewRequest(http.MethodGet, "http://public.example.com/", nil)
+	request.Host = "localhost:8080"
+	if got := profilePublicURL(nil, request, "", "myprofile", "", false); got != "" {
+		t.Fatalf("profilePublicURL() = %q, want empty", got)
+	}
+}
+
 // TestHandleGenerateQR covers: missing URL, invalid format, size clamping, each valid format.
 func TestHandleGenerateQR(t *testing.T) {
 	h := NewQRHandler()
@@ -30,7 +54,7 @@ func TestHandleGenerateQR(t *testing.T) {
 	})
 
 	t.Run("invalid format returns 400", func(t *testing.T) {
-		req := httptest.NewRequest(http.MethodGet, "/api/qr/generate?url=https://example.com&format=gif", nil)
+		req := httptest.NewRequest(http.MethodGet, "/api/qr/generate?url=https://cassocial.invalid&format=gif", nil)
 		rr := httptest.NewRecorder()
 		h.HandleGenerateQR(rr, req)
 		if rr.Code != http.StatusBadRequest {
@@ -39,7 +63,7 @@ func TestHandleGenerateQR(t *testing.T) {
 	})
 
 	t.Run("png format returns PNG image", func(t *testing.T) {
-		req := httptest.NewRequest(http.MethodGet, "/api/qr/generate?url=https://example.com&format=png", nil)
+		req := httptest.NewRequest(http.MethodGet, "/api/qr/generate?url=https://cassocial.invalid&format=png", nil)
 		rr := httptest.NewRecorder()
 		h.HandleGenerateQR(rr, req)
 		if rr.Code != http.StatusOK {
@@ -54,7 +78,7 @@ func TestHandleGenerateQR(t *testing.T) {
 	})
 
 	t.Run("default format is png", func(t *testing.T) {
-		req := httptest.NewRequest(http.MethodGet, "/api/qr/generate?url=https://example.com", nil)
+		req := httptest.NewRequest(http.MethodGet, "/api/qr/generate?url=https://cassocial.invalid", nil)
 		rr := httptest.NewRecorder()
 		h.HandleGenerateQR(rr, req)
 		if rr.Code != http.StatusOK {
@@ -66,7 +90,7 @@ func TestHandleGenerateQR(t *testing.T) {
 	})
 
 	t.Run("base64 format returns JSON data URL", func(t *testing.T) {
-		req := httptest.NewRequest(http.MethodGet, "/api/qr/generate?url=https://example.com&format=base64", nil)
+		req := httptest.NewRequest(http.MethodGet, "/api/qr/generate?url=https://cassocial.invalid&format=base64", nil)
 		rr := httptest.NewRecorder()
 		h.HandleGenerateQR(rr, req)
 		if rr.Code != http.StatusOK {
@@ -82,7 +106,7 @@ func TestHandleGenerateQR(t *testing.T) {
 	})
 
 	t.Run("svg format returns 200 with image/svg+xml", func(t *testing.T) {
-		req := httptest.NewRequest(http.MethodGet, "/api/qr/generate?url=https://example.com&format=svg", nil)
+		req := httptest.NewRequest(http.MethodGet, "/api/qr/generate?url=https://cassocial.invalid&format=svg", nil)
 		rr := httptest.NewRecorder()
 		h.HandleGenerateQR(rr, req)
 		if rr.Code != http.StatusOK {
@@ -94,7 +118,7 @@ func TestHandleGenerateQR(t *testing.T) {
 	})
 
 	t.Run("custom valid size is accepted", func(t *testing.T) {
-		req := httptest.NewRequest(http.MethodGet, "/api/qr/generate?url=https://example.com&size=512&format=png", nil)
+		req := httptest.NewRequest(http.MethodGet, "/api/qr/generate?url=https://cassocial.invalid&size=512&format=png", nil)
 		rr := httptest.NewRecorder()
 		h.HandleGenerateQR(rr, req)
 		if rr.Code != http.StatusOK {
@@ -104,7 +128,7 @@ func TestHandleGenerateQR(t *testing.T) {
 
 	t.Run("size above 1024 falls back to 256", func(t *testing.T) {
 		// size > 1024 is rejected; the handler falls back to 256; still generates OK
-		req := httptest.NewRequest(http.MethodGet, "/api/qr/generate?url=https://example.com&size=9999&format=png", nil)
+		req := httptest.NewRequest(http.MethodGet, "/api/qr/generate?url=https://cassocial.invalid&size=9999&format=png", nil)
 		rr := httptest.NewRecorder()
 		h.HandleGenerateQR(rr, req)
 		if rr.Code != http.StatusOK {
@@ -113,7 +137,7 @@ func TestHandleGenerateQR(t *testing.T) {
 	})
 
 	t.Run("size zero falls back to 256", func(t *testing.T) {
-		req := httptest.NewRequest(http.MethodGet, "/api/qr/generate?url=https://example.com&size=0&format=png", nil)
+		req := httptest.NewRequest(http.MethodGet, "/api/qr/generate?url=https://cassocial.invalid&size=0&format=png", nil)
 		rr := httptest.NewRecorder()
 		h.HandleGenerateQR(rr, req)
 		if rr.Code != http.StatusOK {
@@ -122,7 +146,7 @@ func TestHandleGenerateQR(t *testing.T) {
 	})
 
 	t.Run("non-numeric size falls back to 256", func(t *testing.T) {
-		req := httptest.NewRequest(http.MethodGet, "/api/qr/generate?url=https://example.com&size=big&format=png", nil)
+		req := httptest.NewRequest(http.MethodGet, "/api/qr/generate?url=https://cassocial.invalid&size=big&format=png", nil)
 		rr := httptest.NewRecorder()
 		h.HandleGenerateQR(rr, req)
 		if rr.Code != http.StatusOK {
@@ -145,6 +169,7 @@ func TestHandleProfileQR(t *testing.T) {
 	})
 
 	t.Run("valid slug generates PNG", func(t *testing.T) {
+		t.Setenv("DOMAIN", "cassocial.example.com")
 		req := httptest.NewRequest(http.MethodGet, "/api/qr/profile?slug=alice", nil)
 		req.Host = "cassocial.example.com"
 		rr := httptest.NewRecorder()
@@ -161,6 +186,7 @@ func TestHandleProfileQR(t *testing.T) {
 	})
 
 	t.Run("custom size accepted", func(t *testing.T) {
+		t.Setenv("DOMAIN", "cassocial.example.com")
 		req := httptest.NewRequest(http.MethodGet, "/api/qr/profile?slug=bob&size=128", nil)
 		req.Host = "cassocial.example.com"
 		rr := httptest.NewRecorder()
@@ -177,7 +203,7 @@ func TestGeneratePNG(t *testing.T) {
 
 	t.Run("short content generates valid PNG", func(t *testing.T) {
 		rr := httptest.NewRecorder()
-		h.generatePNG(rr, "https://example.com", 128)
+		h.generatePNG(rr, "https://cassocial.invalid", 128)
 		if rr.Code != http.StatusOK {
 			t.Errorf("got %d, want %d", rr.Code, http.StatusOK)
 		}
@@ -196,7 +222,7 @@ func TestGeneratePNG(t *testing.T) {
 func TestGenerateSVG(t *testing.T) {
 	h := NewQRHandler()
 	rr := httptest.NewRecorder()
-	h.generateSVG(rr, "https://example.com", 256)
+	h.generateSVG(rr, "https://cassocial.invalid", 256)
 	if rr.Code != http.StatusOK {
 		t.Errorf("got %d, want %d", rr.Code, http.StatusOK)
 	}
@@ -213,7 +239,7 @@ func TestGenerateSVG(t *testing.T) {
 func TestGenerateBase64(t *testing.T) {
 	h := NewQRHandler()
 	rr := httptest.NewRecorder()
-	h.generateBase64(rr, "https://example.com", 128)
+	h.generateBase64(rr, "https://cassocial.invalid", 128)
 	if rr.Code != http.StatusOK {
 		t.Errorf("got %d, want %d", rr.Code, http.StatusOK)
 	}

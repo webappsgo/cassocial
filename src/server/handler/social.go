@@ -5,9 +5,9 @@ import (
 	"fmt"
 	"net/http"
 
-	"github.com/casapps/cassocial/src/config"
-	"github.com/casapps/cassocial/src/server"
-	"github.com/casapps/cassocial/src/server/store"
+	"github.com/webappsgo/cassocial/src/config"
+	"github.com/webappsgo/cassocial/src/server"
+	"github.com/webappsgo/cassocial/src/server/store"
 )
 
 // SocialHandler handles social features (discovery, search, featured profiles)
@@ -37,10 +37,10 @@ func (h *SocialHandler) HandleProfileDirectory(w http.ResponseWriter, r *http.Re
 	profiles := []interface{}{}
 
 	h.renderJSON(w, http.StatusOK, map[string]interface{}{
-		"profiles":   profiles,
-		"total":      0,
-		"page":       page,
-		"per_page":   perPage,
+		"profiles":    profiles,
+		"total":       0,
+		"page":        page,
+		"per_page":    perPage,
 		"total_pages": 0,
 		"filters": map[string]string{
 			"tag":      tag,
@@ -162,7 +162,7 @@ func getIntParam(r *http.Request, name string, defaultValue int) int {
 func (h *SocialHandler) renderJSON(w http.ResponseWriter, status int, data interface{}) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
-	json.NewEncoder(w).Encode(data)
+	_ = json.NewEncoder(w).Encode(data)
 }
 
 // renderError renders an error response

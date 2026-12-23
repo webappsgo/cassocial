@@ -1,0 +1,55 @@
+{{define "content"}}
+<div class="container container-sm">
+  <header class="page-header"><h1 class="page-title">{{.MetaTitle}}</h1></header>
+  {{if .ErrorMessage}}<p role="alert">{{.ErrorMessage}}</p>{{end}}
+  {{if .SuccessMessage}}<p role="status">{{.SuccessMessage}}</p>{{end}}
+  <section class="section-card" aria-labelledby="account-email-heading">
+    <h2 id="account-email-heading">{{t "users.email.account_title"}}</h2>
+    <p><strong>{{.Settings.AccountEmail}}</strong>
+      {{if .Settings.AccountEmailVerified}}<span>{{t "users.email.verified"}}</span>{{else}}<span>{{t "users.email.unverified"}}</span>{{end}}
+    </p>
+    {{if .Settings.PendingAccountEmail}}<p role="status">{{t "users.email.pending"}} <strong class="break-anywhere">{{.Settings.PendingAccountEmail}}</strong></p>{{end}}
+    <p>{{t "users.email.account_usage"}}</p>
+    <form method="post" action="/users/settings/email/account">
+      <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+      <label for="account_email">{{t "users.email.new_address"}}</label>
+      <input class="input" id="account_email" name="email" type="email" autocomplete="email" maxlength="320" required>
+      <label for="account_email_password">{{t "users.email.current_password"}}</label>
+      <input class="input" id="account_email_password" name="current_password" type="password" autocomplete="current-password" required>
+      {{if .TwoFactor}}
+      <label for="account_email_totp">{{t "users.email.totp_code"}}</label>
+      <input class="input" id="account_email_totp" name="totp_code" inputmode="numeric" autocomplete="one-time-code" required>
+      {{end}}
+      <button class="btn" type="submit">{{t "users.email.change_account"}}</button>
+    </form>
+  </section>
+  <section class="section-card" aria-labelledby="notification-email-heading">
+    <h2 id="notification-email-heading">{{t "users.email.notification_title"}}</h2>
+    {{if .Settings.NotificationEmail.Valid}}
+      <p><strong class="break-anywhere">{{.Settings.NotificationEmail.String}}</strong>
+      {{if .Settings.NotificationEmailVerified}}<span>{{t "users.email.verified"}}</span>{{else}}<span>{{t "users.email.unverified"}}</span>{{end}}</p>
+    {{else}}
+      <p>{{t "users.email.using_account"}}</p>
+    {{end}}
+    {{if .Settings.PendingNotificationEmail}}<p role="status">{{t "users.email.pending"}} <strong class="break-anywhere">{{.Settings.PendingNotificationEmail}}</strong></p>{{end}}
+    <p>{{t "users.email.notification_usage"}}</p>
+    <form method="post" action="/users/settings/email/notification">
+      <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+      <label for="notification_email">{{t "users.email.new_address"}}</label>
+      <input class="input" id="notification_email" name="email" type="email" autocomplete="email" maxlength="320" required>
+      <label for="notification_email_password">{{t "users.email.current_password"}}</label>
+      <input class="input" id="notification_email_password" name="current_password" type="password" autocomplete="current-password" required>
+      <button class="btn" type="submit">{{t "users.email.change_notification"}}</button>
+    </form>
+    <form method="post" action="/users/settings/email/notification/remove">
+      <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+      <button class="btn" type="submit">{{t "users.email.remove_notification"}}</button>
+    </form>
+    <form method="post" action="/users/settings/email/use-account">
+      <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+      <label><input class="check-box" type="checkbox" name="use_account_email" value="on" {{if not .Settings.NotificationEmail.Valid}}checked{{end}}> {{t "users.email.use_account"}}</label>
+      <button class="btn" type="submit">{{t "button.save"}}</button>
+    </form>
+  </section>
+</div>
+{{end}}

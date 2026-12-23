@@ -8,11 +8,12 @@ import (
 	"image"
 	"image/color"
 	"image/png"
+	"strconv"
 	"strings"
 
-	"github.com/casapps/cassocial/src/server/store"
-	"github.com/casapps/cassocial/src/server/model"
 	"github.com/skip2/go-qrcode"
+	"github.com/webappsgo/cassocial/src/server/model"
+	"github.com/webappsgo/cassocial/src/server/store"
 )
 
 var (
@@ -329,26 +330,18 @@ func (s *QRService) parseColor(colorStr string) (color.Color, error) {
 
 	colorStr = colorStr[1:] // Remove #
 
-	var r, g, b uint8
-
-	if len(colorStr) == 6 {
-		// #RRGGBB
-		fmt.Sscanf(colorStr[0:2], "%02x", &r)
-		fmt.Sscanf(colorStr[2:4], "%02x", &g)
-		fmt.Sscanf(colorStr[4:6], "%02x", &b)
-	} else if len(colorStr) == 3 {
-		// #RGB - expand to #RRGGBB
-		fmt.Sscanf(colorStr[0:1], "%1x", &r)
-		r = r*16 + r
-		fmt.Sscanf(colorStr[1:2], "%1x", &g)
-		g = g*16 + g
-		fmt.Sscanf(colorStr[2:3], "%1x", &b)
-		b = b*16 + b
-	} else {
+	if len(colorStr) == 3 {
+		colorStr = strings.Repeat(colorStr[0:1], 2) + strings.Repeat(colorStr[1:2], 2) + strings.Repeat(colorStr[2:3], 2)
+	}
+	if len(colorStr) != 6 {
+		return nil, errors.New("invalid color format")
+	}
+	value, err := strconv.ParseUint(colorStr, 16, 24)
+	if err != nil {
 		return nil, errors.New("invalid color format")
 	}
 
-	return color.RGBA{R: r, G: g, B: b, A: 255}, nil
+	return color.RGBA{R: uint8(value >> 16), G: uint8(value >> 8), B: uint8(value), A: 255}, nil
 }
 
 // GetDefaultSettings returns default QR code settings

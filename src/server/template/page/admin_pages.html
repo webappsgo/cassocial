@@ -1,0 +1,19 @@
+{{template "admin" .}}
+
+{{define "content"}}
+<header class="page-header" aria-labelledby="pages-heading">
+  <h1 id="pages-heading" class="page-title">{{t "admin.pages.title"}}</h1>
+  <p class="page-lead">{{t "admin.pages.description"}}</p>
+</header>
+<section class="section-card" aria-labelledby="page-content-heading">
+  <h2 id="page-content-heading">{{t "admin.pages.content"}}</h2>
+  <ul class="stack">
+    <li><a href="{{.AdminBase}}/pages/about">{{t "admin.pages.about"}}</a></li>
+    <li><a href="{{.AdminBase}}/pages/privacy">{{t "admin.pages.privacy"}}</a></li>
+    <li><a href="{{.AdminBase}}/pages/contact">{{t "admin.pages.contact"}}</a></li>
+    <li><a href="{{.AdminBase}}/pages/terms">{{t "admin.pages.terms"}}</a></li>
+    <li><a href="{{.AdminBase}}/pages/help">{{t "admin.pages.help.nav"}}</a></li>
+    <li><a href="{{.AdminBase}}/pages/help/mcp">{{t "admin.pages.help.content"}}</a></li>
+  </ul>
+</section>
+{{end}}

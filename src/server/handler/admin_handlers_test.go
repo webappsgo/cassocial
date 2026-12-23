@@ -6,10 +6,12 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"testing"
 
-	"github.com/casapps/cassocial/src/server"
-	"github.com/casapps/cassocial/src/server/store"
+	"github.com/webappsgo/cassocial/src/config"
+	"github.com/webappsgo/cassocial/src/server"
+	"github.com/webappsgo/cassocial/src/server/store"
 )
 
 // newTestAdminHandlers creates an AdminHandlers backed by an in-memory SQLite database.
@@ -20,10 +22,10 @@ func newTestAdminHandlers(t *testing.T) *AdminHandlers {
 	if err != nil {
 		t.Fatalf("store.Connect returned error: %v", err)
 	}
-	t.Cleanup(func() { db.Close() })
+	t.Cleanup(func() { _ = db.Close() })
 
-	if err := db.RunMigrations(); err != nil {
-		t.Fatalf("RunMigrations returned error: %v", err)
+	if err := db.EnsureSchema(); err != nil {
+		t.Fatalf("EnsureSchema returned error: %v", err)
 	}
 
 	authSvc := server.NewAuth(db, "test-secret-for-admin")
@@ -58,7 +60,7 @@ func TestAdminHandlers_ListUsers_WithUsers(t *testing.T) {
 	h := newTestAdminHandlers(t)
 
 	// Register a user via auth service so it appears in the list.
-	_, err := h.auth.Register("adminlistuser", "adminlist@example.com", "ValidPass1")
+	_, err := h.auth.Register("listusersample", "listusersample@cassocial.invalid", "ValidPass1")
 	if err != nil {
 		t.Fatalf("Register returned error: %v", err)
 	}
@@ -80,6 +82,26 @@ func TestAdminHandlers_ListUsers_WithUsers(t *testing.T) {
 	}
 }
 
+func TestAdminHandlers_ListUsersMasksEmail(t *testing.T) {
+	h := newTestAdminHandlers(t)
+	if _, err := h.auth.Register("maskedlistuser", "johndoe@example.invalid", "ValidPass1"); err != nil {
+		t.Fatalf("register user: %v", err)
+	}
+	request := httptest.NewRequest(http.MethodGet, "/api/admin/users", nil)
+	response := httptest.NewRecorder()
+	h.ListUsers(response, request)
+	if response.Code != http.StatusOK {
+		t.Fatalf("list users status = %d, want 200", response.Code)
+	}
+	var users []map[string]any
+	if err := json.NewDecoder(response.Body).Decode(&users); err != nil {
+		t.Fatalf("decode users: %v", err)
+	}
+	if len(users) != 1 || users[0]["email"] != "j***e@e***.invalid" {
+		t.Fatalf("user email = %#v, want masked address", users)
+	}
+}
+
 func TestAdminHandlers_GetUser_MissingID(t *testing.T) {
 	h := newTestAdminHandlers(t)
 
@@ -87,8 +109,8 @@ func TestAdminHandlers_GetUser_MissingID(t *testing.T) {
 	rr := httptest.NewRecorder()
 	h.GetUser(rr, req)
 
-	if rr.Code != http.StatusBadRequest {
-		t.Errorf("GetUser with empty ID returned status %d, want %d", rr.Code, http.StatusBadRequest)
+	if rr.Code != http.StatusNotFound {
+		t.Errorf("GetUser with empty ID returned status %d, want %d", rr.Code, http.StatusNotFound)
 	}
 }
 
@@ -108,7 +130,7 @@ func TestAdminHandlers_GetUser_NotFound(t *testing.T) {
 func TestAdminHandlers_GetUser_Valid(t *testing.T) {
 	h := newTestAdminHandlers(t)
 
-	user, err := h.auth.Register("getusertest", "getuser@example.com", "ValidPass1")
+	user, err := h.auth.Register("getusertest", "getuser@cassocial.invalid", "ValidPass1")
 	if err != nil {
 		t.Fatalf("Register returned error: %v", err)
 	}
@@ -121,6 +143,13 @@ func TestAdminHandlers_GetUser_Valid(t *testing.T) {
 	if rr.Code != http.StatusOK {
 		t.Errorf("GetUser returned status %d, want %d; body: %s", rr.Code, http.StatusOK, rr.Body.String())
 	}
+	var response map[string]any
+	if err := json.NewDecoder(rr.Body).Decode(&response); err != nil {
+		t.Fatalf("decode GetUser response: %v", err)
+	}
+	if _, ok := response["id"].(float64); !ok {
+		t.Errorf("fresh integer user ID JSON type = %T, want number", response["id"])
+	}
 }
 
 func TestAdminHandlers_UpdateUser_MissingID(t *testing.T) {
@@ -132,8 +161,8 @@ func TestAdminHandlers_UpdateUser_MissingID(t *testing.T) {
 	rr := httptest.NewRecorder()
 	h.UpdateUser(rr, req)
 
-	if rr.Code != http.StatusBadRequest {
-		t.Errorf("UpdateUser with empty ID returned status %d, want %d", rr.Code, http.StatusBadRequest)
+	if rr.Code != http.StatusNotFound {
+		t.Errorf("UpdateUser with empty ID returned status %d, want %d", rr.Code, http.StatusNotFound)
 	}
 }
 
@@ -155,9 +184,9 @@ func TestAdminHandlers_UpdateUser_NotFound(t *testing.T) {
 func TestAdminHandlers_UpdateUser_InvalidBody(t *testing.T) {
 	h := newTestAdminHandlers(t)
 
-	req := httptest.NewRequest(http.MethodPut, "/api/admin/users/some-id", bytes.NewBufferString("not json"))
+	req := httptest.NewRequest(http.MethodPut, "/api/admin/users/42", bytes.NewBufferString("not json"))
 	req.Header.Set("Content-Type", "application/json")
-	req.SetPathValue("id", "some-id")
+	req.SetPathValue("id", "42")
 	rr := httptest.NewRecorder()
 	h.UpdateUser(rr, req)
 
@@ -169,7 +198,7 @@ func TestAdminHandlers_UpdateUser_InvalidBody(t *testing.T) {
 func TestAdminHandlers_UpdateUser_Valid(t *testing.T) {
 	h := newTestAdminHandlers(t)
 
-	user, err := h.auth.Register("updateusertest", "updateuser@example.com", "ValidPass1")
+	user, err := h.auth.Register("updateusertest", "updateuser@cassocial.invalid", "ValidPass1")
 	if err != nil {
 		t.Fatalf("Register returned error: %v", err)
 	}
@@ -193,15 +222,15 @@ func TestAdminHandlers_DeleteUser_MissingID(t *testing.T) {
 	rr := httptest.NewRecorder()
 	h.DeleteUser(rr, req)
 
-	if rr.Code != http.StatusBadRequest {
-		t.Errorf("DeleteUser with empty ID returned status %d, want %d", rr.Code, http.StatusBadRequest)
+	if rr.Code != http.StatusNotFound {
+		t.Errorf("DeleteUser with empty ID returned status %d, want %d", rr.Code, http.StatusNotFound)
 	}
 }
 
 func TestAdminHandlers_DeleteUser_Valid(t *testing.T) {
 	h := newTestAdminHandlers(t)
 
-	user, err := h.auth.Register("deleteusertest", "deleteuser@example.com", "ValidPass1")
+	user, err := h.auth.Register("deleteusertest", "deleteuser@cassocial.invalid", "ValidPass1")
 	if err != nil {
 		t.Fatalf("Register returned error: %v", err)
 	}
@@ -219,7 +248,7 @@ func TestAdminHandlers_DeleteUser_Valid(t *testing.T) {
 func TestAdminHandlers_DeleteUser_Self(t *testing.T) {
 	h := newTestAdminHandlers(t)
 
-	user, err := h.auth.Register("selfdeletetest", "selfdelete@example.com", "ValidPass1")
+	user, err := h.auth.Register("selfdeletetest", "selfdelete@cassocial.invalid", "ValidPass1")
 	if err != nil {
 		t.Fatalf("Register returned error: %v", err)
 	}
@@ -300,8 +329,9 @@ func TestAdminHandlers_UpdateSettings_InvalidBody(t *testing.T) {
 
 func TestAdminHandlers_GetSMTPConfig(t *testing.T) {
 	h := newTestAdminHandlers(t)
+	h.SetSMTPRuntime(&config.Config{ConfigDir: t.TempDir()}, nil)
 
-	req := httptest.NewRequest(http.MethodGet, "/api/admin/smtp/config", nil)
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/server/administration/email/config", nil)
 	rr := httptest.NewRecorder()
 	h.GetSMTPConfig(rr, req)
 
@@ -321,9 +351,10 @@ func TestAdminHandlers_GetSMTPConfig(t *testing.T) {
 
 func TestAdminHandlers_UpdateSMTPConfig_Valid(t *testing.T) {
 	h := newTestAdminHandlers(t)
+	h.SetSMTPRuntime(&config.Config{ConfigDir: t.TempDir()}, nil)
 
-	body, _ := json.Marshal(map[string]string{"smtp_host": "mail.example.com", "smtp_port": "587"})
-	req := httptest.NewRequest(http.MethodPut, "/api/admin/smtp/config", bytes.NewReader(body))
+	body, _ := json.Marshal(map[string]string{"smtp_host": "mail.cassocial.invalid", "smtp_port": "587", "smtp_from_address": "no-reply@cassocial.invalid"})
+	req := httptest.NewRequest(http.MethodPut, "/api/v1/server/administration/email/config", bytes.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
 	rr := httptest.NewRecorder()
 	h.UpdateSMTPConfig(rr, req)
@@ -336,7 +367,7 @@ func TestAdminHandlers_UpdateSMTPConfig_Valid(t *testing.T) {
 func TestAdminHandlers_UpdateSMTPConfig_InvalidBody(t *testing.T) {
 	h := newTestAdminHandlers(t)
 
-	req := httptest.NewRequest(http.MethodPut, "/api/admin/smtp/config", bytes.NewBufferString("not json"))
+	req := httptest.NewRequest(http.MethodPut, "/api/v1/server/administration/email/config", bytes.NewBufferString("not json"))
 	req.Header.Set("Content-Type", "application/json")
 	rr := httptest.NewRecorder()
 	h.UpdateSMTPConfig(rr, req)
@@ -405,18 +436,6 @@ func TestAdminHandlers_ClearCache(t *testing.T) {
 	}
 }
 
-func TestAdminHandlers_TriggerBackup(t *testing.T) {
-	h := newTestAdminHandlers(t)
-
-	req := httptest.NewRequest(http.MethodPost, "/api/admin/backup", nil)
-	rr := httptest.NewRecorder()
-	h.TriggerBackup(rr, req)
-
-	if rr.Code != http.StatusOK {
-		t.Errorf("TriggerBackup returned status %d, want %d; body: %s", rr.Code, http.StatusOK, rr.Body.String())
-	}
-}
-
 func TestAdminHandlers_ImportServices(t *testing.T) {
 	h := newTestAdminHandlers(t)
 
@@ -431,7 +450,7 @@ func TestAdminHandlers_ImportServices(t *testing.T) {
 }
 
 // ---- GetSettings — scan loop produces rows ----
-// After migration there are default settings rows; this exercises the rows.Next body.
+// The schema bootstrap inserts default settings; this exercises the rows.Next body.
 func TestAdminHandlers_GetSettings_WithRows(t *testing.T) {
 	h := newTestAdminHandlers(t)
 
@@ -448,7 +467,7 @@ func TestAdminHandlers_GetSettings_WithRows(t *testing.T) {
 		t.Fatalf("decode response: %v", err)
 	}
 	if len(settings) == 0 {
-		t.Error("GetSettings expected non-empty settings list after migration")
+		t.Error("GetSettings expected non-empty settings list after schema initialization")
 	}
 }
 
@@ -473,7 +492,7 @@ func TestAdminHandlers_GetSystemStats_WithData(t *testing.T) {
 	h := newTestAdminHandlers(t)
 
 	// Register a user and verify it appears in stats.
-	_, err := h.auth.Register("statsuser", "statsuser@example.com", "ValidPass1")
+	_, err := h.auth.Register("statsuser", "statsuser@cassocial.invalid", "ValidPass1")
 	if err != nil {
 		t.Fatalf("Register returned error: %v", err)
 	}
@@ -500,8 +519,10 @@ func TestAdminHandlers_GetSystemStats_WithData(t *testing.T) {
 
 func TestAdminHandlers_TestSMTPConnection(t *testing.T) {
 	h := newTestAdminHandlers(t)
+	h.SetSMTPRuntime(&config.Config{ConfigDir: t.TempDir()}, nil)
 
-	req := httptest.NewRequest(http.MethodPost, "/api/admin/smtp/test", nil)
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/server/administration/email/test", nil)
+	req.Header.Set("Content-Type", "application/json")
 	rr := httptest.NewRecorder()
 	h.TestSMTPConnection(rr, req)
 
@@ -530,7 +551,7 @@ func TestAdminHandlers_ListUsers_ScanLoop(t *testing.T) {
 
 	// Insert multiple users to ensure the scan loop body executes more than once.
 	for i, name := range []string{"scanloopA", "scanloopB", "scanloopC"} {
-		_, err := h.auth.Register(name, name+"@example.com", "ValidPass1")
+		_, err := h.auth.Register(name, name+"@cassocial.invalid", "ValidPass1")
 		if err != nil {
 			t.Fatalf("Register[%d] returned error: %v", i, err)
 		}
@@ -558,12 +579,12 @@ func TestAdminHandlers_ListUsers_ScanLoop(t *testing.T) {
 func TestAdminHandlers_UpdateUser_InvalidRole(t *testing.T) {
 	h := newTestAdminHandlers(t)
 
-	user, err := h.auth.Register("invalidroletest", "invalidrole@example.com", "ValidPass1")
+	user, err := h.auth.Register("invalidroletest", "invalidrole@cassocial.invalid", "ValidPass1")
 	if err != nil {
 		t.Fatalf("Register returned error: %v", err)
 	}
 
-	body, _ := json.Marshal(map[string]string{"role": "superadmin-does-not-exist"})
+	body, _ := json.Marshal(map[string]string{"role": "invalid role"})
 	req := httptest.NewRequest(http.MethodPut, "/api/admin/users/"+user.ID, bytes.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
 	req.SetPathValue("id", user.ID)
@@ -581,15 +602,14 @@ func TestAdminHandlers_UpdateUser_InvalidRole(t *testing.T) {
 func TestAdminHandlers_DeleteUser_NonExistent(t *testing.T) {
 	h := newTestAdminHandlers(t)
 
-	req := httptest.NewRequest(http.MethodDelete, "/api/admin/users/no-such-user-id", nil)
-	req.SetPathValue("id", "no-such-user-id")
+	req := httptest.NewRequest(http.MethodDelete, "/api/admin/users/999", nil)
+	req.SetPathValue("id", "999")
 	rr := httptest.NewRecorder()
 	h.DeleteUser(rr, req)
 
-	// DELETE of a non-existent row is still a success (no rows affected is not an error in SQL).
-	if rr.Code != http.StatusOK {
+	if rr.Code != http.StatusNotFound {
 		t.Errorf("DeleteUser non-existent returned status %d, want %d; body: %s",
-			rr.Code, http.StatusOK, rr.Body.String())
+			rr.Code, http.StatusNotFound, rr.Body.String())
 	}
 }
 
@@ -605,15 +625,15 @@ func newClosedDBAdminHandlers(t *testing.T) *AdminHandlers {
 		t.Fatalf("store.Connect: %v", err)
 	}
 
-	if err := db.RunMigrations(); err != nil {
-		db.Close()
-		t.Fatalf("RunMigrations: %v", err)
+	if err := db.EnsureSchema(); err != nil {
+		_ = db.Close()
+		t.Fatalf("EnsureSchema: %v", err)
 	}
 
 	authSvc := server.NewAuth(db, "test-secret-for-admin")
 	h := NewAdminHandlers(db, authSvc)
 	// Close the DB so all subsequent operations fail.
-	db.Close()
+	_ = db.Close()
 	return h
 }
 
@@ -634,9 +654,14 @@ func TestAdminHandlers_UpdateSettings_DBError(t *testing.T) {
 
 func TestAdminHandlers_UpdateSMTPConfig_DBError(t *testing.T) {
 	h := newClosedDBAdminHandlers(t)
+	configPath := t.TempDir() + "/config-dir"
+	if err := os.WriteFile(configPath, []byte("not a directory"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	h.SetSMTPRuntime(&config.Config{ConfigDir: configPath}, nil)
 
-	body, _ := json.Marshal(map[string]string{"smtp_host": "mail.example.com"})
-	req := httptest.NewRequest(http.MethodPut, "/api/admin/smtp/config", bytes.NewReader(body))
+	body, _ := json.Marshal(map[string]string{"smtp_host": "mail.cassocial.invalid", "smtp_port": "587", "smtp_from_address": "no-reply@cassocial.invalid"})
+	req := httptest.NewRequest(http.MethodPut, "/api/v1/server/administration/email/config", bytes.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
 	rr := httptest.NewRecorder()
 	h.UpdateSMTPConfig(rr, req)

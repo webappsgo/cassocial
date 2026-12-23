@@ -22,10 +22,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/casapps/cassocial/src/config"
-	"github.com/casapps/cassocial/src/server/model"
-	"github.com/casapps/cassocial/src/server/store"
 	"github.com/skip2/go-qrcode"
+	"github.com/webappsgo/cassocial/src/config"
+	"github.com/webappsgo/cassocial/src/server/model"
+	"github.com/webappsgo/cassocial/src/server/store"
 )
 
 // ---------------------------------------------------------------------------
@@ -69,7 +69,7 @@ func TestAnalyticsService_GetSummary_DBError(t *testing.T) {
 	db, profileID := newTestAnalyticsDB(t)
 	svc := NewAnalyticsService(db)
 
-	db.Close()
+	_ = db.Close()
 
 	_, err := svc.GetSummary(profileID, time.Now().AddDate(0, -1, 0), time.Now())
 	if err == nil {
@@ -171,7 +171,7 @@ func TestAddFileToTar_WriteHeaderError(t *testing.T) {
 	// A closed tar.Writer returns an error on WriteHeader.
 	var buf bytes.Buffer
 	tw := tar.NewWriter(&buf)
-	tw.Close()
+	_ = tw.Close()
 
 	err := addFileToTar(tw, srcFile, "dummy.txt")
 	if err == nil {
@@ -214,8 +214,8 @@ func TestExportService_ExportToCSV_WithLinks(t *testing.T) {
 
 	profile := &model.Profile{ID: "csv-with-links", Slug: "csv-with-links"}
 	links := []*model.Link{
-		{Title: "Link A", URL: "https://a.example.com", Position: 1, IsActive: true, ClickCount: 3},
-		{Title: "Link B", URL: "https://b.example.com", Position: 2, IsActive: false, ClickCount: 0},
+		{Title: "Link A", URL: "https://example.com", Position: 1, IsActive: true, ClickCount: 3},
+		{Title: "Link B", URL: "https://example.com", Position: 2, IsActive: false, ClickCount: 0},
 	}
 
 	data, filename, err := es.exportToCSV(profile, links)
@@ -257,7 +257,7 @@ func TestImportService_ImportData_DBClosed(t *testing.T) {
 	ls := NewLinkService(db)
 	is := NewImportService(db, ps, ls)
 
-	db.Close()
+	_ = db.Close()
 
 	_, err := is.ImportData(userID, "json", []byte(`{"profile":{"slug":"x"},"links":[]}`))
 	if err == nil {
@@ -323,7 +323,7 @@ func TestImportService_CreateImportJob_DBError(t *testing.T) {
 	ls := NewLinkService(db)
 	is := NewImportService(db, ps, ls)
 
-	db.Close()
+	_ = db.Close()
 
 	_, err := is.createImportJob(userID, "json")
 	if err == nil {
@@ -341,7 +341,7 @@ func TestImportService_UpdateJobStatus_DBError(t *testing.T) {
 	ls := NewLinkService(db)
 	is := NewImportService(db, ps, ls)
 
-	db.Close()
+	_ = db.Close()
 
 	err := is.updateJobStatus("ghost-job-id", "completed", map[string]interface{}{"k": "v"})
 	if err == nil {
@@ -375,7 +375,7 @@ func TestImportService_ImportFromCSV_ProfileCreateError(t *testing.T) {
 	ls := NewLinkService(db)
 	is := NewImportService(db, ps, ls)
 
-	db.Close()
+	_ = db.Close()
 
 	_, err := is.importFromCSV(userID, []byte("title,url\nLink,https://example.com"))
 	if err == nil {
@@ -426,11 +426,11 @@ func TestLinkService_Delete_ReorderError(t *testing.T) {
 	svc := NewLinkService(db)
 
 	// Create two links so there's a second one at position > 1 to reorder.
-	link1 := &model.Link{ProfileID: profileID, Title: "First", URL: "https://a.example.com"}
+	link1 := &model.Link{ProfileID: profileID, Title: "First", URL: "https://example.com"}
 	if err := svc.Create(link1); err != nil {
 		t.Fatalf("Create link1: %v", err)
 	}
-	link2 := &model.Link{ProfileID: profileID, Title: "Second", URL: "https://b.example.com"}
+	link2 := &model.Link{ProfileID: profileID, Title: "Second", URL: "https://example.com"}
 	if err := svc.Create(link2); err != nil {
 		t.Fatalf("Create link2: %v", err)
 	}
@@ -474,9 +474,9 @@ func TestCreateBackup_BackupDirIsFile(t *testing.T) {
 	if err != nil {
 		t.Fatalf("store.Connect: %v", err)
 	}
-	t.Cleanup(func() { db.Close() })
-	if err := db.RunMigrations(); err != nil {
-		t.Fatalf("RunMigrations: %v", err)
+	t.Cleanup(func() { _ = db.Close() })
+	if err := db.EnsureSchema(); err != nil {
+		t.Fatalf("EnsureSchema: %v", err)
 	}
 
 	cfg := &config.Config{
@@ -499,8 +499,8 @@ func TestExportService_ExportToJSON_WithLinks(t *testing.T) {
 
 	profile := &model.Profile{ID: "json-with-links", Slug: "json-with-links", DisplayName: "With Links"}
 	links := []*model.Link{
-		{Title: "Link A", URL: "https://a.example.com", Position: 1, IsActive: true},
-		{Title: "Link B", URL: "https://b.example.com", Position: 2, IsActive: false},
+		{Title: "Link A", URL: "https://example.com", Position: 1, IsActive: true},
+		{Title: "Link B", URL: "https://example.com", Position: 2, IsActive: false},
 	}
 
 	data, filename, err := es.exportToJSON(profile, links)
@@ -605,7 +605,7 @@ func TestLinkService_GetNextPosition_ClosedDB(t *testing.T) {
 	svc := NewLinkService(db)
 
 	// Close the DB so getNextPosition query fails.
-	db.Close()
+	_ = db.Close()
 
 	_, err := svc.getNextPosition(profileID)
 	if err == nil {
@@ -656,7 +656,7 @@ func TestProfileService_Create_SlugExistsError(t *testing.T) {
 	// SQLite doesn't support BEFORE SELECT triggers, but we can close the DB right
 	// before SlugExists would be called — except we can't interleave.
 	// Instead, test SlugExists directly with a closed DB.
-	db.Close()
+	_ = db.Close()
 
 	exists, err := svc.SlugExists("any-slug")
 	_ = exists
@@ -722,7 +722,7 @@ func TestProfileService_Update_NewSlugCheckFails(t *testing.T) {
 	// Close the DB so SlugExists query fails (GetByID has already set the slug
 	// in p1, and the slug was changed so the SlugExists path is entered).
 	p1.Slug = "slug-beta" // Changed slug → will trigger SlugExists check
-	db.Close()
+	_ = db.Close()
 
 	err := svc.Update(p1)
 	if err == nil {

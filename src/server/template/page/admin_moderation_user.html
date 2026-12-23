@@ -1,0 +1,112 @@
+{{template "admin" .}}
+
+{{define "content"}}
+<header class="page-header">
+  <p><a href="{{.AdminBase}}/moderation/users">{{t "admin.moderation.users.back_to_list"}}</a></p>
+  <h1 class="page-title">{{t "admin.moderation.user.title"}}: {{.User.Username}}</h1>
+  <p class="page-lead">{{t "admin.moderation.user.description"}}</p>
+</header>
+{{if .FlashSuccess}}<div class="alert alert-success" role="status">{{.FlashSuccess}}</div>{{end}}
+{{if .FlashError}}<div class="alert alert-error" role="alert">{{.FlashError}}</div>{{end}}
+{{if .OwnedOrganizations}}
+<div class="alert alert-warning" role="alert">
+  <h2 class="alert-title">{{t "admin.moderation.user.ownership_blocked_title"}}</h2>
+  <p>{{t "admin.moderation.user.ownership_blocked_description"}}</p>
+  <ul>{{range .OwnedOrganizations}}<li><code>{{.Slug}}</code></li>{{end}}</ul>
+</div>
+{{end}}
+
+<section class="section-card" aria-labelledby="moderation-profile-heading">
+  <h2 id="moderation-profile-heading">{{t "admin.moderation.user.profile"}}</h2>
+  <dl class="moderation-definition-list">
+    <dt class="moderation-definition-list__term">{{t "admin.moderation.users.username"}}</dt><dd class="moderation-definition-list__value">{{.User.Username}}</dd>
+    <dt class="moderation-definition-list__term">{{t "admin.moderation.users.email"}}</dt><dd class="moderation-definition-list__value">{{.User.MaskedEmail}}</dd>
+    <dt class="moderation-definition-list__term">{{t "admin.moderation.user.name"}}</dt><dd class="moderation-definition-list__value">{{if .User.Name}}{{.User.Name}}{{else}}{{t "admin.moderation.user.not_provided"}}{{end}}</dd>
+    <dt class="moderation-definition-list__term">{{t "admin.moderation.user.avatar"}}</dt><dd class="moderation-definition-list__value">{{if .User.AvatarURL}}<span class="long-string">{{.User.AvatarURL}}</span>{{else}}{{t "admin.moderation.user.not_provided"}}{{end}}</dd>
+    <dt class="moderation-definition-list__term">{{t "admin.moderation.user.bio"}}</dt><dd class="moderation-definition-list__value">{{if .User.Bio}}{{.User.Bio}}{{else}}{{t "admin.moderation.user.not_provided"}}{{end}}</dd>
+    <dt class="moderation-definition-list__term">{{t "admin.moderation.users.status"}}</dt><dd class="moderation-definition-list__value"><span class="tag">{{t (printf "admin.moderation.status.%s" .User.Status)}}</span></dd>
+    <dt class="moderation-definition-list__term">{{t "admin.moderation.users.role"}}</dt><dd class="moderation-definition-list__value">{{.User.Role}}</dd>
+    <dt class="moderation-definition-list__term">{{t "admin.moderation.users.created"}}</dt><dd class="moderation-definition-list__value">{{formatAdminDate .User.CreatedAt $.AdminDateFormat}}</dd>
+  </dl>
+</section>
+
+<section class="section-card" aria-labelledby="moderation-security-heading">
+  <h2 id="moderation-security-heading">{{t "admin.moderation.user.security"}}</h2>
+  <dl class="moderation-definition-list">
+    <dt class="moderation-definition-list__term">{{t "admin.moderation.user.two_factor"}}</dt><dd class="moderation-definition-list__value">{{if .User.TwoFactorEnabled}}{{t "admin.moderation.user.enabled"}}{{else}}{{t "admin.moderation.user.disabled"}}{{end}}</dd>
+    <dt class="moderation-definition-list__term">{{t "admin.moderation.user.active_sessions"}}</dt><dd class="moderation-definition-list__value">{{.User.ActiveSessionCount}}</dd>
+  </dl>
+  <form method="post" action="{{.AdminBase}}/moderation/users/{{.User.ID}}/sessions/revoke">
+    <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+    <button class="btn btn-secondary" type="submit">{{t "admin.moderation.user.revoke_sessions"}}</button>
+  </form>
+</section>
+
+<section class="section-card" aria-labelledby="moderation-activity-heading">
+  <h2 id="moderation-activity-heading">{{t "admin.moderation.user.activity"}}</h2>
+  <h3>{{t "admin.moderation.user.login_history"}}</h3>
+  {{if .User.LoginHistory}}
+  <div class="table-wrapper"><table class="data-table"><caption>{{t "admin.moderation.user.login_history_caption"}}</caption><thead><tr><th scope="col">{{t "admin.moderation.user.timestamp"}}</th><th scope="col">{{t "admin.moderation.user.result"}}</th></tr></thead><tbody>
+  {{range .User.LoginHistory}}<tr><td>{{formatAdminDate .At $.AdminDateFormat}}</td><td>{{t (printf "admin.moderation.login_result.%s" .Result)}}</td></tr>{{end}}
+  </tbody></table></div>
+  {{else}}<p class="empty-state">{{t "admin.moderation.user.no_login_history"}}</p>{{end}}
+  <h3>{{t "admin.moderation.user.api_usage"}}</h3>
+  {{if .User.APIUsage}}
+  <div class="table-wrapper"><table class="data-table"><caption>{{t "admin.moderation.user.api_usage_caption"}}</caption><thead><tr><th scope="col">{{t "admin.moderation.user.date"}}</th><th scope="col">{{t "admin.moderation.user.request_count"}}</th></tr></thead><tbody>
+  {{range .User.APIUsage}}<tr><td>{{formatAdminDate .Date $.AdminDateFormat}}</td><td>{{.RequestCount}}</td></tr>{{end}}
+  </tbody></table></div>
+  {{else}}<p class="empty-state">{{t "admin.moderation.user.no_api_usage"}}</p>{{end}}
+</section>
+
+<section class="section-card" aria-labelledby="moderation-actions-heading">
+  <h2 id="moderation-actions-heading">{{t "admin.moderation.user.actions"}}</h2>
+  <div class="stack">
+    {{if eq .User.Status "disabled"}}
+    <form method="post" action="{{.AdminBase}}/moderation/users/{{.User.ID}}/enable">
+      <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+      <button class="btn btn-primary" type="submit">{{t "admin.moderation.user.enable"}}</button>
+    </form>
+    {{else if ne .User.Status "deleted"}}
+    <form method="post" action="{{.AdminBase}}/moderation/users/{{.User.ID}}/disable">
+      <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+      <button class="btn btn-secondary" type="submit">{{t "admin.moderation.user.disable"}}</button>
+    </form>
+    {{end}}
+
+    <form method="post" action="{{.AdminBase}}/moderation/users/{{.User.ID}}/role">
+      <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+      <label for="moderation-role">{{t "admin.moderation.user.assign_role"}}</label>
+      <select class="input" id="moderation-role" name="role" required>
+        {{range .Roles}}<option value="{{.Name}}"{{if eq .Name $.User.Role}} selected{{end}}>{{.Name}}</option>{{end}}
+      </select>
+      <button class="btn btn-primary" type="submit">{{t "admin.moderation.user.save_role"}}</button>
+    </form>
+
+    <form method="post" action="{{.AdminBase}}/moderation/users/{{.User.ID}}/password-reset">
+      <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+      <label for="moderation-reset-reason">{{t "admin.moderation.user.password_reset_reason"}}</label>
+      <textarea class="input" id="moderation-reset-reason" name="reason" required minlength="10" maxlength="500" rows="4" aria-describedby="moderation-reset-help"></textarea>
+      <small id="moderation-reset-help">{{t "admin.moderation.user.reason_help"}}</small>
+      <button class="btn btn-secondary" type="submit">{{t "admin.moderation.user.send_password_reset"}}</button>
+    </form>
+
+    {{if ne .User.Status "deleted"}}
+    <form method="post" action="{{.AdminBase}}/moderation/users/{{.User.ID}}/delete">
+      <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+      <h3>{{t "admin.moderation.user.soft_delete"}}</h3>
+      <p>{{t "admin.moderation.user.soft_delete_warning"}}</p>
+      <p id="moderation-delete-help">{{t "admin.moderation.user.confirm_username"}}</p>
+      <p><strong>{{.User.Username}}</strong></p>
+      <label for="moderation-delete-confirm">{{t "admin.moderation.user.confirm_username_label"}}</label>
+      <input class="input" id="moderation-delete-confirm" name="confirm" required autocomplete="off" aria-describedby="moderation-delete-help">
+      <label for="moderation-delete-reason">{{t "admin.moderation.user.delete_reason"}}</label>
+      <textarea class="input" id="moderation-delete-reason" name="reason" required minlength="10" maxlength="500" rows="4" aria-describedby="moderation-delete-reason-help"></textarea>
+      <small id="moderation-delete-reason-help">{{t "admin.moderation.user.reason_help"}}</small>
+      <button class="btn btn-danger" type="submit">{{t "admin.moderation.user.delete_submit"}}</button>
+    </form>
+    {{else}}
+    <div class="alert alert-warning" role="status"><p>{{t "admin.moderation.user.purge_scheduled"}}</p><time datetime="{{.PurgeAfter}}">{{formatAdminDate .PurgeAfter $.AdminDateFormat}}</time></div>
+    {{end}}
+  </div>
+</section>
+{{end}}

@@ -9,21 +9,59 @@ import (
 	"net/http"
 	"strings"
 	"time"
+
+	"github.com/webappsgo/cassocial/src/config"
+	"github.com/webappsgo/cassocial/src/server"
 )
+
+func parseJSONBoolean(raw json.RawMessage, defaultValue bool) (bool, error) {
+	var value string
+	if err := json.Unmarshal(raw, &value); err == nil {
+		return config.ParseBool(value, defaultValue)
+	}
+	return config.ParseBool(strings.TrimSpace(string(raw)), defaultValue)
+}
 
 // respondJSON sends a JSON response
 func respondJSON(w http.ResponseWriter, statusCode int, data interface{}) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(statusCode)
-	json.NewEncoder(w).Encode(data)
+	_ = json.NewEncoder(w).Encode(data)
 }
 
-// respondError sends a JSON error response
+// respondError sends the canonical API error envelope for the supplied status.
 func respondError(w http.ResponseWriter, statusCode int, message string) {
+	code := "SERVER_ERROR"
+	switch statusCode {
+	case http.StatusBadRequest:
+		code = "BAD_REQUEST"
+	case http.StatusUnauthorized:
+		code = "UNAUTHORIZED"
+	case http.StatusForbidden:
+		code = "FORBIDDEN"
+	case http.StatusNotFound:
+		code = "NOT_FOUND"
+	case http.StatusNotAcceptable:
+		code = "NOT_ACCEPTABLE"
+	case http.StatusMethodNotAllowed:
+		code = "METHOD_NOT_ALLOWED"
+	case http.StatusConflict:
+		code = "CONFLICT"
+	case http.StatusTooManyRequests:
+		code = "RATE_LIMITED"
+	case http.StatusServiceUnavailable:
+		code = "MAINTENANCE"
+	}
+	respondAPIError(w, statusCode, code, message)
+}
+
+func respondAPIError(w http.ResponseWriter, statusCode int, code, message string) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(statusCode)
-	json.NewEncoder(w).Encode(map[string]interface{}{
-		"error": message,
+	_ = json.NewEncoder(w).Encode(map[string]interface{}{
+		"ok":      false,
+		"error":   code,
+		"message": message,
 	})
 }
 
@@ -60,28 +98,7 @@ func replaceQuestionMarksWithArgs(query string, argCount int) string {
 
 // getIPAddress extracts the real IP address from the request
 func getIPAddress(r *http.Request) string {
-	// Check X-Forwarded-For header
-	forwarded := r.Header.Get("X-Forwarded-For")
-	if forwarded != "" {
-		// Take the first IP in the list
-		ips := strings.Split(forwarded, ",")
-		return strings.TrimSpace(ips[0])
-	}
-
-	// Check X-Real-IP header
-	realIP := r.Header.Get("X-Real-IP")
-	if realIP != "" {
-		return realIP
-	}
-
-	// Use RemoteAddr as fallback
-	ip := r.RemoteAddr
-	// Remove port if present
-	if idx := strings.LastIndex(ip, ":"); idx != -1 {
-		ip = ip[:idx]
-	}
-
-	return ip
+	return server.ClientIP(r)
 }
 
 // hashIP creates a SHA-256 hash of an IP address for privacy
@@ -194,8 +211,7 @@ func unique(slice []string) []string {
 
 // parseBool parses a string to a boolean
 func parseBool(s string) bool {
-	s = strings.ToLower(strings.TrimSpace(s))
-	return s == "true" || s == "1" || s == "yes" || s == "on"
+	return config.IsTruthy(s)
 }
 
 // parseInt parses a string to an integer with a default value

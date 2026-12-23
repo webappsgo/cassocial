@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/casapps/cassocial/src/server/store"
+	"github.com/webappsgo/cassocial/src/server/store"
 )
 
 func newTestMaintenanceMode(t *testing.T) *MaintenanceMode {
@@ -17,9 +17,9 @@ func newTestMaintenanceMode(t *testing.T) *MaintenanceMode {
 	if err != nil {
 		t.Fatalf("store.Connect: %v", err)
 	}
-	t.Cleanup(func() { db.Close() })
-	if err := db.RunMigrations(); err != nil {
-		t.Fatalf("RunMigrations: %v", err)
+	t.Cleanup(func() { _ = db.Close() })
+	if err := db.EnsureSchema(); err != nil {
+		t.Fatalf("EnsureSchema: %v", err)
 	}
 	return NewMaintenanceMode(db)
 }
@@ -241,11 +241,12 @@ func TestMaintenanceMode_IsEnabled_DBError(t *testing.T) {
 	if err != nil {
 		t.Fatalf("store.Connect: %v", err)
 	}
-	if err := db.RunMigrations(); err != nil {
-		t.Fatalf("RunMigrations: %v", err)
+	if err := db.EnsureSchema(); err != nil {
+		t.Fatalf("EnsureSchema: %v", err)
 	}
 	mm := NewMaintenanceMode(db)
-	db.Close() // close so GetSetting fails
+	// Close the database so GetSetting fails.
+	_ = db.Close()
 
 	// IsEnabled must not panic and must return false on DB error
 	if mm.IsEnabled() {
@@ -258,11 +259,12 @@ func TestMaintenanceMode_GetMessage_DBError(t *testing.T) {
 	if err != nil {
 		t.Fatalf("store.Connect: %v", err)
 	}
-	if err := db.RunMigrations(); err != nil {
-		t.Fatalf("RunMigrations: %v", err)
+	if err := db.EnsureSchema(); err != nil {
+		t.Fatalf("EnsureSchema: %v", err)
 	}
 	mm := NewMaintenanceMode(db)
-	db.Close() // close so GetSetting fails
+	// Close the database so GetSetting fails.
+	_ = db.Close()
 
 	msg := mm.GetMessage()
 	if msg == "" {
@@ -307,10 +309,11 @@ func TestSelfHealingCheck_DBError(t *testing.T) {
 	if err != nil {
 		t.Fatalf("store.Connect: %v", err)
 	}
-	if err := db.RunMigrations(); err != nil {
-		t.Fatalf("RunMigrations: %v", err)
+	if err := db.EnsureSchema(); err != nil {
+		t.Fatalf("EnsureSchema: %v", err)
 	}
-	db.Close() // force DB error
+	// Close the database to force the error path.
+	_ = db.Close()
 
 	// SelfHealingCheck must not return error even when DB is closed (it logs and continues)
 	dataDir := t.TempDir()
@@ -325,11 +328,12 @@ func TestMaintenanceMode_Enable_SetSettingError(t *testing.T) {
 	if err != nil {
 		t.Fatalf("store.Connect: %v", err)
 	}
-	if err := db.RunMigrations(); err != nil {
-		t.Fatalf("RunMigrations: %v", err)
+	if err := db.EnsureSchema(); err != nil {
+		t.Fatalf("EnsureSchema: %v", err)
 	}
 	mm := NewMaintenanceMode(db)
-	db.Close() // force SetSetting to fail
+	// Close the database to force SetSetting to fail.
+	_ = db.Close()
 
 	err = mm.Enable("some message")
 	if err == nil {
@@ -356,9 +360,9 @@ func TestSelfHealingCheck_MkdirError(t *testing.T) {
 	if err != nil {
 		t.Fatalf("store.Connect: %v", err)
 	}
-	defer db.Close()
-	if err := db.RunMigrations(); err != nil {
-		t.Fatalf("RunMigrations: %v", err)
+	defer func() { _ = db.Close() }()
+	if err := db.EnsureSchema(); err != nil {
+		t.Fatalf("EnsureSchema: %v", err)
 	}
 
 	// Use a file path as dataDir so MkdirAll fails when it tries to create subdirectories under it.
@@ -380,9 +384,9 @@ func TestSelfHealingCheck(t *testing.T) {
 	if err != nil {
 		t.Fatalf("store.Connect: %v", err)
 	}
-	defer db.Close()
-	if err := db.RunMigrations(); err != nil {
-		t.Fatalf("RunMigrations: %v", err)
+	defer func() { _ = db.Close() }()
+	if err := db.EnsureSchema(); err != nil {
+		t.Fatalf("EnsureSchema: %v", err)
 	}
 
 	dataDir := t.TempDir()

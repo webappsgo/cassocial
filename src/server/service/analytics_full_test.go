@@ -4,8 +4,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/casapps/cassocial/src/server/model"
-	"github.com/casapps/cassocial/src/server/store"
+	"github.com/webappsgo/cassocial/src/server/model"
+	"github.com/webappsgo/cassocial/src/server/store"
 )
 
 // newTestAnalyticsDB creates an in-memory DB ready for analytics testing.
@@ -13,21 +13,18 @@ import (
 func newTestAnalyticsDB(t *testing.T) (*store.DB, string) {
 	t.Helper()
 
-	db, err := store.Connect("sqlite", ":memory:")
-	if err != nil {
-		t.Fatalf("store.Connect: %v", err)
-	}
-	t.Cleanup(func() { db.Close() })
+	db := connectLegacyTextUserDB(t)
+	var err error
 
-	if err := db.RunMigrations(); err != nil {
-		t.Fatalf("RunMigrations: %v", err)
+	if err := db.EnsureSchema(); err != nil {
+		t.Fatalf("EnsureSchema: %v", err)
 	}
 
 	// Insert a user
 	_, err = db.Exec(
-		`INSERT INTO users (id, username, email, password_hash, role, status, email_verified, two_factor_enabled, created_at, updated_at)
-		 VALUES ('analytics-user-001', 'analyticsowner', 'analytics@example.com',
-		         '$argon2id$v=19$m=65536,t=3,p=4$s$h', 'user', 'active', 1, 0,
+		`INSERT INTO users (id, username, email, password_hash, role, status, email_verified, created_at, updated_at)
+		 VALUES ('analytics-user-001', 'analyticsowner', 'analytics@cassocial.invalid',
+		         '$argon2id$v=19$m=65536,t=3,p=4$s$h', 'user', 'active', 1,
 		         CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)`,
 	)
 	if err != nil {
@@ -131,7 +128,7 @@ func TestAnalyticsService_TrackClick(t *testing.T) {
 	// Insert a link for FK satisfaction
 	_, err := db.Exec(
 		`INSERT INTO links (id, profile_id, title, url, position, is_active, click_count, created_at, updated_at)
-		 VALUES ('analytics-link-001', ?, 'Test', 'https://example.com', 1, 1, 0, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)`,
+		 VALUES ('analytics-link-001', ?, 'Test', 'https://cassocial.invalid', 1, 1, 0, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)`,
 		profileID,
 	)
 	if err != nil {
@@ -373,7 +370,7 @@ func TestAnalyticsService_GetCountryFromIP(t *testing.T) {
 	}{
 		{"127.0.0.1", "Local"},
 		{"192.168.1.1", "Local"},
-		{"", "Unknown"},     // invalid IP
+		{"", "Unknown"},        // invalid IP
 		{"1.2.3.4", "Unknown"}, // real IP, no GeoIP DB
 	}
 
@@ -762,7 +759,7 @@ func TestAnalyticsService_GetSummary_WithReferrersAndCountries(t *testing.T) {
 	// Insert a link for the click event.
 	_, err := db.Exec(`
 		INSERT INTO links (id, profile_id, title, url, position, is_active, click_count, created_at, updated_at)
-		VALUES ('sum-link-001', ?, 'Example', 'https://example.com', 1, 1, 0, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
+		VALUES ('sum-link-001', ?, 'Example', 'https://cassocial.invalid', 1, 1, 0, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
 	`, profileID)
 	if err != nil {
 		t.Fatalf("insert link: %v", err)
@@ -861,7 +858,7 @@ func TestAnalyticsService_GetSummary_LinkScanError(t *testing.T) {
 	// Insert a link and a click event so the linkQuery returns rows.
 	if _, err := db.Exec(`
 		INSERT INTO links (id, profile_id, title, url, position, is_active, click_count, created_at, updated_at)
-		VALUES ('scan-link-001', ?, 'Test', 'https://example.com', 1, 1, 0, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
+		VALUES ('scan-link-001', ?, 'Test', 'https://cassocial.invalid', 1, 1, 0, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
 	`, profileID); err != nil {
 		t.Fatalf("insert link: %v", err)
 	}

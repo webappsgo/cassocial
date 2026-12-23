@@ -8,8 +8,8 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	"github.com/casapps/cassocial/src/server"
-	"github.com/casapps/cassocial/src/server/store"
+	"github.com/webappsgo/cassocial/src/server"
+	"github.com/webappsgo/cassocial/src/server/store"
 )
 
 // newTestProfileHandlers creates a ProfileHandlers backed by an in-memory SQLite database.
@@ -20,10 +20,10 @@ func newTestProfileHandlers(t *testing.T) (*ProfileHandlers, *store.DB) {
 	if err != nil {
 		t.Fatalf("store.Connect returned error: %v", err)
 	}
-	t.Cleanup(func() { db.Close() })
+	t.Cleanup(func() { _ = db.Close() })
 
-	if err := db.RunMigrations(); err != nil {
-		t.Fatalf("RunMigrations returned error: %v", err)
+	if err := db.EnsureSchema(); err != nil {
+		t.Fatalf("EnsureSchema returned error: %v", err)
 	}
 
 	return NewProfileHandlers(db), db
@@ -39,16 +39,28 @@ func withUserID(r *http.Request, userID string) *http.Request {
 func createTestUser(t *testing.T, db *store.DB, username, email string) string {
 	t.Helper()
 
-	userID := generateUUID()
-	_, err := db.Exec(
-		`INSERT INTO users (id, username, email, password_hash, role, status, email_verified, two_factor_enabled, created_at, updated_at)
-		 VALUES (?, ?, ?, ?, 'user', 'active', 1, 0, datetime('now'), datetime('now'))`,
-		userID, username, email, "argon2id-placeholder",
-	)
-	if err != nil {
-		t.Fatalf("createTestUser: INSERT returned error: %v", err)
+	user := &store.User{Username: username, Email: email, PasswordHash: "argon2id-placeholder", Role: "user", Status: "active", EmailVerified: true}
+	if err := db.CreateUser(user); err != nil {
+		t.Fatalf("createTestUser: create returned error: %v", err)
 	}
+	return user.ID
+}
 
+func createTestStoreUser(t *testing.T, db *store.DB, username, email, passwordHash, status string, verified bool) string {
+	t.Helper()
+	user := &store.User{Username: username, Email: email, PasswordHash: passwordHash, Role: "user", Status: status, EmailVerified: verified}
+	if err := db.CreateUser(user); err != nil {
+		t.Fatalf("createTestStoreUser: %v", err)
+	}
+	return user.ID
+}
+
+func testProfileUserID(t *testing.T, db *store.DB, profileID string) string {
+	t.Helper()
+	var userID string
+	if err := db.QueryRowR(`SELECT user_id FROM profiles WHERE id = ?`, profileID).Scan(&userID); err != nil {
+		t.Fatalf("read profile owner %s: %v", profileID, err)
+	}
 	return userID
 }
 

@@ -1,0 +1,75 @@
+{{define "content"}}
+<div class="container container-md">
+  <header class="page-header"><h1 class="page-title">{{t "users.tokens.title"}}</h1></header>
+  <section class="section-card" aria-labelledby="account-navigation-heading">
+  <h2 id="account-navigation-heading">{{t "users.settings.nav.label"}}</h2>
+  <nav aria-labelledby="account-navigation-heading">
+    <ul>
+      <li><a href="/users/settings">{{t "users.settings.nav.account"}}</a></li>
+      <li><a href="/users/security/sessions">{{t "users.settings.nav.sessions"}}</a></li>
+    </ul>
+  </nav>
+  </section>
+  {{if .Error}}<p role="alert">{{.Error}}</p>{{end}}
+  {{if .NewToken}}
+  <section class="section-card" aria-labelledby="new-token-heading">
+    <h2 id="new-token-heading">{{if eq .TokenAction "rotated"}}{{t "users.tokens.rotated"}}{{else}}{{t "users.tokens.created"}}{{end}}</h2>
+    <p>{{t "users.tokens.copy_once"}}</p>
+    <code class="copy-value long-string">{{.NewToken}}</code><button class="btn btn-secondary copy-btn" type="button" data-js-copy data-copied-label="{{t "copied"}}" data-copy-failed="{{t "action.copy_failed"}}" aria-live="polite">{{t "button.copy"}}</button><span class="visually-hidden" aria-live="polite" data-copy-feedback></span>
+  </section>
+  {{end}}
+  {{if .FlashSuccess}}<p class="alert alert-success" role="status">{{t "users.tokens.revoked"}}</p>{{end}}
+  <section class="section-card" aria-labelledby="create-token-heading">
+    <h2 id="create-token-heading">{{t "users.tokens.create"}}</h2>
+    <form method="post" action="/users/tokens">
+      <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+      <div class="form-group"><label for="name">{{t "users.tokens.name"}}</label>
+      <input class="input" id="name" name="name" maxlength="100" placeholder="{{t "users.tokens.name_placeholder"}}"></div>
+      <div class="form-group"><label for="scope">{{t "users.tokens.scope"}}</label>
+      <select class="input" id="scope" name="scope">
+        <option value="global">{{t "users.tokens.scope_global"}}</option>
+        <option value="read-write">{{t "users.tokens.scope_read_write"}}</option>
+        <option value="read">{{t "users.tokens.scope_read"}}</option>
+      </select></div>
+      <div class="form-group"><label for="expiration">{{t "users.tokens.expiration"}}</label>
+      <select class="input" id="expiration" name="expiration">
+        <option value="never">{{t "users.tokens.never"}}</option>
+        <option value="7days">{{t "users.tokens.days_7"}}</option>
+        <option value="1month">{{t "users.tokens.month_1"}}</option>
+        <option value="6months">{{t "users.tokens.months_6"}}</option>
+        <option value="1year">{{t "users.tokens.year_1"}}</option>
+        <option value="custom">{{t "users.tokens.custom_date"}}</option>
+      </select></div>
+      <div class="form-group"><label for="expires_on">{{t "users.tokens.custom_expiration"}}</label>
+      <input class="input" id="expires_on" name="expires_on" type="date">
+      </div><button class="btn btn-primary" type="submit">{{t "users.tokens.create"}}</button>
+    </form>
+  </section>
+  <section class="section-card" aria-labelledby="existing-tokens-heading">
+    <h2 id="existing-tokens-heading">{{t "users.tokens.existing"}}</h2>
+    {{if .Tokens}}
+    <ul>
+      {{range .Tokens}}
+      <li>
+          <h3>{{.Name}}</h3>
+        <p><code>{{.TokenPrefix}}••••••••••••••••••••••••{{if .TokenLast4}}{{.TokenLast4}}{{else}}••••{{end}}</code> · {{t "users.tokens.scope"}}: {{.Scope}}</p>
+        <p>{{t "users.tokens.created_at"}}: <time datetime="{{.CreatedAt.UTC.Format "2006-01-02T15:04:05Z07:00"}}">{{formatTime .CreatedAt}}</time></p>
+        <p>{{t "users.tokens.last_used"}}: {{if .LastUsedAt}}<time datetime="{{.LastUsedAt.UTC.Format "2006-01-02T15:04:05Z07:00"}}">{{formatTime .LastUsedAt}}</time>{{else}}{{t "users.tokens.never"}}{{end}}</p>
+        <p>{{t "users.tokens.expires"}}: {{if .ExpiresAt}}<time datetime="{{.ExpiresAt.UTC.Format "2006-01-02T15:04:05Z07:00"}}">{{formatTime .ExpiresAt}}</time>{{else}}{{t "users.tokens.never"}}{{end}}</p>
+        <form method="post" action="/users/tokens/{{.ID}}/delete">
+          <input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
+          <details><summary class="btn btn-danger">{{t "users.tokens.revoke"}}</summary><button class="btn btn-danger" type="submit">{{t "button.confirm"}}: {{t "users.tokens.revoke"}}</button></details>
+        </form>
+        <form method="post" action="/users/tokens/{{.ID}}/rotate">
+          <input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
+          <details><summary class="btn btn-secondary">{{t "users.tokens.rotate"}}</summary><button class="btn btn-secondary" type="submit">{{t "button.confirm"}}: {{t "users.tokens.rotate"}}</button></details>
+        </form>
+      </li>
+      {{end}}
+    </ul>
+    {{else}}
+    <p class="empty-state">{{t "users.tokens.empty"}} <a class="btn btn-primary" href="#create-token-heading">{{t "users.tokens.create"}}</a></p>
+    {{end}}
+  </section>
+</div>
+{{end}}

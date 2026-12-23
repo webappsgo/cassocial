@@ -1,0 +1,101 @@
+{{template "base" .}}
+
+{{define "content"}}
+<div class="container container-md">
+  <nav class="breadcrumb" aria-label="{{t "navigation.breadcrumb"}}"><a href="/server/help">{{t "navigation.help"}}</a></nav>
+  <header class="page-header">
+    <h1 class="page-title">{{t "help.mcp.page_title"}}</h1>
+    <p class="page-lead">{{t "help.mcp.page_lead"}}</p>
+  </header>
+
+  <nav class="section-card" aria-label="On this page">
+    <h2>{{t "help.mcp.contents"}}</h2>
+    <ul>
+      <li><a href="#overview">{{t "help.mcp.overview"}}</a></li>
+      <li><a href="#endpoint">{{t "help.mcp.endpoint"}}</a></li>
+      <li><a href="#authentication">{{t "help.mcp.authentication"}}</a></li>
+      <li><a href="#connect">{{t "help.mcp.connect"}}</a></li>
+      <li><a href="#tools">{{t "help.mcp.tools"}}</a></li>
+      <li><a href="#limits">{{t "help.mcp.limits"}}</a></li>
+      <li><a href="#troubleshooting">{{t "help.mcp.troubleshooting"}}</a></li>
+      <li><a href="#project">{{t "help.mcp.project"}}</a></li>
+    </ul>
+  </nav>
+
+  <section class="section-card" id="overview">
+    <h2>{{t "help.mcp.overview"}}</h2>
+    <p>{{t "help.mcp.overview_body"}}</p>
+  </section>
+
+  <section class="section-card" id="endpoint">
+    <h2>{{t "help.mcp.endpoint"}}</h2>
+    <p>{{t "help.mcp.endpoint_body"}}</p>
+    <div class="code-block"><pre><code class="copy-value">{{.URL}}</code></pre><button class="btn btn-secondary copy-btn" type="button" data-js-copy data-copy="{{.URL}}" data-copied-label="{{t "copied"}}" data-copy-failed="{{t "action.copy_failed"}}"><span class="copy-icon" aria-hidden="true">📋</span><span class="copy-text" aria-live="polite">{{t "action.copy"}}</span></button><span class="visually-hidden" data-copy-feedback aria-live="polite"></span></div>
+    <p>{{t "help.mcp.aliases"}} <a href="{{.APIAlias}}">{{.APIAlias}}</a> {{t "help.mcp.and"}} <a href="{{.RootAlias}}">{{.RootAlias}}</a>.</p>
+  </section>
+
+  <section class="section-card" id="authentication">
+    <h2>{{t "help.mcp.authentication"}}</h2>
+    <p>{{t "help.mcp.auth_body"}}</p>
+    <p>{{t "help.mcp.auth_tokens"}}</p>
+  </section>
+
+  <section class="section-card" id="connect">
+    <h2>{{t "help.mcp.connect"}}</h2>
+    <h3>{{t "help.mcp.claude"}}</h3>
+    <div class="code-block"><pre><code>{{.ClaudeCommand}}</code></pre><button class="btn btn-secondary copy-btn" type="button" data-js-copy data-copy="{{.ClaudeCommand}}" data-copied-label="{{t "copied"}}" data-copy-failed="{{t "action.copy_failed"}}"><span class="copy-icon" aria-hidden="true">📋</span><span class="copy-text" aria-live="polite">{{t "action.copy"}}</span></button><span class="visually-hidden" data-copy-feedback aria-live="polite"></span></div>
+    <h3>{{t "help.mcp.generic_config"}}</h3>
+    <div class="code-block"><pre><code>{{.GenericConfig}}</code></pre><button class="btn btn-secondary copy-btn" type="button" data-js-copy data-copy="{{.GenericConfig}}" data-copied-label="{{t "copied"}}" data-copy-failed="{{t "action.copy_failed"}}"><span class="copy-icon" aria-hidden="true">📋</span><span class="copy-text" aria-live="polite">{{t "action.copy"}}</span></button><span class="visually-hidden" data-copy-feedback aria-live="polite"></span></div>
+    <h3>{{t "help.mcp.curl_check"}}</h3>
+    <div class="code-block"><pre><code>{{.CurlCommand}}</code></pre><button class="btn btn-secondary copy-btn" type="button" data-js-copy data-copy="{{.CurlCommand}}" data-copied-label="{{t "copied"}}" data-copy-failed="{{t "action.copy_failed"}}"><span class="copy-icon" aria-hidden="true">📋</span><span class="copy-text" aria-live="polite">{{t "action.copy"}}</span></button><span class="visually-hidden" data-copy-feedback aria-live="polite"></span></div>
+  </section>
+
+  <section class="section-card" id="tools">
+    <h2>{{t "help.mcp.tools"}}</h2>
+    <p>{{t "help.mcp.tools_note"}}</p>
+    {{if .Tools}}
+    <div class="table-wrapper">
+      <table class="data-table">
+          <caption>{{t "help.mcp.available_tools"}}</caption>
+        <thead><tr><th scope="col">{{t "help.mcp.tool"}}</th><th scope="col">{{t "help.mcp.tool_description"}}</th></tr></thead>
+        <tbody>{{range .Tools}}<tr><th scope="row"><code>{{.Name}}</code></th><td>{{markdown .Description}}</td></tr>{{end}}</tbody>
+      </table>
+    </div>
+    {{else}}
+    <p>{{t "help.mcp.no_tools"}}</p>
+    {{end}}
+  </section>
+
+  <section class="section-card" id="limits">
+    <h2>{{t "help.mcp.limits"}}</h2>
+    <ul>
+      <li>{{t "help.mcp.limit_post"}}</li>
+      <li>{{t "help.mcp.limit_sessions"}}</li>
+      <li>{{t "help.mcp.limit_rate_audit"}}</li>
+      <li>{{t "help.mcp.limit_origin"}}</li>
+      <li>{{t "help.mcp.limit_version"}} <code>2026-07-28</code>.</li>
+    </ul>
+  </section>
+
+  <section class="section-card" id="troubleshooting">
+    <h2>{{t "help.mcp.troubleshooting"}}</h2>
+    <div class="table-wrapper">
+      <table class="data-table">
+          <caption>{{t "help.mcp.troubleshooting_caption"}}</caption>
+        <thead><tr><th scope="col">{{t "help.mcp.status"}}</th><th scope="col">{{t "help.mcp.cause"}}</th><th scope="col">{{t "help.mcp.fix"}}</th></tr></thead>
+        <tbody>
+          <tr><td>400</td><td>{{t "help.mcp.error_400_cause"}}</td><td>{{t "help.mcp.error_400_fix"}} <code>2026-07-28</code>.</td></tr>
+          <tr><td>401</td><td>{{t "help.mcp.error_401_cause"}}</td><td>{{t "help.mcp.error_401_fix"}}</td></tr>
+          <tr><td>403</td><td>{{t "help.mcp.error_403_cause"}}</td><td>{{t "help.mcp.error_403_fix"}}</td></tr>
+          <tr><td>405</td><td>{{t "help.mcp.error_405_cause"}}</td><td>{{t "help.mcp.error_405_fix"}}</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <section class="section-card" id="project">
+    <h2>{{t "help.mcp.project"}}</h2>
+    {{if .Project}}{{markdownSection .Project}}{{end}}
+  </section>
+</div>
+{{end}}

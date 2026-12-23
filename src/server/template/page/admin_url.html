@@ -1,0 +1,51 @@
+{{template "admin" .}}
+
+{{define "content"}}
+<header class="page-header" aria-labelledby="url-detection-heading">
+  <h1 id="url-detection-heading" class="page-title">{{t "admin.url.title"}}</h1>
+  <p class="page-lead">{{t "admin.url.description"}}</p>
+</header>
+{{if .FlashError}}<p class="alert alert-error" role="alert">{{.FlashError}}</p>{{end}}
+{{if .FlashSuccess}}<div class="alert alert-success" role="status">{{.FlashSuccess}}</div>{{end}}
+{{if eq (index .Settings "http_link_notice") "true"}}<div class="alert alert-warning" role="status">{{t "admin.url.http_notice"}}</div>{{end}}
+<form method="post" action="{{.AdminBase}}/url">
+  <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+  <div class="form-group">
+    <label for="public_origin">{{t "admin.url.public_origin"}}</label>
+    <input class="input" id="public_origin" name="public_origin" type="url" value="{{index .Settings "public_origin"}}" aria-describedby="public-origin-help" maxlength="512">
+    <p class="form-group-help" id="public-origin-help">{{t "admin.url.help"}} {{t "admin.url.source"}}: {{index .Settings "public_origin_owner"}}.</p>
+  </div>
+  <fieldset class="stack">
+    <legend>{{t "admin.url.learning_title"}}</legend>
+    <div class="form-group">
+      <label class="check"><input class="check-box" type="checkbox" name="learning" value="true"{{if eq (index .Settings "url_learning") "true"}} checked{{end}}> <span class="check-label">{{t "admin.url.learning"}}</span></label>
+    </div>
+    <div class="form-group">
+      <label for="min_samples">{{t "admin.url.min_samples"}}</label>
+      <input class="input" id="min_samples" name="min_samples" type="number" min="1" max="10000" required value="{{index .Settings "url_min_samples"}}">
+    </div>
+    <div class="form-group">
+      <label for="sample_window">{{t "admin.url.sample_window"}}</label>
+      <input class="input" id="sample_window" name="sample_window" type="text" required value="{{index .Settings "url_sample_window"}}" aria-describedby="sample-window-help">
+      <p class="form-group-help" id="sample-window-help">{{t "admin.url.sample_window_help"}}</p>
+    </div>
+    <div class="form-group">
+      <label class="check"><input class="check-box" type="checkbox" name="log_changes" value="true"{{if eq (index .Settings "url_log_changes") "true"}} checked{{end}}> <span class="check-label">{{t "admin.url.log_changes"}}</span></label>
+    </div>
+    <div class="form-group">
+      <label class="check"><input class="check-box" type="checkbox" name="live_reload" value="true"{{if eq (index .Settings "url_live_reload") "true"}} checked{{end}}> <span class="check-label">{{t "admin.url.live_reload"}}</span></label>
+    </div>
+  </fieldset>
+  <section class="section-card" aria-labelledby="detected-domains-heading">
+    <div>
+      <h2 id="detected-domains-heading">{{t "admin.url.detected_domains"}}</h2>
+      {{if index .Settings "detected_domains"}}<p class="long-string">{{index .Settings "detected_domains"}}</p>{{else}}<p class="text-muted">{{t "admin.url.none"}}</p>{{end}}
+    </div>
+    <div>
+      <h2 id="inferred-wildcard-heading">{{t "admin.url.inferred_wildcard"}}</h2>
+      {{if index .Settings "inferred_wildcard"}}<p class="long-string">{{index .Settings "inferred_wildcard"}}</p>{{else}}<p class="text-muted">{{t "admin.url.none"}}</p>{{end}}
+    </div>
+  </section>
+  <div class="form-actions"><button class="btn btn-primary" type="submit">{{t "admin.url.save"}}</button></div>
+</form>
+{{end}}

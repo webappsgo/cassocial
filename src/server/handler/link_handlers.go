@@ -1,14 +1,15 @@
 package handler
 
 import (
+	"database/sql"
 	"encoding/json"
 	"net/http"
 	"strconv"
 	"time"
 
-	"github.com/casapps/cassocial/src/server"
-	"github.com/casapps/cassocial/src/server/store"
-	"github.com/casapps/cassocial/src/server/model"
+	"github.com/webappsgo/cassocial/src/server"
+	"github.com/webappsgo/cassocial/src/server/model"
+	"github.com/webappsgo/cassocial/src/server/store"
 )
 
 // LinkHandlers handles link-related HTTP requests
@@ -84,7 +85,7 @@ func (h *LinkHandlers) ListLinks(w http.ResponseWriter, r *http.Request) {
 		respondError(w, http.StatusInternalServerError, "failed to fetch links")
 		return
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 
 	links := []model.Link{}
 	for rows.Next() {
@@ -129,20 +130,34 @@ func (h *LinkHandlers) CreateLink(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Check max links per profile
-	maxLinksStr, _ := h.db.GetSetting("max_links_per_profile")
-	maxLinks, _ := strconv.Atoi(maxLinksStr)
-	if maxLinks == 0 {
-		maxLinks = 100
+	maxLinks := 100
+	if maxLinksStr, err := h.db.GetSetting("max_links_per_profile"); err == nil && maxLinksStr != "" {
+		configuredMax, err := strconv.Atoi(maxLinksStr)
+		if err != nil || configuredMax <= 0 {
+			respondError(w, http.StatusInternalServerError, "invalid maximum links configuration")
+			return
+		}
+		maxLinks = configuredMax
+	} else if err != nil && err != sql.ErrNoRows {
+		respondError(w, http.StatusInternalServerError, "failed to read link settings")
+		return
 	}
-
-	currentCount, _ := h.getLinkCount(profileID)
+	currentCount, err := h.getLinkCount(profileID)
+	if err != nil {
+		respondError(w, http.StatusInternalServerError, "failed to check profile link limit")
+		return
+	}
 	if currentCount >= maxLinks {
 		respondError(w, http.StatusForbidden, "maximum number of links reached")
 		return
 	}
 
 	// Get next position
-	nextPosition := h.getNextLinkPosition(profileID)
+	nextPosition, err := h.getNextLinkPosition(profileID)
+	if err != nil {
+		respondError(w, http.StatusInternalServerError, "failed to determine link order")
+		return
+	}
 
 	// Create link
 	link := &model.Link{
@@ -322,11 +337,12 @@ func (h *LinkHandlers) DeleteLink(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Reorder remaining links
-	h.reorderLinks(link.ProfileID)
+	if err := h.reorderLinks(link.ProfileID); err != nil {
+		respondError(w, http.StatusInternalServerError, "failed to reorder links")
+		return
+	}
 
-	respondJSON(w, http.StatusOK, map[string]interface{}{
-		"message": "link deleted successfully",
-	})
+	w.WriteHeader(http.StatusNoContent)
 }
 
 // ReorderLinks reorders links for a profile
@@ -459,27 +475,35 @@ func (h *LinkHandlers) getLinkCount(profileID string) (int, error) {
 	return count, err
 }
 
-func (h *LinkHandlers) getNextLinkPosition(profileID string) int {
+func (h *LinkHandlers) getNextLinkPosition(profileID string) (int, error) {
 	var maxPosition int
 	query := "SELECT COALESCE(MAX(position), -1) FROM links WHERE profile_id = ?"
 	if h.db.Driver == "postgres" {
 		query = "SELECT COALESCE(MAX(position), -1) FROM links WHERE profile_id = $1"
 	}
-	h.db.QueryRowR(query, profileID).Scan(&maxPosition)
-	return maxPosition + 1
+	if err := h.db.QueryRowR(query, profileID).Scan(&maxPosition); err != nil {
+		return 0, err
+	}
+	return maxPosition + 1, nil
 }
 
 func (h *LinkHandlers) userOwnsProfile(userID, profileID string) bool {
+	accountID, err := h.db.AccountIDArg("user", userID)
+	if err != nil {
+		return false
+	}
 	var count int
 	query := "SELECT COUNT(*) FROM profiles WHERE id = ? AND user_id = ?"
 	if h.db.Driver == "postgres" {
 		query = "SELECT COUNT(*) FROM profiles WHERE id = $1 AND user_id = $2"
 	}
-	h.db.QueryRowR(query, profileID, userID).Scan(&count)
+	if err := h.db.QueryRowR(query, profileID, accountID).Scan(&count); err != nil {
+		return false
+	}
 	return count > 0
 }
 
-func (h *LinkHandlers) reorderLinks(profileID string) {
+func (h *LinkHandlers) reorderLinks(profileID string) error {
 	// Get all links for profile ordered by position
 	query := "SELECT id FROM links WHERE profile_id = ? ORDER BY position ASC"
 	if h.db.Driver == "postgres" {
@@ -488,15 +512,20 @@ func (h *LinkHandlers) reorderLinks(profileID string) {
 
 	rows, err := h.db.QueryR(query, profileID)
 	if err != nil {
-		return
+		return err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 
 	linkIDs := []string{}
 	for rows.Next() {
 		var id string
-		rows.Scan(&id)
+		if err := rows.Scan(&id); err != nil {
+			return err
+		}
 		linkIDs = append(linkIDs, id)
+	}
+	if err := rows.Err(); err != nil {
+		return err
 	}
 
 	// Update positions
@@ -506,6 +535,9 @@ func (h *LinkHandlers) reorderLinks(profileID string) {
 	}
 
 	for i, linkID := range linkIDs {
-		h.db.ExecR(updateQuery, i, linkID)
+		if _, err := h.db.ExecR(updateQuery, i, linkID); err != nil {
+			return err
+		}
 	}
+	return nil
 }

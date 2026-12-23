@@ -1,20 +1,19 @@
 {{define "link_card"}}
-<a href="/l/{{.ID}}"
-   class="profile-link btn-animation-lift{{if .BackgroundColor}} profile-link-custom{{end}}"
-   {{if .BackgroundColor}}style="--link-bg: {{.BackgroundColor}}; --link-fg: {{.TextColor}};"{{end}}
+<a href="/links/{{.Link.ID}}/click"
+   class="profile-link profile-link--lift{{if .Link.BackgroundColor}} profile-link--custom{{end}}"
    rel="noopener noreferrer"
-   aria-label="{{.Title}}{{if .Username}} ({{.Username}}){{end}}">
-  {{if .IconURL}}
-  <img src="{{.IconURL}}" alt="" class="profile-link-icon" aria-hidden="true" width="32" height="32">
+   aria-label="{{.Link.Title}}{{if and .ShowUsernames .Link.Username}} ({{.Link.Username}}){{end}}">
+  {{if .Link.IconURL}}
+  <img src="{{.Link.IconURL}}" alt="" class="profile-link-icon" aria-hidden="true" width="32" height="32">
   {{end}}
   <span class="profile-link-content">
-    <span class="profile-link-title">{{.Title}}</span>
-    {{if and .Username $.ShowUsernames}}
-    <span class="profile-link-username">{{.Username}}</span>
+    <span class="profile-link-title">{{.Link.Title}}</span>
+    {{if and .ShowUsernames .Link.Username}}
+    <span class="profile-link-username">{{.Link.Username}}</span>
     {{end}}
   </span>
-  {{if .ClickCount}}
-  <span class="badge" aria-label="{{.ClickCount}} clicks">{{.ClickCount}}</span>
+  {{if .Link.ClickCount}}
+  <span class="badge" aria-label="{{.Link.ClickCount}} clicks">{{.Link.ClickCount}}</span>
   {{end}}
 </a>
 {{end}}

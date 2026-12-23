@@ -2,26 +2,29 @@ package service
 
 import (
 	"fmt"
+	"html"
 	"html/template"
 	"strings"
 	"time"
+
+	commonI18n "github.com/webappsgo/cassocial/src/common/i18n"
 )
 
 // EmailTemplate represents a base email template
 type EmailTemplate struct {
-	Subject     string
-	HTMLBody    string
-	TextBody    string
-	Preheader   string
+	Subject   string
+	HTMLBody  string
+	TextBody  string
+	Preheader string
 }
 
 // TemplateData represents data passed to email templates
 type TemplateData struct {
-	SiteName    string
-	SiteURL     string
+	SiteName      string
+	SiteURL       string
 	RecipientName string
-	Year        int
-	Data        map[string]interface{}
+	Year          int
+	Data          map[string]interface{}
 }
 
 // NewTemplateData creates a new template data instance
@@ -201,7 +204,39 @@ If you didn't create an account, please ignore this email.
 
 // PasswordResetEmail generates a password reset email
 func PasswordResetEmail(data *TemplateData, resetURL string) *EmailTemplate {
+	return PasswordResetEmailWithTTL(data, resetURL, time.Hour)
+}
+
+// UsernameReminderEmail sends a user's account name to the verified address on file.
+func UsernameReminderEmail(data *TemplateData, language, customBody string) *EmailTemplate {
+	subject := commonI18n.Translate(language, "email.username_reminder.subject")
+	body := commonI18n.Translate(language, "email.username_reminder.body")
+	values := map[string]string{"app_name": data.SiteName, "username": data.RecipientName}
+	if rendered, err := RenderEmailText(subject, values); err == nil {
+		subject = rendered
+	}
+	if rendered, err := RenderEmailText(body, values); err == nil {
+		body = rendered
+	}
+	if strings.TrimSpace(customBody) != "" {
+		if rendered, err := RenderEmailText(customBody, values); err == nil {
+			body = rendered
+		}
+	}
+	htmlContent := "<h2>" + html.EscapeString(subject) + "</h2><p>" + html.EscapeString(body) + "</p>"
+	textContent := subject + "\n\n" + body + "\n"
+	return &EmailTemplate{
+		Subject:   subject,
+		HTMLBody:  renderHTML(data, htmlContent),
+		TextBody:  textContent,
+		Preheader: subject,
+	}
+}
+
+// PasswordResetEmailWithTTL renders the configured password reset lifetime.
+func PasswordResetEmailWithTTL(data *TemplateData, resetURL string, ttl time.Duration) *EmailTemplate {
 	data.Data["ResetURL"] = resetURL
+	expiry := passwordResetExpiry(ttl)
 
 	htmlContent := fmt.Sprintf(`
 		<h2>Password Reset Request</h2>
@@ -214,10 +249,10 @@ func PasswordResetEmail(data *TemplateData, resetURL string) *EmailTemplate {
 		<p>Or copy and paste this link into your browser:</p>
 		<p class="code">%s</p>
 		<div class="warning-box">
-			<p><strong>Important:</strong> This password reset link will expire in 1 hour.</p>
+			<p><strong>Important:</strong> This password reset link will expire in %s.</p>
 		</div>
 		<p>If you didn't request a password reset, please ignore this email or contact support if you have concerns.</p>
-	`, data.RecipientName, data.SiteName, resetURL, resetURL)
+	`, data.RecipientName, data.SiteName, resetURL, resetURL, expiry)
 
 	textContent := fmt.Sprintf(`Password Reset Request
 
@@ -228,13 +263,13 @@ We received a request to reset your password for your %s account.
 Click this link to reset your password:
 %s
 
-Important: This password reset link will expire in 1 hour.
+Important: This password reset link will expire in %s.
 
 If you didn't request a password reset, please ignore this email.
 
 ---
 © %d %s. All rights reserved.`,
-		data.RecipientName, data.SiteName, resetURL, data.Year, data.SiteName)
+		data.RecipientName, data.SiteName, resetURL, expiry, data.Year, data.SiteName)
 
 	return &EmailTemplate{
 		Subject:   fmt.Sprintf("%s - Password Reset Request", data.SiteName),
@@ -242,6 +277,66 @@ If you didn't request a password reset, please ignore this email.
 		TextBody:  textContent,
 		Preheader: "Reset your password",
 	}
+}
+
+// PasswordResetAdminEmail generates a reset notice initiated by a Server Admin.
+func PasswordResetAdminEmail(data *TemplateData, resetURL string) *EmailTemplate {
+	return PasswordResetAdminEmailWithTTL(data, resetURL, time.Hour)
+}
+
+// PasswordResetAdminEmailWithTTL renders the configured admin reset lifetime.
+func PasswordResetAdminEmailWithTTL(data *TemplateData, resetURL string, ttl time.Duration) *EmailTemplate {
+	data.Data["ResetURL"] = resetURL
+	expiry := passwordResetExpiry(ttl)
+	htmlContent := fmt.Sprintf(`
+		<h2>Password Reset Requested by an Administrator</h2>
+		<p>Hi %s,</p>
+		<p>An administrator of %s started a password reset for your account.</p>
+		<p><a href="%s" class="button">Set a new password</a></p>
+		<p>Or copy and paste this link into your browser:</p>
+		<p class="code">%s</p>
+		<div class="warning-box"><p>This single-use link expires in %s. The administrator never sees this link or your new password. Ignore this email to keep your current password.</p></div>
+	`, data.RecipientName, data.SiteName, resetURL, resetURL, expiry)
+	textContent := fmt.Sprintf(`Password Reset Requested by an Administrator
+
+Hi %s,
+
+An administrator of %s started a password reset for your account.
+Set a new password using this single-use link:
+%s
+
+The link expires in %s. The administrator never sees this link or your new password. Ignore this email to keep your current password.
+
+© %d %s. All rights reserved.`, data.RecipientName, data.SiteName, resetURL, expiry, data.Year, data.SiteName)
+	return &EmailTemplate{
+		Subject:   fmt.Sprintf("Password Reset Requested by an Administrator - %s", data.SiteName),
+		HTMLBody:  renderHTML(data, htmlContent),
+		TextBody:  textContent,
+		Preheader: "An administrator started a password reset",
+	}
+}
+
+func passwordResetExpiry(ttl time.Duration) string {
+	if ttl <= 0 {
+		ttl = time.Hour
+	}
+	if ttl%time.Hour == 0 {
+		hours := int(ttl / time.Hour)
+		unit := "hours"
+		if hours == 1 {
+			unit = "hour"
+		}
+		return fmt.Sprintf("%d %s", hours, unit)
+	}
+	if ttl%time.Minute == 0 {
+		minutes := int(ttl / time.Minute)
+		unit := "minutes"
+		if minutes == 1 {
+			unit = "minute"
+		}
+		return fmt.Sprintf("%d %s", minutes, unit)
+	}
+	return ttl.String()
 }
 
 // EmailVerificationEmail generates an email verification email
@@ -378,6 +473,88 @@ For more information, please visit your admin dashboard:
 		TextBody:  textContent,
 		Preheader: title,
 	}
+}
+
+func SelfHealingExhaustedEmail(siteName, language, reason string, attempts int, since time.Time) *EmailTemplate {
+	subject := commonI18n.Translate(language, "maintenance.email.exhausted_subject")
+	body := commonI18n.Translate(language, "maintenance.email.exhausted_body")
+	replacer := strings.NewReplacer(
+		"{app_name}", siteName,
+		"{reason}", reason,
+		"{attempts}", fmt.Sprint(attempts),
+		"{since}", since.UTC().Format(time.RFC3339),
+	)
+	subject = replacer.Replace(subject)
+	body = replacer.Replace(body)
+	data := NewTemplateData(siteName, "", "")
+	htmlBody := "<h2>" + html.EscapeString(subject) + "</h2><p>" + html.EscapeString(body) + "</p>"
+	return &EmailTemplate{
+		Subject: subject, TextBody: body, HTMLBody: renderHTML(data, htmlBody), Preheader: subject,
+	}
+}
+
+func MaintenanceEnteredEmail(siteName, language, reason string, since time.Time) *EmailTemplate {
+	return maintenanceStateEmail(siteName, language, "entered", map[string]string{
+		"app_name": siteName,
+		"reason":   reason,
+		"since":    since.UTC().Format(time.RFC3339),
+	})
+}
+
+func MaintenanceRecoveredEmail(siteName, language, cause, status string, recoveredAt time.Time) *EmailTemplate {
+	return maintenanceStateEmail(siteName, language, "recovered", map[string]string{
+		"app_name":     siteName,
+		"cause":        cause,
+		"status":       status,
+		"recovered_at": recoveredAt.UTC().Format(time.RFC3339),
+	})
+}
+
+func maintenanceStateEmail(siteName, language, state string, values map[string]string) *EmailTemplate {
+	subject := commonI18n.Translate(language, "maintenance.email."+state+"_subject")
+	body := commonI18n.Translate(language, "maintenance.email."+state+"_body")
+	if renderedSubject, err := RenderEmailText(subject, values); err == nil {
+		subject = renderedSubject
+	}
+	if renderedBody, err := RenderEmailText(body, values); err == nil {
+		body = renderedBody
+	}
+	htmlBody := "<h2>" + html.EscapeString(subject) + "</h2><p>" + html.EscapeString(body) + "</p>"
+	return &EmailTemplate{
+		Subject: subject, TextBody: body, HTMLBody: renderHTML(NewTemplateData(siteName, "", ""), htmlBody), Preheader: subject,
+	}
+}
+
+func RenderEmailText(templateText string, values map[string]string) (string, error) {
+	if strings.TrimSpace(templateText) == "" {
+		return "", fmt.Errorf("email template body cannot be empty")
+	}
+	var rendered strings.Builder
+	for len(templateText) > 0 {
+		open := strings.IndexByte(templateText, '{')
+		close := strings.IndexByte(templateText, '}')
+		if close >= 0 && (open < 0 || close < open) {
+			return "", fmt.Errorf("unmatched closing brace in email template")
+		}
+		if open < 0 {
+			rendered.WriteString(templateText)
+			break
+		}
+		rendered.WriteString(templateText[:open])
+		remainder := templateText[open+1:]
+		end := strings.IndexByte(remainder, '}')
+		if end < 0 {
+			return "", fmt.Errorf("unclosed variable in email template")
+		}
+		name := remainder[:end]
+		value, ok := values[name]
+		if !ok {
+			return "", fmt.Errorf("unknown email template variable %q", name)
+		}
+		rendered.WriteString(value)
+		templateText = remainder[end+1:]
+	}
+	return rendered.String(), nil
 }
 
 // renderHTML renders the HTML template with content

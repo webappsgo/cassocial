@@ -4,25 +4,26 @@ import (
 	"database/sql"
 	"errors"
 	"regexp"
+	"strings"
 	"time"
 )
 
 // User represents a user account in the system
 type User struct {
-	ID                    string       `json:"id" db:"id"`
-	Username              string       `json:"username" db:"username"`
-	Email                 string       `json:"email" db:"email"`
-	PasswordHash          string       `json:"-" db:"password_hash"`
-	Role                  string       `json:"role" db:"role"`
-	Status                string       `json:"status" db:"status"`
-	CreatedAt             time.Time    `json:"created_at" db:"created_at"`
-	UpdatedAt             time.Time    `json:"updated_at" db:"updated_at"`
-	LastLogin             sql.NullTime `json:"last_login,omitempty" db:"last_login"`
-	EmailVerified         bool         `json:"email_verified" db:"email_verified"`
-	TwoFactorEnabled      bool         `json:"two_factor_enabled" db:"two_factor_enabled"`
-	TwoFactorSecret       string       `json:"-" db:"two_factor_secret"`
-	PasswordResetToken    string       `json:"-" db:"password_reset_token"`
-	PasswordResetExpires  sql.NullTime `json:"-" db:"password_reset_expires"`
+	ID                   string       `json:"id" db:"id"`
+	Username             string       `json:"username" db:"username"`
+	Email                string       `json:"email" db:"email"`
+	PasswordHash         string       `json:"-" db:"password_hash"`
+	Role                 string       `json:"role" db:"role"`
+	Status               string       `json:"status" db:"status"`
+	CreatedAt            time.Time    `json:"created_at" db:"created_at"`
+	UpdatedAt            time.Time    `json:"updated_at" db:"updated_at"`
+	LastLogin            sql.NullTime `json:"last_login,omitempty" db:"last_login"`
+	EmailVerified        bool         `json:"email_verified" db:"email_verified"`
+	TwoFactorEnabled     bool         `json:"two_factor_enabled" db:"two_factor_enabled"`
+	AccountType          string       `json:"-" db:"-"`
+	PasswordResetToken   string       `json:"-" db:"password_reset_token"`
+	PasswordResetExpires sql.NullTime `json:"-" db:"password_reset_expires"`
 }
 
 // Valid user roles
@@ -49,7 +50,7 @@ var (
 // Validate validates the user model
 func (u *User) Validate() error {
 	// Validate username
-	if len(u.Username) < 3 || len(u.Username) > 30 {
+	if len(u.Username) < 2 || len(u.Username) > 39 {
 		return ErrInvalidUsername
 	}
 
@@ -59,7 +60,7 @@ func (u *User) Validate() error {
 	}
 
 	// Validate role
-	if u.Role != RoleAdmin && u.Role != RoleUser && u.Role != RoleViewer {
+	if !regexp.MustCompile(`^[a-z][a-z0-9_-]{0,63}$`).MatchString(strings.TrimSpace(u.Role)) {
 		return ErrInvalidRole
 	}
 

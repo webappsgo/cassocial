@@ -1,0 +1,83 @@
+{{template "base" .}}
+
+{{define "content"}}
+<div class="container container-md">
+  <header class="page-header">
+    <h1 class="page-title">{{t "preferences.title"}}</h1>
+    <p class="page-lead">{{t "preferences.lead"}}</p>
+  </header>
+  {{if .ConsentRequired}}
+  <section class="section-card alert alert-warning" role="status" aria-labelledby="consent-required-heading">
+    <h2 id="consent-required-heading">{{t "preferences.consent_required.title"}}</h2>
+    <p>{{t "preferences.consent_required.body"}} <a href="#cookie-consent">{{t "preferences.consent_required.link"}}</a></p>
+  </section>
+  {{end}}
+  <form method="POST" action="/server/preferences" class="stack stack">
+    <input type="hidden" name="consent_form" value="1">
+    <section class="section-card" aria-labelledby="appearance-heading">
+      <h2 id="appearance-heading">{{t "preferences.appearance"}}</h2>
+      <fieldset>
+        <legend>{{t "preferences.theme"}}</legend>
+        <label><input class="check-box" type="radio" name="theme" value="dark" {{if eq .Theme "dark"}}checked{{end}}> {{t "theme.dark"}}</label>
+        <label><input class="check-box" type="radio" name="theme" value="light" {{if eq .Theme "light"}}checked{{end}}> {{t "theme.light"}}</label>
+        <label><input class="check-box" type="radio" name="theme" value="auto" {{if eq .Theme "auto"}}checked{{end}}> {{t "theme.auto"}}</label>
+      </fieldset>
+    </section>
+
+    <section class="section-card" id="language" aria-labelledby="language-heading">
+      <h2 id="language-heading">{{t "preferences.language"}}</h2>
+      <div class="form-group">
+      <label for="guest-language">{{t "preferences.language"}}</label>
+      <select class="input" id="guest-language" name="lang">
+        <option value="" {{if eq .Language ""}}selected{{end}}>{{t "preferences.language.automatic"}} ({{.LanguageName}})</option>
+        {{range .Languages}}
+        <option value="{{.Code}}" lang="{{.Code}}" {{if eq .Code $.Language}}selected{{end}}>{{.Name}}</option>
+        {{end}}
+      </select>
+      </div>
+    </section>
+
+    <section class="section-card" id="cookie-consent" aria-labelledby="consent-heading">
+      <h2 id="consent-heading">{{t "preferences.privacy"}}</h2>
+      <p>{{t "preferences.cookies.essential"}}</p>
+      {{if .PreferencesEnabled}}<label><input class="check-box" type="checkbox" name="consent_preferences" value="true" {{if .PreferencesAllowed}}checked{{end}}> {{t "preferences.cookies.preferences"}}</label>{{end}}
+      {{if .AnalyticsEnabled}}
+      <label><input class="check-box" type="checkbox" name="consent_analytics" value="true" {{if .AnalyticsAllowed}}checked{{end}}> {{t "preferences.cookies.analytics"}}</label>
+      {{end}}
+      {{if .CCPAAvailable}}
+      <label><input class="check-box" type="checkbox" name="ccpa_opt_out" value="true" {{if .CCPAOptOut}}checked{{end}}> {{t "preferences.ccpa"}}</label>
+      {{end}}
+    </section>
+
+    <div class="form-actions">
+      <button type="submit" class="btn btn-primary">{{t "button.save"}}</button>
+      <a href="{{.BackURL}}" class="btn btn-secondary">{{t "button.cancel"}}</a>
+      <div>
+        <button type="button" class="btn btn-danger" popovertarget="reset-preferences">{{t "action.reset"}}</button>
+        <div id="reset-preferences" class="modal" popover>
+          <h2>{{t "preferences.reset.title"}}</h2>
+          <p>{{t "preferences.reset.warning"}}</p>
+          <div class="cluster">
+            <button type="button" class="btn btn-secondary" popovertarget="reset-preferences" popovertargetaction="hide">{{t "button.cancel"}}</button>
+            <button type="submit" name="action" value="reset" class="btn btn-danger">{{t "preferences.reset.confirm"}}</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </form>
+
+  <section class="section-card" aria-labelledby="more-preferences">
+    <h2 id="more-preferences">{{t "preferences.more"}}</h2>
+    <ul class="hub-list">
+      {{range .MorePreferences}}
+      <li>
+        <a class="hub-link" href="{{.Path}}">
+          <span class="hub-title">{{.Title}}</span>
+          <span class="hub-desc">{{.Description}}</span>
+        </a>
+      </li>
+      {{end}}
+    </ul>
+  </section>
+</div>
+{{end}}

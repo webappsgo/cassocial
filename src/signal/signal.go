@@ -12,6 +12,10 @@ import (
 // Tests may replace it to prevent os.Exit from terminating the test binary.
 var osExitFn = os.Exit
 
+var processSignalFn = func(process *os.Process, signal os.Signal) error {
+	return process.Signal(signal)
+}
+
 // httpShutdownFn is the function used to shut down the HTTP server.
 // Tests may replace it to inject a shutdown error.
 var httpShutdownFn = func(server *http.Server, ctx context.Context) error {
@@ -43,7 +47,9 @@ func gracefulShutdown(server *http.Server, pidFile string) {
 
 	// Remove PID file
 	if pidFile != "" {
-		os.Remove(pidFile)
+		if err := os.Remove(pidFile); err != nil && !os.IsNotExist(err) {
+			log.Printf("remove PID file %q: %v", pidFile, err)
+		}
 	}
 
 	log.Println("Graceful shutdown complete")

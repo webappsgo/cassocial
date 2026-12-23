@@ -1,0 +1,88 @@
+{{template "admin" .}}
+
+{{define "content"}}
+<header class="page-header">
+  <h1 class="page-title">{{t "admin.roles.title"}}</h1>
+  <p class="page-lead">{{t "admin.roles.description"}}</p>
+</header>
+{{if .FlashSuccess}}<div class="alert alert-success" role="status">{{.FlashSuccess}}</div>{{end}}
+{{if .FlashError}}<div class="alert alert-error" role="alert">{{.FlashError}}</div>{{end}}
+
+<section class="section-card" aria-labelledby="roles-list-heading">
+  <h2 id="roles-list-heading">{{t "admin.roles.list.title"}}</h2>
+  {{if .Roles}}
+  <div class="table-wrapper">
+    <table class="data-table">
+      <caption>{{t "admin.roles.list.caption"}}</caption>
+      <thead><tr><th scope="col">{{t "admin.roles.name"}}</th><th scope="col">{{t "admin.roles.permissions"}}</th><th scope="col">{{t "admin.roles.actions"}}</th></tr></thead>
+      <tbody>
+      {{range .Roles}}
+      {{$role := .}}
+      <tr>
+        <th scope="row">
+          <strong>{{.Role.Name}}</strong>
+          {{if .Role.Builtin}}<span class="text-muted">{{t "admin.roles.builtin"}}</span>{{else}}
+          <form id="role-edit-{{.Role.ID}}" method="post" action="{{$.AdminBase}}/users/roles/{{.Role.ID}}">
+            <input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
+            <label for="role-name-{{.Role.ID}}">{{t "admin.roles.name"}}</label>
+            <input class="input" id="role-name-{{.Role.ID}}" name="name" value="{{.Role.Name}}" required pattern="[a-z][a-z0-9_-]{0,63}" maxlength="64" autocomplete="off" aria-describedby="role-name-hint-{{.Role.ID}}">
+            <small id="role-name-hint-{{.Role.ID}}">{{t "admin.roles.name_hint"}}</small>
+          </form>
+          {{end}}
+        </th>
+        <td>
+          <fieldset{{if .Role.Builtin}} disabled aria-describedby="builtin-role-help-{{.Role.ID}}"{{end}}>
+            <legend>{{t "admin.roles.permissions"}}</legend>
+            <label class="check" for="role-read-{{.Role.ID}}"><input class="check-box" id="role-read-{{.Role.ID}}" type="checkbox" value="read"{{if not .Role.Builtin}} form="role-edit-{{.Role.ID}}" name="permissions"{{end}}{{if .Read}} checked{{end}}{{if .Role.Builtin}} disabled{{end}}> {{t "admin.roles.permission.read"}}</label>
+            <label class="check" for="role-write-{{.Role.ID}}"><input class="check-box" id="role-write-{{.Role.ID}}" type="checkbox" value="write"{{if not .Role.Builtin}} form="role-edit-{{.Role.ID}}" name="permissions"{{end}}{{if .Write}} checked{{end}}{{if .Role.Builtin}} disabled{{end}}> {{t "admin.roles.permission.write"}}</label>
+            <label class="check" for="role-delete-{{.Role.ID}}"><input class="check-box" id="role-delete-{{.Role.ID}}" type="checkbox" value="delete"{{if not .Role.Builtin}} form="role-edit-{{.Role.ID}}" name="permissions"{{end}}{{if .Delete}} checked{{end}}{{if .Role.Builtin}} disabled{{end}}> {{t "admin.roles.permission.delete"}}</label>
+            <label class="check" for="role-moderate-{{.Role.ID}}"><input class="check-box" id="role-moderate-{{.Role.ID}}" type="checkbox" value="moderate"{{if not .Role.Builtin}} form="role-edit-{{.Role.ID}}" name="permissions"{{end}}{{if .Moderate}} checked{{end}}{{if .Role.Builtin}} disabled{{end}}> {{t "admin.roles.permission.moderate"}}</label>
+          </fieldset>
+          {{if .Role.Builtin}}<p id="builtin-role-help-{{.Role.ID}}">{{t "admin.roles.immutable"}}</p>{{end}}
+        </td>
+        <td>
+          {{if .Role.Builtin}}
+          <span>{{t "admin.roles.immutable"}}</span>
+          {{else}}
+          <button class="btn btn-primary" type="submit" form="role-edit-{{.Role.ID}}">{{t "admin.roles.save"}}</button>
+          <form method="post" action="{{$.AdminBase}}/users/roles/{{.Role.ID}}/delete">
+            <input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
+            <label for="replacement-{{.Role.ID}}">{{t "admin.roles.replacement"}}</label>
+            <select class="input" id="replacement-{{.Role.ID}}" name="replacement_role_id" required>
+              {{range $.Roles}}{{if ne .Role.ID $role.Role.ID}}<option value="{{.Role.ID}}">{{.Role.Name}}</option>{{end}}{{end}}
+            </select>
+            <label for="confirm-{{.Role.ID}}">{{t "admin.roles.confirm_prompt"}} <code>{{.Role.Name}}</code></label>
+            <input class="input" id="confirm-{{.Role.ID}}" name="confirm" required autocomplete="off">
+            <button class="btn btn-danger" type="submit">{{t "admin.roles.delete"}}</button>
+          </form>
+          {{end}}
+        </td>
+      </tr>
+      {{end}}
+      </tbody>
+    </table>
+  </div>
+  {{else}}
+  <p class="empty-state">{{t "admin.roles.list.empty"}}</p>
+  {{end}}
+</section>
+{{if .CanManage}}
+<section class="section-card" aria-labelledby="create-role-heading">
+  <h2 id="create-role-heading">{{t "admin.roles.create.title"}}</h2>
+  <form method="post" action="{{.AdminBase}}/users/roles">
+    <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+    <label for="new-role-name">{{t "admin.roles.name"}}</label>
+    <input class="input" id="new-role-name" name="name" required pattern="[a-z][a-z0-9_-]{0,63}" maxlength="64" autocomplete="off" aria-describedby="new-role-name-hint">
+    <small id="new-role-name-hint">{{t "admin.roles.name_hint"}}</small>
+    <fieldset>
+      <legend>{{t "admin.roles.permissions"}}</legend>
+      <label class="check" for="new-role-read"><input class="check-box" id="new-role-read" type="checkbox" name="permissions" value="read"> {{t "admin.roles.permission.read"}}</label>
+      <label class="check" for="new-role-write"><input class="check-box" id="new-role-write" type="checkbox" name="permissions" value="write"> {{t "admin.roles.permission.write"}}</label>
+      <label class="check" for="new-role-delete"><input class="check-box" id="new-role-delete" type="checkbox" name="permissions" value="delete"> {{t "admin.roles.permission.delete"}}</label>
+      <label class="check" for="new-role-moderate"><input class="check-box" id="new-role-moderate" type="checkbox" name="permissions" value="moderate"> {{t "admin.roles.permission.moderate"}}</label>
+    </fieldset>
+    <button class="btn btn-primary" type="submit">{{t "admin.roles.create.submit"}}</button>
+  </form>
+</section>
+{{end}}
+{{end}}
