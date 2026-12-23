@@ -90,7 +90,7 @@ func TestPasskeyPrincipalForLoginResolvesServerAdminOwner(t *testing.T) {
 	if err := rt.db.CreateServerAdmin(admin); err != nil {
 		t.Fatalf("create server admin: %v", err)
 	}
-	if _, err := rt.db.ExecR(`INSERT INTO passkeys (id, credential_id, user_type, user_id, name, public_key, rp_id, transports, aaguid, credential_json, status) VALUES (?, ?, 'admin', ?, ?, ?, ?, ?, ?, ?, 'active')`, "admin-login-passkey", "admin-login-credential", admin.ID, "Security key", "public-key", rpID, "[]", "test-aaguid", `{}`); err != nil {
+	if _, err := rt.db.ExecR(`INSERT INTO passkeys (id, credential_id, user_type, user_id, name, public_key, rp_id, transports, aaguid, credential_json, state) VALUES (?, ?, 'admin', ?, ?, ?, ?, ?, ?, ?, 'active')`, "admin-login-passkey", "admin-login-credential", admin.ID, "Security key", "public-key", rpID, "[]", "test-aaguid", `{}`); err != nil {
 		t.Fatalf("insert server admin passkey: %v", err)
 	}
 	principal, err := rt.passkeyPrincipalForLogin("admin", admin.ID, rpID)
@@ -108,7 +108,7 @@ func TestStartupBindsLegacyPasskeysToResolvedRP(t *testing.T) {
 	if err := rt.db.CreateServerAdmin(admin); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := rt.db.ExecR(`INSERT INTO passkeys (id, credential_id, user_type, user_id, name, public_key, transports, aaguid, credential_json, status) VALUES (?, ?, 'admin', ?, ?, ?, ?, ?, ?, 'active')`, "startup-rp-passkey", "startup-rp-credential", admin.ID, "Security key", "public-key", "[]", "test-aaguid", `{}`); err != nil {
+	if _, err := rt.db.ExecR(`INSERT INTO passkeys (id, credential_id, user_type, user_id, name, public_key, transports, aaguid, credential_json, state) VALUES (?, ?, 'admin', ?, ?, ?, ?, ?, ?, 'active')`, "startup-rp-passkey", "startup-rp-credential", admin.ID, "Security key", "public-key", "[]", "test-aaguid", `{}`); err != nil {
 		t.Fatalf("insert legacy passkey: %v", err)
 	}
 	bindLegacyPasskeysToStartupRP(rt.db, "example.com")

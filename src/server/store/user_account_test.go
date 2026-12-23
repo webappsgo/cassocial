@@ -233,7 +233,7 @@ func TestTypedAdminPasskeyLoginPersistence(t *testing.T) {
 		t.Fatalf("create admin passkey owner: %v", err)
 	}
 	now := time.Now().UTC()
-	if _, err := db.ExecR(`INSERT INTO passkeys (id, credential_id, user_type, user_id, name, public_key, transports, aaguid, credential_json, status, created_at) VALUES (?, ?, 'admin', ?, ?, ?, ?, ?, ?, 'active', ?)`, "admin-passkey-row", "admin-credential", admin.ID, "Security key", "public-key", "[]", "test-aaguid", `{}`, db.BindTime(now)); err != nil {
+	if _, err := db.ExecR(`INSERT INTO passkeys (id, credential_id, user_type, user_id, name, public_key, transports, aaguid, credential_json, state, created_at) VALUES (?, ?, 'admin', ?, ?, ?, ?, ?, ?, 'active', ?)`, "admin-passkey-row", "admin-credential", admin.ID, "Security key", "public-key", "[]", "test-aaguid", `{}`, db.BindTime(now)); err != nil {
 		t.Fatalf("create admin passkey: %v", err)
 	}
 	if enabled, err := db.HasActiveMFA("admin", admin.ID); err != nil || !enabled {
@@ -273,7 +273,7 @@ func TestDisableAdminTOTPKeepsRecoveryKeysWhenPasskeyRemains(t *testing.T) {
 		t.Fatal(err)
 	}
 	now := time.Now().UTC()
-	if _, err := db.ExecR(`INSERT INTO passkeys (id, credential_id, user_type, user_id, name, public_key, transports, aaguid, credential_json, status, created_at) VALUES (?, ?, 'admin', ?, ?, ?, ?, ?, ?, 'active', ?)`, "mfa-disable-passkey", "mfa-disable-credential", admin.ID, "Security key", "public-key", "[]", "test-aaguid", `{}`, db.BindTime(now)); err != nil {
+	if _, err := db.ExecR(`INSERT INTO passkeys (id, credential_id, user_type, user_id, name, public_key, transports, aaguid, credential_json, state, created_at) VALUES (?, ?, 'admin', ?, ?, ?, ?, ?, ?, 'active', ?)`, "mfa-disable-passkey", "mfa-disable-credential", admin.ID, "Security key", "public-key", "[]", "test-aaguid", `{}`, db.BindTime(now)); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := db.StoreTOTPSecret("admin", admin.ID, "JBSWY3DPEHPK3PXP", "active", nil, []byte(strings.Repeat("k", 32)), now); err != nil {
@@ -362,7 +362,7 @@ func TestWebAuthnUserHandleIsStablePerRelyingParty(t *testing.T) {
 	if err := db.CreateServerAdmin(legacy); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := db.ExecR(`INSERT INTO passkeys (id, credential_id, user_type, user_id, name, public_key, transports, aaguid, credential_json, status, created_at) VALUES (?, ?, 'admin', ?, ?, ?, ?, ?, ?, 'active', ?)`, "legacy-handle-passkey", "legacy-handle-credential", legacy.ID, "Key", "key", "[]", "aaguid", `{}`, db.BindTime(time.Now().UTC())); err != nil {
+	if _, err := db.ExecR(`INSERT INTO passkeys (id, credential_id, user_type, user_id, name, public_key, transports, aaguid, credential_json, state, created_at) VALUES (?, ?, 'admin', ?, ?, ?, ?, ?, ?, 'active', ?)`, "legacy-handle-passkey", "legacy-handle-credential", legacy.ID, "Key", "key", "[]", "aaguid", `{}`, db.BindTime(time.Now().UTC())); err != nil {
 		t.Fatal(err)
 	}
 	if count, err := db.CountUnscopedPasskeys(); err != nil || count != 1 {
@@ -426,7 +426,7 @@ func TestRenamePasskeyRequiresActiveCredentialOwnedByTypedAccount(t *testing.T) 
 		t.Fatalf("create server admin: %v", err)
 	}
 	now := time.Now().UTC()
-	if _, err := db.ExecR(`INSERT INTO passkeys (id, credential_id, user_type, user_id, name, public_key, transports, aaguid, credential_json, status, created_at) VALUES (?, ?, 'admin', ?, ?, ?, ?, ?, ?, 'active', ?)`, "rename-passkey", "rename-credential", admin.ID, "Old label", "public-key", "[]", "test-aaguid", `{}`, db.BindTime(now)); err != nil {
+	if _, err := db.ExecR(`INSERT INTO passkeys (id, credential_id, user_type, user_id, name, public_key, transports, aaguid, credential_json, state, created_at) VALUES (?, ?, 'admin', ?, ?, ?, ?, ?, ?, 'active', ?)`, "rename-passkey", "rename-credential", admin.ID, "Old label", "public-key", "[]", "test-aaguid", `{}`, db.BindTime(now)); err != nil {
 		t.Fatalf("insert active passkey: %v", err)
 	}
 	updated, err := db.RenamePasskey("admin", admin.ID, "rename-passkey", "New label")
@@ -446,13 +446,13 @@ func TestClearPendingMFAEnrollmentPreservesActivePasskeys(t *testing.T) {
 	}
 	now := time.Now().UTC()
 	for _, item := range []struct {
-		id, credentialID, status string
+		id, credentialID, state string
 	}{
 		{"active-passkey", "active-credential", "active"},
 		{"pending-passkey", "pending-credential", "pending_ack"},
 	} {
-		if _, err := db.ExecR(`INSERT INTO passkeys (id, credential_id, user_type, user_id, name, public_key, transports, aaguid, credential_json, status, created_at) VALUES (?, ?, 'admin', ?, ?, ?, ?, ?, ?, ?, ?)`, item.id, item.credentialID, admin.ID, item.id, "public-key", "[]", "test-aaguid", `{}`, item.status, db.BindTime(now)); err != nil {
-			t.Fatalf("insert %s passkey: %v", item.status, err)
+		if _, err := db.ExecR(`INSERT INTO passkeys (id, credential_id, user_type, user_id, name, public_key, transports, aaguid, credential_json, state, created_at) VALUES (?, ?, 'admin', ?, ?, ?, ?, ?, ?, ?, ?)`, item.id, item.credentialID, admin.ID, item.id, "public-key", "[]", "test-aaguid", `{}`, item.state, db.BindTime(now)); err != nil {
+			t.Fatalf("insert %s passkey: %v", item.state, err)
 		}
 	}
 	expires := now.Add(10 * time.Minute)
@@ -471,8 +471,8 @@ func TestClearPendingMFAEnrollmentPreservesActivePasskeys(t *testing.T) {
 		args  []any
 		count *int
 	}{
-		{`SELECT COUNT(*) FROM passkeys WHERE user_type = 'admin' AND user_id = ? AND status = 'active'`, []any{admin.ID}, &activePasskeys},
-		{`SELECT COUNT(*) FROM passkeys WHERE user_type = 'admin' AND user_id = ? AND status = 'pending_ack'`, []any{admin.ID}, &pendingPasskeys},
+		{`SELECT COUNT(*) FROM passkeys WHERE user_type = 'admin' AND user_id = ? AND state = 'active'`, []any{admin.ID}, &activePasskeys},
+		{`SELECT COUNT(*) FROM passkeys WHERE user_type = 'admin' AND user_id = ? AND state = 'pending_ack'`, []any{admin.ID}, &pendingPasskeys},
 		{`SELECT COUNT(*) FROM totp_secrets WHERE user_type = 'admin' AND user_id = ? AND state <> 'active'`, []any{admin.ID}, &pendingTOTP},
 		{`SELECT COUNT(*) FROM webauthn_challenges WHERE user_type = 'admin' AND user_id = ? AND purpose = 'register' AND used_at IS NULL`, []any{admin.ID}, &registrationChallenges},
 	}

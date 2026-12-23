@@ -169,7 +169,7 @@ func (db *DB) ensureUserAccountTables() error {
 		transports TEXT,
 		aaguid VARCHAR(128),
 		credential_json TEXT NOT NULL,
-		status VARCHAR(16) NOT NULL DEFAULT 'active',
+		state VARCHAR(16) NOT NULL DEFAULT 'active' CHECK (state IN ('pending_ack', 'active', 'unreadable')),
 		ack_hash CHAR(64),
 		recovery_hashes TEXT,
 		recovery_digest CHAR(64),
@@ -296,6 +296,17 @@ func (db *DB) ensureUserAccountColumns() error {
 	if db.Driver == "sqlserver" {
 		rpIDType = "NVARCHAR(253)"
 	}
+	stateExists, err := db.tableColumnExists("passkeys", "state")
+	if err != nil {
+		return fmt.Errorf("inspect passkeys.state: %w", err)
+	}
+	legacyStatusExists, err := db.tableColumnExists("passkeys", "status")
+	if err != nil {
+		return fmt.Errorf("inspect legacy passkeys.status: %w", err)
+	}
+	if err := db.migratePasskeyLifecycleState(stateExists, legacyStatusExists); err != nil {
+		return err
+	}
 	for _, column := range []struct{ name, typeSQL string }{
 		{"user_type", "VARCHAR(16) NOT NULL DEFAULT 'user'"},
 		{"rp_id", rpIDType + " NOT NULL DEFAULT ''"},
@@ -321,6 +332,37 @@ func (db *DB) ensureUserAccountColumns() error {
 	}
 	if err := db.ensureSQLServerVarcharWidth(db.tableName("trusted_devices"), "user_type", "NVARCHAR(16)", 32); err != nil {
 		return fmt.Errorf("migrate SQL Server trusted_devices.user_type: %w", err)
+	}
+	return nil
+}
+
+func (db *DB) migratePasskeyLifecycleState(stateExists, legacyStatusExists bool) error {
+	addState := `ALTER TABLE passkeys ADD COLUMN state VARCHAR(16) NOT NULL DEFAULT 'active' CHECK (state IN ('pending_ack', 'active', 'unreadable'))`
+	backfill := `UPDATE passkeys SET state = CASE WHEN status = 'pending_ack' THEN 'pending_ack' WHEN status = 'active' THEN 'active' ELSE 'unreadable' END WHERE state = 'active' AND COALESCE(status, '') <> 'active'`
+	if db.Driver == "mysql" && !stateExists {
+		if _, err := db.Exec(addState); err != nil {
+			return fmt.Errorf("add passkeys.state: %w", err)
+		}
+		stateExists = true
+	}
+	if !stateExists || legacyStatusExists {
+		if err := db.writeUsers(context.Background(), func(tx *sql.Tx) error {
+			if !stateExists {
+				query := db.Rebind(db.adaptSQL(addState))
+				if _, err := tx.Exec(query); err != nil {
+					return fmt.Errorf("add passkeys.state: %w", err)
+				}
+			}
+			if legacyStatusExists {
+				query := db.Rebind(db.adaptSQL(backfill))
+				if _, err := tx.Exec(query); err != nil {
+					return fmt.Errorf("migrate legacy passkeys.status: %w", err)
+				}
+			}
+			return nil
+		}); err != nil {
+			return err
+		}
 	}
 	return nil
 }

@@ -3034,6 +3034,15 @@ FROM users
 ORDER BY created_at DESC
 LIMIT ? OFFSET ?
 `, limit, offset)
+	if db.Driver == "sqlserver" {
+		rows, err = db.QueryR(`
+SELECT id, username, email, COALESCE(password_hash, ''), role, status,
+       email_verified, created_at, updated_at, last_login
+FROM users
+ORDER BY created_at DESC
+OFFSET ? ROWS FETCH NEXT ? ROWS ONLY
+`, offset, limit)
+	}
 	if err != nil {
 		return nil, err
 	}

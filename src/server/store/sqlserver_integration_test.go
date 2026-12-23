@@ -76,6 +76,7 @@ func TestSQLServerIntegrationSchemaAccountsAndProfiles(t *testing.T) {
 		public_key NVARCHAR(MAX) NOT NULL,
 		rp_id NVARCHAR(MAX) NOT NULL DEFAULT '',
 		sign_count BIGINT NOT NULL DEFAULT 0,
+		status NVARCHAR(16) NOT NULL DEFAULT 'active',
 		created_at DATETIME2 NOT NULL DEFAULT SYSUTCDATETIME()
 	)`, passkeysTable)
 	if _, err := db.Exec(legacyPasskeysDDL); err != nil {
@@ -128,8 +129,18 @@ func TestSQLServerIntegrationSchemaAccountsAndProfiles(t *testing.T) {
 	if err := db.QueryRowR(fmt.Sprintf(`SELECT rp_id FROM %s WHERE id = ?`, passkeysTable), "legacy-passkey").Scan(&migratedRPID); err != nil || migratedRPID != "example.invalid" {
 		t.Fatalf("migrate SQL Server passkey RP ID: value=%q error=%v", migratedRPID, err)
 	}
+	var migratedPasskeyState string
+	if err := db.QueryRowR(fmt.Sprintf(`SELECT state FROM %s WHERE id = ?`, passkeysTable), "legacy-passkey").Scan(&migratedPasskeyState); err != nil || migratedPasskeyState != "active" {
+		t.Fatalf("migrate legacy SQL Server passkey state: state=%q error=%v", migratedPasskeyState, err)
+	}
+	if _, err := db.ExecR(fmt.Sprintf(`UPDATE %s SET status = 'pending_ack' WHERE id = ?`, passkeysTable), "legacy-passkey"); err != nil {
+		t.Fatalf("simulate interrupted SQL Server passkey state migration: %v", err)
+	}
 	if err := db.EnsureSchema(); err != nil {
 		t.Fatalf("repeat SQL Server schema initialization: %v", err)
+	}
+	if err := db.QueryRowR(fmt.Sprintf(`SELECT state FROM %s WHERE id = ?`, passkeysTable), "legacy-passkey").Scan(&migratedPasskeyState); err != nil || migratedPasskeyState != "pending_ack" {
+		t.Fatalf("resume SQL Server passkey state migration: state=%q error=%v", migratedPasskeyState, err)
 	}
 	for _, column := range []struct {
 		table string
@@ -342,6 +353,10 @@ func TestSQLServerIntegrationSchemaAccountsAndProfiles(t *testing.T) {
 	}
 	if user.ID == "" {
 		t.Fatal("SQL Server user insert did not return an identity")
+	}
+	listedUsers, err := db.ListUsers(10, 0)
+	if err != nil || len(listedUsers) != 1 || listedUsers[0].ID != user.ID {
+		t.Fatalf("page SQL Server users: users=%#v error=%v", listedUsers, err)
 	}
 	activityAt := time.Now().UTC()
 	if err := db.RecordUserActivity(user.ID, "api_request", "success", activityAt); err != nil {

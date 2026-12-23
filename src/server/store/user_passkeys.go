@@ -270,7 +270,7 @@ func (db *DB) ListPasskeys(userType, userID string) ([]UserPasskey, error) {
 	if err != nil {
 		return nil, err
 	}
-	rows, err := db.QueryR(`SELECT id, name, created_at, last_used_at FROM passkeys WHERE user_type = ? AND user_id = ? AND status = 'active' ORDER BY created_at, id`, userType, ownerIDArg)
+	rows, err := db.QueryR(`SELECT id, name, created_at, last_used_at FROM passkeys WHERE user_type = ? AND user_id = ? AND state = 'active' ORDER BY created_at, id`, userType, ownerIDArg)
 	if err != nil {
 		return nil, err
 	}
@@ -316,7 +316,7 @@ func (db *DB) getPasskeyCredentials(userType, userID, rpID string) ([]UserPasske
 	if err != nil {
 		return nil, err
 	}
-	query := `SELECT id, name, created_at, last_used_at, credential_json, rp_id FROM passkeys WHERE user_type = ? AND user_id = ? AND status = 'active'`
+	query := `SELECT id, name, created_at, last_used_at, credential_json, rp_id FROM passkeys WHERE user_type = ? AND user_id = ? AND state = 'active'`
 	args := []any{userType, ownerIDArg}
 	if rpID != "" {
 		query += ` AND rp_id = ?`
@@ -508,7 +508,7 @@ func (db *DB) DeleteExpiredPasskeyState(now time.Time) error {
 	if _, err := db.ExecR(`DELETE FROM reauth_proofs WHERE expires_at <= ? OR used_at IS NOT NULL`, db.BindTime(now)); err != nil {
 		return err
 	}
-	_, err := db.ExecR(`DELETE FROM passkeys WHERE status = 'pending_ack' AND pending_expires_at <= ?`, db.BindTime(now))
+	_, err := db.ExecR(`DELETE FROM passkeys WHERE state = 'pending_ack' AND pending_expires_at <= ?`, db.BindTime(now))
 	return err
 }
 
@@ -537,7 +537,7 @@ func (db *DB) CreatePendingPasskey(passkey PasskeyCredential, acknowledgementHas
 	return db.writeFor(context.Background(), true, func(tx *sql.Tx) error {
 		for _, query := range []string{
 			`DELETE FROM webauthn_challenges WHERE user_type = ? AND user_id = ? AND purpose = 'register' AND used_at IS NULL`,
-			`DELETE FROM passkeys WHERE user_type = ? AND user_id = ? AND status = 'pending_ack'`,
+			`DELETE FROM passkeys WHERE user_type = ? AND user_id = ? AND state = 'pending_ack'`,
 			`DELETE FROM totp_secrets WHERE user_type = ? AND user_id = ? AND state <> 'active'`,
 			`DELETE FROM recovery_acknowledgements WHERE user_type = ? AND user_id = ? AND used_at IS NULL`,
 			`DELETE FROM recovery_keys WHERE user_type = ? AND user_id = ? AND state = 'pending_ack'`,
@@ -546,7 +546,7 @@ func (db *DB) CreatePendingPasskey(passkey PasskeyCredential, acknowledgementHas
 				return err
 			}
 		}
-		_, err := tx.Exec(db.Rebind(`INSERT INTO passkeys (id, credential_id, user_type, user_id, name, public_key, rp_id, sign_count, transports, aaguid, credential_json, status, ack_hash, recovery_hashes, recovery_digest, pending_expires_at, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending_ack', ?, ?, ?, ?, ?)`), passkey.ID, passkey.CredentialID, passkey.UserType, ownerIDArg, passkey.Name, passkey.PublicKey, passkey.RPID, passkey.SignCount, passkey.Transports, passkey.AAGUID, passkey.CredentialJSON, acknowledgementHash, string(hashesJSON), recoveryDigest, db.BindTime(expires), db.BindTime(passkey.CreatedAt))
+		_, err := tx.Exec(db.Rebind(`INSERT INTO passkeys (id, credential_id, user_type, user_id, name, public_key, rp_id, sign_count, transports, aaguid, credential_json, state, ack_hash, recovery_hashes, recovery_digest, pending_expires_at, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending_ack', ?, ?, ?, ?, ?)`), passkey.ID, passkey.CredentialID, passkey.UserType, ownerIDArg, passkey.Name, passkey.PublicKey, passkey.RPID, passkey.SignCount, passkey.Transports, passkey.AAGUID, passkey.CredentialJSON, acknowledgementHash, string(hashesJSON), recoveryDigest, db.BindTime(expires), db.BindTime(passkey.CreatedAt))
 		return err
 	})
 }
@@ -567,7 +567,7 @@ func (db *DB) GetUserPasskeyByCredentialID(credentialID string) (*PasskeyCredent
 func (db *DB) GetPasskeyByCredentialID(credentialID string) (*PasskeyCredential, error) {
 	var passkey PasskeyCredential
 	var lastUsedAt sql.NullTime
-	err := db.QueryRowR(`SELECT id, credential_id, user_type, user_id, name, public_key, rp_id, sign_count, transports, aaguid, credential_json, created_at, last_used_at FROM passkeys WHERE credential_id = ? AND user_type IN ('user', 'admin') AND status = 'active'`, credentialID).Scan(&passkey.ID, &passkey.CredentialID, &passkey.UserType, &passkey.UserID, &passkey.Name, &passkey.PublicKey, &passkey.RPID, &passkey.SignCount, &passkey.Transports, &passkey.AAGUID, &passkey.CredentialJSON, &passkey.CreatedAt, &lastUsedAt)
+	err := db.QueryRowR(`SELECT id, credential_id, user_type, user_id, name, public_key, rp_id, sign_count, transports, aaguid, credential_json, created_at, last_used_at FROM passkeys WHERE credential_id = ? AND user_type IN ('user', 'admin') AND state = 'active'`, credentialID).Scan(&passkey.ID, &passkey.CredentialID, &passkey.UserType, &passkey.UserID, &passkey.Name, &passkey.PublicKey, &passkey.RPID, &passkey.SignCount, &passkey.Transports, &passkey.AAGUID, &passkey.CredentialJSON, &passkey.CreatedAt, &lastUsedAt)
 	if err != nil {
 		return nil, err
 	}
@@ -587,7 +587,7 @@ func (db *DB) UpdatePasskeyCredential(id, userType, credentialJSON string, signC
 	if userType != "user" && userType != "admin" {
 		return fmt.Errorf("unsupported passkey owner type %q", userType)
 	}
-	_, err := db.ExecR(`UPDATE passkeys SET credential_json = ?, sign_count = ?, last_used_at = ? WHERE id = ? AND user_type = ? AND status = 'active'`, credentialJSON, signCount, db.BindTime(now), id, userType)
+	_, err := db.ExecR(`UPDATE passkeys SET credential_json = ?, sign_count = ?, last_used_at = ? WHERE id = ? AND user_type = ? AND state = 'active'`, credentialJSON, signCount, db.BindTime(now), id, userType)
 	return err
 }
 
@@ -609,7 +609,7 @@ func (db *DB) AcknowledgePasskey(userType, userID, acknowledgementHash string, n
 		passkeysTable := db.tableName("passkeys")
 		recoveryTable := db.tableName("recovery_keys")
 		var id, hashesJSON, digest string
-		query := db.Rebind(fmt.Sprintf(`SELECT id, recovery_hashes, recovery_digest FROM %s WHERE user_type = ? AND user_id = ? AND status = 'pending_ack' AND ack_hash = ? AND pending_expires_at > ?`, passkeysTable))
+		query := db.Rebind(fmt.Sprintf(`SELECT id, recovery_hashes, recovery_digest FROM %s WHERE user_type = ? AND user_id = ? AND state = 'pending_ack' AND ack_hash = ? AND pending_expires_at > ?`, passkeysTable))
 		if err := tx.QueryRow(query, userType, ownerIDArg, acknowledgementHash, db.BindTime(now)).Scan(&id, &hashesJSON, &digest); err != nil {
 			if errors.Is(err, sql.ErrNoRows) {
 				return ErrPasskeyNotAcknowledgable
@@ -628,7 +628,7 @@ func (db *DB) AcknowledgePasskey(userType, userID, acknowledgementHash string, n
 		if fmt.Sprintf("%x", sha256.Sum256(digestData)) != digest {
 			return ErrPasskeyNotAcknowledgable
 		}
-		result, err := tx.Exec(db.Rebind(fmt.Sprintf(`UPDATE %s SET status = 'active', ack_hash = NULL, recovery_hashes = NULL, recovery_digest = NULL, pending_expires_at = NULL WHERE id = ? AND user_type = ? AND user_id = ? AND status = 'pending_ack'`, passkeysTable)), id, userType, ownerIDArg)
+		result, err := tx.Exec(db.Rebind(fmt.Sprintf(`UPDATE %s SET state = 'active', ack_hash = NULL, recovery_hashes = NULL, recovery_digest = NULL, pending_expires_at = NULL WHERE id = ? AND user_type = ? AND user_id = ? AND state = 'pending_ack'`, passkeysTable)), id, userType, ownerIDArg)
 		if err != nil {
 			return err
 		}
@@ -704,10 +704,10 @@ func (db *DB) RenamePasskey(userType, userID, passkeyID, name string) (*UserPass
 	}
 	var passkey UserPasskey
 	var lastUsed sql.NullTime
-	if err := db.QueryRowR(`SELECT id, name, created_at, last_used_at FROM passkeys WHERE id = ? AND user_type = ? AND user_id = ? AND status = 'active'`, passkeyID, userType, ownerIDArg).Scan(&passkey.ID, &passkey.Name, &passkey.CreatedAt, &lastUsed); err != nil {
+	if err := db.QueryRowR(`SELECT id, name, created_at, last_used_at FROM passkeys WHERE id = ? AND user_type = ? AND user_id = ? AND state = 'active'`, passkeyID, userType, ownerIDArg).Scan(&passkey.ID, &passkey.Name, &passkey.CreatedAt, &lastUsed); err != nil {
 		return nil, err
 	}
-	result, err := db.ExecR(`UPDATE passkeys SET name = ? WHERE id = ? AND user_type = ? AND user_id = ? AND status = 'active'`, name, passkeyID, userType, ownerIDArg)
+	result, err := db.ExecR(`UPDATE passkeys SET name = ? WHERE id = ? AND user_type = ? AND user_id = ? AND state = 'active'`, name, passkeyID, userType, ownerIDArg)
 	if err != nil {
 		return nil, err
 	}

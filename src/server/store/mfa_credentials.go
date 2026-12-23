@@ -440,7 +440,7 @@ func (db *DB) StoreTOTPSecret(userType, userID, secret, state string, expiresAt 
 		err := db.writeFor(context.Background(), true, func(tx *sql.Tx) error {
 			for _, pendingQuery := range []string{
 				`DELETE FROM webauthn_challenges WHERE user_type = ? AND user_id = ? AND purpose = 'register' AND used_at IS NULL`,
-				`DELETE FROM passkeys WHERE user_type = ? AND user_id = ? AND status = 'pending_ack'`,
+				`DELETE FROM passkeys WHERE user_type = ? AND user_id = ? AND state = 'pending_ack'`,
 				`DELETE FROM totp_secrets WHERE user_type = ? AND user_id = ? AND state <> 'active'`,
 				`DELETE FROM recovery_acknowledgements WHERE user_type = ? AND user_id = ? AND used_at IS NULL`,
 				`DELETE FROM recovery_keys WHERE user_type = ? AND user_id = ? AND state = 'pending_ack'`,
@@ -561,7 +561,7 @@ func (db *DB) HasActiveMFA(userType, userID string) (bool, error) {
 	if count > 0 {
 		return true, nil
 	}
-	err = db.QueryRowR(`SELECT COUNT(*) FROM passkeys WHERE user_type = ? AND user_id = ? AND status = 'active'`, userType, ownerIDArg).Scan(&count)
+	err = db.QueryRowR(`SELECT COUNT(*) FROM passkeys WHERE user_type = ? AND user_id = ? AND state = 'active'`, userType, ownerIDArg).Scan(&count)
 	return count > 0, err
 }
 
@@ -586,7 +586,7 @@ func (db *DB) HasActiveMFAForMethods(userType, userID string, methods []string) 
 			}
 		case "passkey":
 			var count int
-			if err := db.QueryRowR(`SELECT COUNT(*) FROM passkeys WHERE user_type = ? AND user_id = ? AND status = 'active'`, userType, ownerIDArg).Scan(&count); err != nil {
+			if err := db.QueryRowR(`SELECT COUNT(*) FROM passkeys WHERE user_type = ? AND user_id = ? AND state = 'active'`, userType, ownerIDArg).Scan(&count); err != nil {
 				return false, err
 			}
 			if count > 0 {
@@ -662,7 +662,7 @@ func (db *DB) DisableTOTP(userType, userID string) error {
 	passkeysTable := db.tableName("passkeys")
 	return db.writeFor(context.Background(), true, func(tx *sql.Tx) error {
 		var passkeyCount int
-		if err := tx.QueryRow(db.Rebind(fmt.Sprintf(`SELECT COUNT(*) FROM %s WHERE user_type = ? AND user_id = ? AND status = 'active'`, passkeysTable)), userType, ownerIDArg).Scan(&passkeyCount); err != nil {
+		if err := tx.QueryRow(db.Rebind(fmt.Sprintf(`SELECT COUNT(*) FROM %s WHERE user_type = ? AND user_id = ? AND state = 'active'`, passkeysTable)), userType, ownerIDArg).Scan(&passkeyCount); err != nil {
 			return err
 		}
 		keepRecoveryKeys := passkeyCount > 0
@@ -833,7 +833,7 @@ func (db *DB) ClearPendingMFAEnrollment(userType, userID string) error {
 	return db.writeFor(context.Background(), true, func(tx *sql.Tx) error {
 		for _, query := range []string{
 			`DELETE FROM webauthn_challenges WHERE user_type = ? AND user_id = ? AND purpose = 'register' AND used_at IS NULL`,
-			`DELETE FROM passkeys WHERE user_type = ? AND user_id = ? AND status = 'pending_ack'`,
+			`DELETE FROM passkeys WHERE user_type = ? AND user_id = ? AND state = 'pending_ack'`,
 			`DELETE FROM totp_secrets WHERE user_type = ? AND user_id = ? AND state <> 'active'`,
 			`DELETE FROM recovery_acknowledgements WHERE user_type = ? AND user_id = ? AND used_at IS NULL`,
 			`DELETE FROM recovery_keys WHERE user_type = ? AND user_id = ? AND state = 'pending_ack'`,

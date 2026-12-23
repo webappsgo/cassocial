@@ -174,7 +174,7 @@ func TestRequiredAdminMFAAllowsOnlyEnrollmentUntilFactorExists(t *testing.T) {
 	if response.Code != http.StatusOK {
 		t.Fatalf("unenrolled Admin security page response=%d body=%q", response.Code, response.Body.String())
 	}
-	if _, err := rt.db.ExecR(`INSERT INTO passkeys (id, credential_id, user_type, user_id, name, public_key, transports, aaguid, credential_json, status) VALUES (?, ?, 'admin', ?, ?, ?, ?, ?, ?, 'active')`, "required-mfa-passkey", "required-mfa-credential", admin.ID, "Security key", "public-key", "[]", "test-aaguid", `{}`); err != nil {
+	if _, err := rt.db.ExecR(`INSERT INTO passkeys (id, credential_id, user_type, user_id, name, public_key, transports, aaguid, credential_json, state) VALUES (?, ?, 'admin', ?, ?, ?, ?, ?, ?, 'active')`, "required-mfa-passkey", "required-mfa-credential", admin.ID, "Security key", "public-key", "[]", "test-aaguid", `{}`); err != nil {
 		t.Fatal(err)
 	}
 	response = httptest.NewRecorder()
@@ -195,7 +195,7 @@ func TestRequiredAdminMFARejectsRemovalOfLastPasskey(t *testing.T) {
 	if err := rt.db.CreateServerAdmin(admin); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := rt.db.ExecR(`INSERT INTO passkeys (id, credential_id, user_type, user_id, name, public_key, transports, aaguid, credential_json, status, created_at) VALUES (?, ?, 'admin', ?, ?, ?, ?, ?, ?, 'active', ?)`, "required-last-passkey", "required-last-credential", admin.ID, "Security key", "public-key", "[]", "test-aaguid", `{}`, rt.db.BindTime(time.Now().UTC())); err != nil {
+	if _, err := rt.db.ExecR(`INSERT INTO passkeys (id, credential_id, user_type, user_id, name, public_key, transports, aaguid, credential_json, state, created_at) VALUES (?, ?, 'admin', ?, ?, ?, ?, ?, ?, 'active', ?)`, "required-last-passkey", "required-last-credential", admin.ID, "Security key", "public-key", "[]", "test-aaguid", `{}`, rt.db.BindTime(time.Now().UTC())); err != nil {
 		t.Fatal(err)
 	}
 	request := func(body string) *http.Request {
@@ -236,7 +236,7 @@ func TestAdminPasskeyRevocationRequiresPasswordAndRemovesOwnedCredential(t *test
 	if err := rt.db.CreateServerAdmin(admin); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := rt.db.ExecR(`INSERT INTO passkeys (id, credential_id, user_type, user_id, name, public_key, transports, aaguid, credential_json, status) VALUES (?, ?, 'admin', ?, ?, ?, ?, ?, ?, 'active')`, "revocable-passkey", "revocable-credential", admin.ID, "Security key", "public-key", "[]", "test-aaguid", `{}`); err != nil {
+	if _, err := rt.db.ExecR(`INSERT INTO passkeys (id, credential_id, user_type, user_id, name, public_key, transports, aaguid, credential_json, state) VALUES (?, ?, 'admin', ?, ?, ?, ?, ?, ?, 'active')`, "revocable-passkey", "revocable-credential", admin.ID, "Security key", "public-key", "[]", "test-aaguid", `{}`); err != nil {
 		t.Fatal(err)
 	}
 	request := func(body string) *http.Request {
