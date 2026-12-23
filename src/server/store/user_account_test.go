@@ -408,6 +408,10 @@ func TestWebAuthnUserHandleIsStablePerRelyingParty(t *testing.T) {
 		t.Fatalf("other RP handle = %q, %v; want a distinct handle", otherRP, err)
 	}
 
+	legacyUserID := createAccountIDTestUser(t, db, "", "legacy-webauthn-user", "legacy-webauthn-user@example.invalid", "hash")
+	if _, err := db.ExecR(`INSERT INTO passkeys (id, credential_id, user_type, user_id, name, public_key, transports, aaguid, credential_json, state, created_at) VALUES (?, ?, 'user', ?, ?, ?, ?, ?, ?, 'active', ?)`, "legacy-user-handle-passkey", "legacy-user-handle-credential", legacyUserID, "Key", "key", "[]", "aaguid", `{}`, time.Now().UTC().Unix()); err != nil {
+		t.Fatal(err)
+	}
 	legacy := &ServerAdmin{ID: "legacy-webauthn-handle", Username: "legacy-webauthn-handle", Email: "legacy-webauthn-handle@example.invalid", PasswordHash: "hash"}
 	if err := db.CreateServerAdmin(legacy); err != nil {
 		t.Fatal(err)
@@ -415,14 +419,18 @@ func TestWebAuthnUserHandleIsStablePerRelyingParty(t *testing.T) {
 	if _, err := db.ExecR(`INSERT INTO passkeys (id, credential_id, user_type, user_id, name, public_key, transports, aaguid, credential_json, state, created_at) VALUES (?, ?, 'admin', ?, ?, ?, ?, ?, ?, 'active', ?)`, "legacy-handle-passkey", "legacy-handle-credential", legacy.ID, "Key", "key", "[]", "aaguid", `{}`, time.Now().UTC().Unix()); err != nil {
 		t.Fatal(err)
 	}
-	if count, err := db.CountUnscopedPasskeys(); err != nil || count != 1 {
-		t.Fatalf("count unscoped legacy passkeys = %d, %v; want 1", count, err)
+	if count, err := db.CountUnscopedPasskeys(); err != nil || count != 2 {
+		t.Fatalf("count unscoped legacy passkeys = %d, %v; want 2", count, err)
 	}
-	if count, err := db.BindUnscopedPasskeysToRP("example.test"); err != nil || count != 1 {
-		t.Fatalf("bind all legacy passkeys to startup RP = %d, %v; want 1", count, err)
+	if count, err := db.BindUnscopedPasskeysToRP("example.test"); err != nil || count != 2 {
+		t.Fatalf("bind all legacy passkeys to startup RP = %d, %v; want 2", count, err)
 	}
 	if count, err := db.CountUnscopedPasskeys(); err != nil || count != 0 {
 		t.Fatalf("unscoped legacy passkeys after binding = %d, %v; want 0", count, err)
+	}
+	legacyUserHandle, err := db.GetOrCreateWebAuthnUserHandle("user", legacyUserID, "example.test")
+	if err != nil || legacyUserHandle != legacyUserID {
+		t.Fatalf("existing Regular User credential handle = %q, %v; want preserved legacy account handle %q", legacyUserHandle, err, legacyUserID)
 	}
 	legacyHandle, err := db.GetOrCreateWebAuthnUserHandle("admin", legacy.ID, "example.test")
 	if err != nil || legacyHandle != legacy.ID {
