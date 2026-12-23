@@ -226,6 +226,56 @@ func TestPasskeyAcknowledgementUsesCanonicalRecoveryKeys(t *testing.T) {
 	}
 }
 
+func TestMigrateLegacyPasskeyTimestampsToUnixSeconds(t *testing.T) {
+	db := newTestDB(t)
+	if _, err := db.Exec(`DROP TABLE passkeys`); err != nil {
+		t.Fatalf("drop current passkeys table: %v", err)
+	}
+	if _, err := db.Exec(`CREATE TABLE passkeys (
+		id TEXT PRIMARY KEY,
+		credential_id TEXT NOT NULL UNIQUE,
+		user_type TEXT NOT NULL DEFAULT 'user',
+		user_id INTEGER NOT NULL,
+		name TEXT NOT NULL,
+		public_key TEXT NOT NULL,
+		rp_id TEXT NOT NULL DEFAULT '',
+		sign_count INTEGER NOT NULL DEFAULT 0,
+		transports TEXT,
+		aaguid TEXT,
+		credential_json TEXT NOT NULL,
+		status TEXT NOT NULL DEFAULT 'active',
+		pending_expires_at TIMESTAMP,
+		created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+		last_used_at TIMESTAMP
+	)`); err != nil {
+		t.Fatalf("create previous-release passkeys table: %v", err)
+	}
+	createdAt := time.Date(2026, 12, 20, 12, 30, 0, 0, time.UTC)
+	pendingExpiresAt := createdAt.Add(15 * time.Minute)
+	lastUsedAt := createdAt.Add(-time.Minute)
+	if _, err := db.ExecR(`INSERT INTO passkeys (id, credential_id, user_type, user_id, name, public_key, credential_json, status, pending_expires_at, created_at, last_used_at) VALUES (?, ?, 'user', ?, ?, ?, ?, 'pending_ack', ?, ?, ?)`, "legacy-time-passkey", "legacy-time-credential", 1, "Legacy key", "public-key", `{}`, db.BindTime(pendingExpiresAt), db.BindTime(createdAt), db.BindTime(lastUsedAt)); err != nil {
+		t.Fatalf("seed legacy passkey timestamps: %v", err)
+	}
+	if err := db.EnsureUserAccountSchema(); err != nil {
+		t.Fatalf("migrate legacy passkey timestamps: %v", err)
+	}
+	var state string
+	var created, pending, lastUsed int64
+	if err := db.QueryRowR(`SELECT state, created_at, pending_expires_at, last_used FROM passkeys WHERE id = ?`, "legacy-time-passkey").Scan(&state, &created, &pending, &lastUsed); err != nil {
+		t.Fatalf("read migrated passkey timestamps: %v", err)
+	}
+	if state != "pending_ack" || created != createdAt.Unix() || pending != pendingExpiresAt.Unix() || lastUsed != lastUsedAt.Unix() {
+		t.Fatalf("migrated passkey state/timestamps = (%q, %d, %d, %d); want (%q, %d, %d, %d)", state, created, pending, lastUsed, "pending_ack", createdAt.Unix(), pendingExpiresAt.Unix(), lastUsedAt.Unix())
+	}
+	if err := db.EnsureUserAccountSchema(); err != nil {
+		t.Fatalf("repeat passkey timestamp migration: %v", err)
+	}
+	var repeated int64
+	if err := db.QueryRowR(`SELECT created_at FROM passkeys WHERE id = ?`, "legacy-time-passkey").Scan(&repeated); err != nil || repeated != createdAt.Unix() {
+		t.Fatalf("repeated passkey timestamp migration value=%d error=%v; want %d", repeated, err, createdAt.Unix())
+	}
+}
+
 func TestTypedAdminPasskeyLoginPersistence(t *testing.T) {
 	db := newTestDB(t)
 	admin := &ServerAdmin{ID: "passkey-admin", Username: "passkey-admin", Email: "passkey-admin@example.invalid", PasswordHash: "hash", IsPrimary: true}
@@ -233,7 +283,7 @@ func TestTypedAdminPasskeyLoginPersistence(t *testing.T) {
 		t.Fatalf("create admin passkey owner: %v", err)
 	}
 	now := time.Now().UTC()
-	if _, err := db.ExecR(`INSERT INTO passkeys (id, credential_id, user_type, user_id, name, public_key, transports, aaguid, credential_json, state, created_at) VALUES (?, ?, 'admin', ?, ?, ?, ?, ?, ?, 'active', ?)`, "admin-passkey-row", "admin-credential", admin.ID, "Security key", "public-key", "[]", "test-aaguid", `{}`, db.BindTime(now)); err != nil {
+	if _, err := db.ExecR(`INSERT INTO passkeys (id, credential_id, user_type, user_id, name, public_key, transports, aaguid, credential_json, state, created_at) VALUES (?, ?, 'admin', ?, ?, ?, ?, ?, ?, 'active', ?)`, "admin-passkey-row", "admin-credential", admin.ID, "Security key", "public-key", "[]", "test-aaguid", `{}`, now.Unix()); err != nil {
 		t.Fatalf("create admin passkey: %v", err)
 	}
 	if enabled, err := db.HasActiveMFA("admin", admin.ID); err != nil || !enabled {
@@ -273,7 +323,7 @@ func TestDisableAdminTOTPKeepsRecoveryKeysWhenPasskeyRemains(t *testing.T) {
 		t.Fatal(err)
 	}
 	now := time.Now().UTC()
-	if _, err := db.ExecR(`INSERT INTO passkeys (id, credential_id, user_type, user_id, name, public_key, transports, aaguid, credential_json, state, created_at) VALUES (?, ?, 'admin', ?, ?, ?, ?, ?, ?, 'active', ?)`, "mfa-disable-passkey", "mfa-disable-credential", admin.ID, "Security key", "public-key", "[]", "test-aaguid", `{}`, db.BindTime(now)); err != nil {
+	if _, err := db.ExecR(`INSERT INTO passkeys (id, credential_id, user_type, user_id, name, public_key, transports, aaguid, credential_json, state, created_at) VALUES (?, ?, 'admin', ?, ?, ?, ?, ?, ?, 'active', ?)`, "mfa-disable-passkey", "mfa-disable-credential", admin.ID, "Security key", "public-key", "[]", "test-aaguid", `{}`, now.Unix()); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := db.StoreTOTPSecret("admin", admin.ID, "JBSWY3DPEHPK3PXP", "active", nil, []byte(strings.Repeat("k", 32)), now); err != nil {
@@ -362,7 +412,7 @@ func TestWebAuthnUserHandleIsStablePerRelyingParty(t *testing.T) {
 	if err := db.CreateServerAdmin(legacy); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := db.ExecR(`INSERT INTO passkeys (id, credential_id, user_type, user_id, name, public_key, transports, aaguid, credential_json, state, created_at) VALUES (?, ?, 'admin', ?, ?, ?, ?, ?, ?, 'active', ?)`, "legacy-handle-passkey", "legacy-handle-credential", legacy.ID, "Key", "key", "[]", "aaguid", `{}`, db.BindTime(time.Now().UTC())); err != nil {
+	if _, err := db.ExecR(`INSERT INTO passkeys (id, credential_id, user_type, user_id, name, public_key, transports, aaguid, credential_json, state, created_at) VALUES (?, ?, 'admin', ?, ?, ?, ?, ?, ?, 'active', ?)`, "legacy-handle-passkey", "legacy-handle-credential", legacy.ID, "Key", "key", "[]", "aaguid", `{}`, time.Now().UTC().Unix()); err != nil {
 		t.Fatal(err)
 	}
 	if count, err := db.CountUnscopedPasskeys(); err != nil || count != 1 {
@@ -426,7 +476,7 @@ func TestRenamePasskeyRequiresActiveCredentialOwnedByTypedAccount(t *testing.T) 
 		t.Fatalf("create server admin: %v", err)
 	}
 	now := time.Now().UTC()
-	if _, err := db.ExecR(`INSERT INTO passkeys (id, credential_id, user_type, user_id, name, public_key, transports, aaguid, credential_json, state, created_at) VALUES (?, ?, 'admin', ?, ?, ?, ?, ?, ?, 'active', ?)`, "rename-passkey", "rename-credential", admin.ID, "Old label", "public-key", "[]", "test-aaguid", `{}`, db.BindTime(now)); err != nil {
+	if _, err := db.ExecR(`INSERT INTO passkeys (id, credential_id, user_type, user_id, name, public_key, transports, aaguid, credential_json, state, created_at) VALUES (?, ?, 'admin', ?, ?, ?, ?, ?, ?, 'active', ?)`, "rename-passkey", "rename-credential", admin.ID, "Old label", "public-key", "[]", "test-aaguid", `{}`, now.Unix()); err != nil {
 		t.Fatalf("insert active passkey: %v", err)
 	}
 	updated, err := db.RenamePasskey("admin", admin.ID, "rename-passkey", "New label")
@@ -451,7 +501,7 @@ func TestClearPendingMFAEnrollmentPreservesActivePasskeys(t *testing.T) {
 		{"active-passkey", "active-credential", "active"},
 		{"pending-passkey", "pending-credential", "pending_ack"},
 	} {
-		if _, err := db.ExecR(`INSERT INTO passkeys (id, credential_id, user_type, user_id, name, public_key, transports, aaguid, credential_json, state, created_at) VALUES (?, ?, 'admin', ?, ?, ?, ?, ?, ?, ?, ?)`, item.id, item.credentialID, admin.ID, item.id, "public-key", "[]", "test-aaguid", `{}`, item.state, db.BindTime(now)); err != nil {
+		if _, err := db.ExecR(`INSERT INTO passkeys (id, credential_id, user_type, user_id, name, public_key, transports, aaguid, credential_json, state, created_at) VALUES (?, ?, 'admin', ?, ?, ?, ?, ?, ?, ?, ?)`, item.id, item.credentialID, admin.ID, item.id, "public-key", "[]", "test-aaguid", `{}`, item.state, now.Unix()); err != nil {
 			t.Fatalf("insert %s passkey: %v", item.state, err)
 		}
 	}

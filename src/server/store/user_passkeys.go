@@ -270,7 +270,7 @@ func (db *DB) ListPasskeys(userType, userID string) ([]UserPasskey, error) {
 	if err != nil {
 		return nil, err
 	}
-	rows, err := db.QueryR(`SELECT id, name, created_at, last_used_at FROM passkeys WHERE user_type = ? AND user_id = ? AND state = 'active' ORDER BY created_at, id`, userType, ownerIDArg)
+	rows, err := db.QueryR(`SELECT id, name, created_at, last_used FROM passkeys WHERE user_type = ? AND user_id = ? AND state = 'active' ORDER BY created_at, id`, userType, ownerIDArg)
 	if err != nil {
 		return nil, err
 	}
@@ -278,12 +278,15 @@ func (db *DB) ListPasskeys(userType, userID string) ([]UserPasskey, error) {
 	passkeys := make([]UserPasskey, 0)
 	for rows.Next() {
 		var passkey UserPasskey
-		var lastUsedAt sql.NullTime
-		if err := rows.Scan(&passkey.ID, &passkey.Name, &passkey.CreatedAt, &lastUsedAt); err != nil {
+		var createdAt int64
+		var lastUsedAt sql.NullInt64
+		if err := rows.Scan(&passkey.ID, &passkey.Name, &createdAt, &lastUsedAt); err != nil {
 			return nil, err
 		}
+		passkey.CreatedAt = time.Unix(createdAt, 0).UTC()
 		if lastUsedAt.Valid {
-			passkey.LastUsedAt = &lastUsedAt.Time
+			lastUsed := time.Unix(lastUsedAt.Int64, 0).UTC()
+			passkey.LastUsedAt = &lastUsed
 		}
 		passkeys = append(passkeys, passkey)
 	}
@@ -316,7 +319,7 @@ func (db *DB) getPasskeyCredentials(userType, userID, rpID string) ([]UserPasske
 	if err != nil {
 		return nil, err
 	}
-	query := `SELECT id, name, created_at, last_used_at, credential_json, rp_id FROM passkeys WHERE user_type = ? AND user_id = ? AND state = 'active'`
+	query := `SELECT id, name, created_at, last_used, credential_json, rp_id FROM passkeys WHERE user_type = ? AND user_id = ? AND state = 'active'`
 	args := []any{userType, ownerIDArg}
 	if rpID != "" {
 		query += ` AND rp_id = ?`
@@ -331,12 +334,15 @@ func (db *DB) getPasskeyCredentials(userType, userID, rpID string) ([]UserPasske
 	passkeys := make([]UserPasskey, 0)
 	for rows.Next() {
 		var passkey UserPasskey
-		var lastUsedAt sql.NullTime
-		if err := rows.Scan(&passkey.ID, &passkey.Name, &passkey.CreatedAt, &lastUsedAt, &passkey.CredentialJSON, &passkey.RPID); err != nil {
+		var createdAt int64
+		var lastUsedAt sql.NullInt64
+		if err := rows.Scan(&passkey.ID, &passkey.Name, &createdAt, &lastUsedAt, &passkey.CredentialJSON, &passkey.RPID); err != nil {
 			return nil, err
 		}
+		passkey.CreatedAt = time.Unix(createdAt, 0).UTC()
 		if lastUsedAt.Valid {
-			passkey.LastUsedAt = &lastUsedAt.Time
+			lastUsed := time.Unix(lastUsedAt.Int64, 0).UTC()
+			passkey.LastUsedAt = &lastUsed
 		}
 		passkeys = append(passkeys, passkey)
 	}
@@ -508,7 +514,7 @@ func (db *DB) DeleteExpiredPasskeyState(now time.Time) error {
 	if _, err := db.ExecR(`DELETE FROM reauth_proofs WHERE expires_at <= ? OR used_at IS NOT NULL`, db.BindTime(now)); err != nil {
 		return err
 	}
-	_, err := db.ExecR(`DELETE FROM passkeys WHERE state = 'pending_ack' AND pending_expires_at <= ?`, db.BindTime(now))
+	_, err := db.ExecR(`DELETE FROM passkeys WHERE state = 'pending_ack' AND pending_expires_at <= ?`, now.Unix())
 	return err
 }
 
@@ -546,7 +552,7 @@ func (db *DB) CreatePendingPasskey(passkey PasskeyCredential, acknowledgementHas
 				return err
 			}
 		}
-		_, err := tx.Exec(db.Rebind(`INSERT INTO passkeys (id, credential_id, user_type, user_id, name, public_key, rp_id, sign_count, transports, aaguid, credential_json, state, ack_hash, recovery_hashes, recovery_digest, pending_expires_at, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending_ack', ?, ?, ?, ?, ?)`), passkey.ID, passkey.CredentialID, passkey.UserType, ownerIDArg, passkey.Name, passkey.PublicKey, passkey.RPID, passkey.SignCount, passkey.Transports, passkey.AAGUID, passkey.CredentialJSON, acknowledgementHash, string(hashesJSON), recoveryDigest, db.BindTime(expires), db.BindTime(passkey.CreatedAt))
+		_, err := tx.Exec(db.Rebind(`INSERT INTO passkeys (id, credential_id, user_type, user_id, name, public_key, rp_id, sign_count, transports, aaguid, credential_json, state, ack_hash, recovery_hashes, recovery_digest, pending_expires_at, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending_ack', ?, ?, ?, ?, ?)`), passkey.ID, passkey.CredentialID, passkey.UserType, ownerIDArg, passkey.Name, passkey.PublicKey, passkey.RPID, passkey.SignCount, passkey.Transports, passkey.AAGUID, passkey.CredentialJSON, acknowledgementHash, string(hashesJSON), recoveryDigest, expires.Unix(), passkey.CreatedAt.Unix())
 		return err
 	})
 }
@@ -566,13 +572,16 @@ func (db *DB) GetUserPasskeyByCredentialID(credentialID string) (*PasskeyCredent
 // GetPasskeyByCredentialID returns an active credential and its typed owner.
 func (db *DB) GetPasskeyByCredentialID(credentialID string) (*PasskeyCredential, error) {
 	var passkey PasskeyCredential
-	var lastUsedAt sql.NullTime
-	err := db.QueryRowR(`SELECT id, credential_id, user_type, user_id, name, public_key, rp_id, sign_count, transports, aaguid, credential_json, created_at, last_used_at FROM passkeys WHERE credential_id = ? AND user_type IN ('user', 'admin') AND state = 'active'`, credentialID).Scan(&passkey.ID, &passkey.CredentialID, &passkey.UserType, &passkey.UserID, &passkey.Name, &passkey.PublicKey, &passkey.RPID, &passkey.SignCount, &passkey.Transports, &passkey.AAGUID, &passkey.CredentialJSON, &passkey.CreatedAt, &lastUsedAt)
+	var createdAt int64
+	var lastUsedAt sql.NullInt64
+	err := db.QueryRowR(`SELECT id, credential_id, user_type, user_id, name, public_key, rp_id, sign_count, transports, aaguid, credential_json, created_at, last_used FROM passkeys WHERE credential_id = ? AND user_type IN ('user', 'admin') AND state = 'active'`, credentialID).Scan(&passkey.ID, &passkey.CredentialID, &passkey.UserType, &passkey.UserID, &passkey.Name, &passkey.PublicKey, &passkey.RPID, &passkey.SignCount, &passkey.Transports, &passkey.AAGUID, &passkey.CredentialJSON, &createdAt, &lastUsedAt)
 	if err != nil {
 		return nil, err
 	}
+	passkey.CreatedAt = time.Unix(createdAt, 0).UTC()
 	if lastUsedAt.Valid {
-		passkey.LastUsedAt = &lastUsedAt.Time
+		lastUsed := time.Unix(lastUsedAt.Int64, 0).UTC()
+		passkey.LastUsedAt = &lastUsed
 	}
 	return &passkey, nil
 }
@@ -587,7 +596,7 @@ func (db *DB) UpdatePasskeyCredential(id, userType, credentialJSON string, signC
 	if userType != "user" && userType != "admin" {
 		return fmt.Errorf("unsupported passkey owner type %q", userType)
 	}
-	_, err := db.ExecR(`UPDATE passkeys SET credential_json = ?, sign_count = ?, last_used_at = ? WHERE id = ? AND user_type = ? AND state = 'active'`, credentialJSON, signCount, db.BindTime(now), id, userType)
+	_, err := db.ExecR(`UPDATE passkeys SET credential_json = ?, sign_count = ?, last_used = ? WHERE id = ? AND user_type = ? AND state = 'active'`, credentialJSON, signCount, now.Unix(), id, userType)
 	return err
 }
 
@@ -610,7 +619,7 @@ func (db *DB) AcknowledgePasskey(userType, userID, acknowledgementHash string, n
 		recoveryTable := db.tableName("recovery_keys")
 		var id, hashesJSON, digest string
 		query := db.Rebind(fmt.Sprintf(`SELECT id, recovery_hashes, recovery_digest FROM %s WHERE user_type = ? AND user_id = ? AND state = 'pending_ack' AND ack_hash = ? AND pending_expires_at > ?`, passkeysTable))
-		if err := tx.QueryRow(query, userType, ownerIDArg, acknowledgementHash, db.BindTime(now)).Scan(&id, &hashesJSON, &digest); err != nil {
+		if err := tx.QueryRow(query, userType, ownerIDArg, acknowledgementHash, now.Unix()).Scan(&id, &hashesJSON, &digest); err != nil {
 			if errors.Is(err, sql.ErrNoRows) {
 				return ErrPasskeyNotAcknowledgable
 			}
@@ -703,10 +712,12 @@ func (db *DB) RenamePasskey(userType, userID, passkeyID, name string) (*UserPass
 		return nil, err
 	}
 	var passkey UserPasskey
-	var lastUsed sql.NullTime
-	if err := db.QueryRowR(`SELECT id, name, created_at, last_used_at FROM passkeys WHERE id = ? AND user_type = ? AND user_id = ? AND state = 'active'`, passkeyID, userType, ownerIDArg).Scan(&passkey.ID, &passkey.Name, &passkey.CreatedAt, &lastUsed); err != nil {
+	var createdAt int64
+	var lastUsed sql.NullInt64
+	if err := db.QueryRowR(`SELECT id, name, created_at, last_used FROM passkeys WHERE id = ? AND user_type = ? AND user_id = ? AND state = 'active'`, passkeyID, userType, ownerIDArg).Scan(&passkey.ID, &passkey.Name, &createdAt, &lastUsed); err != nil {
 		return nil, err
 	}
+	passkey.CreatedAt = time.Unix(createdAt, 0).UTC()
 	result, err := db.ExecR(`UPDATE passkeys SET name = ? WHERE id = ? AND user_type = ? AND user_id = ? AND state = 'active'`, name, passkeyID, userType, ownerIDArg)
 	if err != nil {
 		return nil, err
@@ -718,7 +729,8 @@ func (db *DB) RenamePasskey(userType, userID, passkeyID, name string) (*UserPass
 	passkey.PreviousName = passkey.Name
 	passkey.Name = name
 	if lastUsed.Valid {
-		passkey.LastUsedAt = &lastUsed.Time
+		lastUsedAt := time.Unix(lastUsed.Int64, 0).UTC()
+		passkey.LastUsedAt = &lastUsedAt
 	}
 	return &passkey, nil
 }

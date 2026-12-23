@@ -195,7 +195,7 @@ func TestRequiredAdminMFARejectsRemovalOfLastPasskey(t *testing.T) {
 	if err := rt.db.CreateServerAdmin(admin); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := rt.db.ExecR(`INSERT INTO passkeys (id, credential_id, user_type, user_id, name, public_key, transports, aaguid, credential_json, state, created_at) VALUES (?, ?, 'admin', ?, ?, ?, ?, ?, ?, 'active', ?)`, "required-last-passkey", "required-last-credential", admin.ID, "Security key", "public-key", "[]", "test-aaguid", `{}`, rt.db.BindTime(time.Now().UTC())); err != nil {
+	if _, err := rt.db.ExecR(`INSERT INTO passkeys (id, credential_id, user_type, user_id, name, public_key, transports, aaguid, credential_json, state, created_at) VALUES (?, ?, 'admin', ?, ?, ?, ?, ?, ?, 'active', ?)`, "required-last-passkey", "required-last-credential", admin.ID, "Security key", "public-key", "[]", "test-aaguid", `{}`, time.Now().UTC().Unix()); err != nil {
 		t.Fatal(err)
 	}
 	request := func(body string) *http.Request {

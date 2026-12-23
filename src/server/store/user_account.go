@@ -173,11 +173,11 @@ func (db *DB) ensureUserAccountTables() error {
 		ack_hash CHAR(64),
 		recovery_hashes TEXT,
 		recovery_digest CHAR(64),
-		pending_expires_at TIMESTAMP,
-		created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
-		last_used_at TIMESTAMP
+		pending_expires_at INTEGER,
+		created_at INTEGER NOT NULL DEFAULT (strftime('%%s', 'now')),
+		last_used INTEGER
 	)`, ownerIDType, rpIDType)
-	if _, err := db.Exec(passkeyDDL); err != nil {
+	if _, err := db.Exec(db.adaptSQL(passkeyDDL)); err != nil {
 		return fmt.Errorf("create passkey schema: %w", err)
 	}
 	trustedDeviceDDL := fmt.Sprintf(`CREATE TABLE IF NOT EXISTS trusted_devices (
@@ -307,6 +307,9 @@ func (db *DB) ensureUserAccountColumns() error {
 	if err := db.migratePasskeyLifecycleState(stateExists, legacyStatusExists); err != nil {
 		return err
 	}
+	if err := db.migratePasskeyTimestampColumns(); err != nil {
+		return err
+	}
 	for _, column := range []struct{ name, typeSQL string }{
 		{"user_type", "VARCHAR(16) NOT NULL DEFAULT 'user'"},
 		{"rp_id", rpIDType + " NOT NULL DEFAULT ''"},
@@ -315,7 +318,6 @@ func (db *DB) ensureUserAccountColumns() error {
 		{"ack_hash", "CHAR(64)"},
 		{"recovery_hashes", "TEXT"},
 		{"recovery_digest", "CHAR(64)"},
-		{"pending_expires_at", "TIMESTAMP"},
 	} {
 		exists, err := db.tableColumnExists("passkeys", column.name)
 		if err != nil {

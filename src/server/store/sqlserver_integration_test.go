@@ -77,7 +77,9 @@ func TestSQLServerIntegrationSchemaAccountsAndProfiles(t *testing.T) {
 		rp_id NVARCHAR(MAX) NOT NULL DEFAULT '',
 		sign_count BIGINT NOT NULL DEFAULT 0,
 		status NVARCHAR(16) NOT NULL DEFAULT 'active',
-		created_at DATETIME2 NOT NULL DEFAULT SYSUTCDATETIME()
+		pending_expires_at DATETIME2,
+		created_at DATETIME2 NOT NULL DEFAULT SYSUTCDATETIME(),
+		last_used_at DATETIME2
 	)`, passkeysTable)
 	if _, err := db.Exec(legacyPasskeysDDL); err != nil {
 		t.Fatalf("create legacy SQL Server passkey schema: %v", err)
@@ -112,7 +114,10 @@ func TestSQLServerIntegrationSchemaAccountsAndProfiles(t *testing.T) {
 	)`, outboxTable)); err != nil {
 		t.Fatalf("create legacy SQL Server privacy outbox schema: %v", err)
 	}
-	if _, err := db.ExecR(fmt.Sprintf(`INSERT INTO %s (id, credential_id, user_id, name, public_key, rp_id) VALUES (?, ?, ?, ?, ?, ?)`, passkeysTable), "legacy-passkey", "legacy-credential", 1, "Legacy passkey", "legacy-public-key", "example.invalid"); err != nil {
+	legacyPasskeyCreatedAt := time.Date(2026, 12, 20, 12, 30, 0, 0, time.UTC)
+	legacyPasskeyPendingExpiresAt := legacyPasskeyCreatedAt.Add(15 * time.Minute)
+	legacyPasskeyLastUsedAt := legacyPasskeyCreatedAt.Add(-time.Minute)
+	if _, err := db.ExecR(fmt.Sprintf(`INSERT INTO %s (id, credential_id, user_id, name, public_key, rp_id, pending_expires_at, created_at, last_used_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`, passkeysTable), "legacy-passkey", "legacy-credential", 1, "Legacy passkey", "legacy-public-key", "example.invalid", legacyPasskeyPendingExpiresAt, legacyPasskeyCreatedAt, legacyPasskeyLastUsedAt); err != nil {
 		t.Fatalf("seed legacy SQL Server passkey: %v", err)
 	}
 	if _, err := db.ExecR(fmt.Sprintf(`INSERT INTO %s (id, user_type, user_id, device_hash, created_at, expires_at) VALUES (?, ?, ?, ?, ?, ?)`, trustedDevicesTable), "legacy-device", "user", 1, "legacy-device-hash", 1, 2); err != nil {
@@ -132,6 +137,13 @@ func TestSQLServerIntegrationSchemaAccountsAndProfiles(t *testing.T) {
 	var migratedPasskeyState string
 	if err := db.QueryRowR(fmt.Sprintf(`SELECT state FROM %s WHERE id = ?`, passkeysTable), "legacy-passkey").Scan(&migratedPasskeyState); err != nil || migratedPasskeyState != "active" {
 		t.Fatalf("migrate legacy SQL Server passkey state: state=%q error=%v", migratedPasskeyState, err)
+	}
+	var migratedPasskeyCreatedAt, migratedPasskeyPendingExpiresAt, migratedPasskeyLastUsedAt int64
+	if err := db.QueryRowR(fmt.Sprintf(`SELECT created_at, pending_expires_at, last_used FROM %s WHERE id = ?`, passkeysTable), "legacy-passkey").Scan(&migratedPasskeyCreatedAt, &migratedPasskeyPendingExpiresAt, &migratedPasskeyLastUsedAt); err != nil {
+		t.Fatalf("read migrated SQL Server passkey timestamps: %v", err)
+	}
+	if migratedPasskeyCreatedAt != legacyPasskeyCreatedAt.Unix() || migratedPasskeyPendingExpiresAt != legacyPasskeyPendingExpiresAt.Unix() || migratedPasskeyLastUsedAt != legacyPasskeyLastUsedAt.Unix() {
+		t.Fatalf("migrated SQL Server passkey timestamps = (%d, %d, %d); want (%d, %d, %d)", migratedPasskeyCreatedAt, migratedPasskeyPendingExpiresAt, migratedPasskeyLastUsedAt, legacyPasskeyCreatedAt.Unix(), legacyPasskeyPendingExpiresAt.Unix(), legacyPasskeyLastUsedAt.Unix())
 	}
 	if _, err := db.ExecR(fmt.Sprintf(`UPDATE %s SET status = 'pending_ack' WHERE id = ?`, passkeysTable), "legacy-passkey"); err != nil {
 		t.Fatalf("simulate interrupted SQL Server passkey state migration: %v", err)
