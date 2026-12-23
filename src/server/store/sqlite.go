@@ -866,6 +866,9 @@ func sqlTableOperands(query string) ([]string, []sqlEdit) {
 		if !n.word {
 			continue
 		}
+		if (k == "FROM" || k == "JOIN") && (strings.EqualFold(n.text, "SELECT") || strings.EqualFold(n.text, "VALUES")) {
+			continue
+		}
 		if k != "REFERENCES" {
 			names = append(names, n.text)
 		}

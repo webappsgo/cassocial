@@ -164,7 +164,7 @@ func (db *DB) CleanupLearnedOrigins(now time.Time) error {
 	}
 	query := `DELETE FROM learned_origins WHERE host NOT IN (SELECT host FROM (SELECT host FROM learned_origins ORDER BY observed_at DESC, host ASC LIMIT 1000) AS recent_origins)`
 	if db.Driver == "sqlserver" {
-		query = `DELETE FROM dbo.srv_learned_origins WHERE host NOT IN (SELECT host FROM (SELECT TOP (1000) host FROM dbo.srv_learned_origins ORDER BY observed_at DESC, host ASC) AS recent_origins)`
+		query = `DELETE FROM learned_origins WHERE host IN (SELECT host FROM (SELECT host, ROW_NUMBER() OVER (ORDER BY observed_at DESC, host ASC) AS origin_rank FROM learned_origins) AS ranked_origins WHERE origin_rank > 1000)`
 	}
 	if _, err := db.ExecR(query); err != nil {
 		return fmt.Errorf("limit learned origins: %w", err)

@@ -343,12 +343,85 @@ func TestSQLServerIntegrationSchemaAccountsAndProfiles(t *testing.T) {
 	if user.ID == "" {
 		t.Fatal("SQL Server user insert did not return an identity")
 	}
-	if err := db.RecordUserActivity(user.ID, "api_request", "success", time.Now().UTC()); err != nil {
+	activityAt := time.Now().UTC()
+	if err := db.RecordUserActivity(user.ID, "api_request", "success", activityAt); err != nil {
 		t.Fatalf("record SQL Server API activity: %v", err)
+	}
+	if err := db.RecordUserActivity(user.ID, "login", "success", activityAt); err != nil {
+		t.Fatalf("record SQL Server login activity: %v", err)
+	}
+	loginActivity, err := db.ListUserLoginActivity(user.ID, 10)
+	if err != nil || len(loginActivity) != 1 || loginActivity[0].Result != "success" {
+		t.Fatalf("list SQL Server login activity: events=%#v error=%v", loginActivity, err)
 	}
 	usage, err := db.ListUserAPIUsage(user.ID, 30)
 	if err != nil || len(usage) != 1 || usage[0].RequestCount != 1 {
 		t.Fatalf("list SQL Server API usage: usage=%#v error=%v", usage, err)
+	}
+	notification := &WebNotification{ID: "sqlserver-integration-notification", Type: "security", Title: "SQL Server integration", Message: "query coverage", CreatedAt: activityAt}
+	if err := db.AddUserNotification(user.ID, notification); err != nil {
+		t.Fatalf("add SQL Server user notification: %v", err)
+	}
+	notifications, err := db.ListUserNotifications(user.ID, false, 10)
+	if err != nil || len(notifications) != 1 || notifications[0].ID != notification.ID {
+		t.Fatalf("list SQL Server user notifications: notifications=%#v error=%v", notifications, err)
+	}
+	originAt := activityAt.Truncate(time.Second)
+	if err := db.RecordLearnedOrigin("proxy-sqlserver.example", "https", originAt); err != nil {
+		t.Fatalf("record SQL Server learned origin: %v", err)
+	}
+	if err := db.RecordLearnedOriginSample("proxy-sqlserver.example", originAt, time.Minute); err != nil {
+		t.Fatalf("record SQL Server learned-origin sample: %v", err)
+	}
+	origins, err := db.ListLearnedOrigins(originAt)
+	if err != nil || len(origins) != 1 || origins[0] != "proxy-sqlserver.example" {
+		t.Fatalf("list SQL Server learned origins: origins=%#v error=%v", origins, err)
+	}
+	originSamples, err := db.ListLearnedOriginSamples(originAt, time.Minute)
+	if err != nil || len(originSamples) != 1 || originSamples[0] != "proxy-sqlserver.example" {
+		t.Fatalf("list SQL Server learned-origin samples: origins=%#v error=%v", originSamples, err)
+	}
+	originScheme, err := db.LatestLearnedOriginScheme()
+	if err != nil || originScheme != "https" {
+		t.Fatalf("read SQL Server learned-origin scheme: scheme=%q error=%v", originScheme, err)
+	}
+	if err := db.CleanupLearnedOrigins(originAt); err != nil {
+		t.Fatalf("clean SQL Server learned origins: %v", err)
+	}
+	schedulerTask := SchedulerTask{ID: "sqlserver_integration", Name: "SQL Server integration", TaskType: "local", Enabled: true, Schedule: "0 0 * * *"}
+	if err := db.SaveSchedulerTask(schedulerTask); err != nil {
+		t.Fatalf("save SQL Server scheduler task: %v", err)
+	}
+	schedulerRunID, err := db.BeginSchedulerRun(schedulerTask.ID, "node-sqlserver-test", activityAt)
+	if err != nil {
+		t.Fatalf("begin SQL Server scheduler run: %v", err)
+	}
+	if err := db.FinishSchedulerRun(SchedulerRun{ID: schedulerRunID, TaskID: schedulerTask.ID, NodeID: "node-sqlserver-test", StartedAt: activityAt.Unix(), FinishedAt: activityAt.Add(time.Second).Unix(), Status: "success", DurationMS: 1000, RunCount: 1}); err != nil {
+		t.Fatalf("finish SQL Server scheduler run: %v", err)
+	}
+	schedulerRuns, err := db.ListSchedulerRuns(schedulerTask.ID, 10)
+	if err != nil || len(schedulerRuns) != 1 || schedulerRuns[0].Status != "success" {
+		t.Fatalf("list SQL Server scheduler runs: runs=%#v error=%v", schedulerRuns, err)
+	}
+	captchaID := "sqlserver-integration-expired-captcha"
+	if err := db.CreateCaptchaChallenge(captchaID, "answer-hash", activityAt.Add(-time.Minute)); err != nil {
+		t.Fatalf("create SQL Server expired CAPTCHA challenge: %v", err)
+	}
+	removedChallenges, err := db.CleanupExpiredCaptchaChallenges(activityAt)
+	if err != nil || removedChallenges != 1 {
+		t.Fatalf("clean SQL Server CAPTCHA challenges: removed=%d error=%v", removedChallenges, err)
+	}
+	blockTime := activityAt.Truncate(time.Second)
+	if err := db.SaveIPBlock(ctx, IPBlockRecord{CIDR: "203.0.113.0/24", IP: "203.0.113.8", Type: "manual", Reason: "integration", BlockedAt: blockTime, BlockedBy: "admin"}); err != nil {
+		t.Fatalf("save SQL Server IP block: %v", err)
+	}
+	ipHistory, err := db.ListIPBlockHistory(10)
+	if err != nil || len(ipHistory) != 1 || ipHistory[0].CIDR != "203.0.113.0/24" {
+		t.Fatalf("list SQL Server IP block history: history=%#v error=%v", ipHistory, err)
+	}
+	removedBlock, err := db.RemoveIPBlock(ctx, "203.0.113.0/24", "admin", "integration cleanup", blockTime.Add(time.Second))
+	if err != nil || !removedBlock {
+		t.Fatalf("remove SQL Server IP block: removed=%t error=%v", removedBlock, err)
 	}
 
 	profile := &Profile{

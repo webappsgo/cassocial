@@ -661,6 +661,11 @@ func TestSQLServerRoutingPreservesSystemSchemas(t *testing.T) {
 	if handle != db.writeDB || routed != query {
 		t.Fatalf("SQL Server system schema routing changed query: handle=%p query=%q", handle, routed)
 	}
+	query = `DELETE FROM learned_origins WHERE host IN (SELECT host FROM (SELECT host FROM learned_origins) AS ranked_origins)`
+	_, routed = db.routeSQL(query)
+	if strings.Contains(strings.ToLower(routed), "dbo.select") || strings.Contains(strings.ToLower(routed), "dbo.ranked_origins") || strings.Count(routed, "dbo.srv_learned_origins") != 2 {
+		t.Fatalf("SQL Server derived-table routing changed non-table names or missed tables: %q", routed)
+	}
 }
 
 func TestSQLiteWALConcurrencyHasNoLockedErrors(t *testing.T) {
