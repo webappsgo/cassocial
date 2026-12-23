@@ -56,7 +56,7 @@ func TestLoadWithUnreadableSecretsStartsFailClosedWithoutReplacingFile(t *testin
 	if err := os.WriteFile(secretsPath, secrets, 0600); err != nil {
 		t.Fatalf("write malformed secrets.yml: %v", err)
 	}
-	serverConfig := []byte("database:\n  password: database-password\n  url: postgres://user:database-password@db.example.com:5432/cassocial\nserver:\n  notifications:\n    email:\n      smtp:\n        password: smtp-password\n  auth:\n    oidc:\n      providers:\n        - name: example\n          client_secret: oidc-secret\n")
+	serverConfig := []byte("database:\n  password: database-password\n  url: " + testPostgresURL("user", "database-password", "db.example.com:5432", "cassocial") + "\nserver:\n  notifications:\n    email:\n      smtp:\n        password: smtp-password\n  auth:\n    oidc:\n      providers:\n        - name: example\n          client_secret: oidc-secret\n")
 	if err := os.WriteFile(filepath.Join(configDir, "server.yml"), serverConfig, 0600); err != nil {
 		t.Fatalf("write server.yml: %v", err)
 	}
@@ -97,7 +97,7 @@ func TestFirstRunSkipsCredentialEnvironmentWritesWhenSecretsAreUnreadable(t *tes
 	for _, name := range []string{"CONFIG_DIR", "DATA_DIR", "CACHE_DIR", "LOG_DIR", "BACKUP_DIR"} {
 		t.Setenv(name, "")
 	}
-	t.Setenv("DATABASE_URL", "postgres://user:super-secret-database-password@db.example.com:5432/cassocial")
+	t.Setenv("DATABASE_URL", testPostgresURL("user", "super-secret-database-password", "db.example.com:5432", "cassocial"))
 	t.Setenv("SMTP_PASSWORD", "super-secret-smtp-password")
 
 	cfg, err := Load(configDir, filepath.Join(root, "data"), filepath.Join(root, "logs"))

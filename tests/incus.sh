@@ -53,10 +53,10 @@ if [[ -z "$BUILD_VERSION" && -r release.txt ]]; then
   BUILD_VERSION="$(tr -d '[:space:]' <release.txt)"
 fi
 if [[ -z "$BUILD_VERSION" ]]; then
-  BUILD_VERSION="$(git rev-parse --short=7 HEAD 2>/dev/null || printf devel)"
+  BUILD_VERSION="$(git -c safe.directory="$PWD" rev-parse --short=7 HEAD 2>/dev/null || printf devel)"
 fi
 BUILD_EPOCH="$(date -u +%s)"
-COMMIT_ID="$(git rev-parse --short=7 HEAD 2>/dev/null || printf N/A)"
+COMMIT_ID="$(git -c safe.directory="$PWD" rev-parse --short=7 HEAD 2>/dev/null || printf N/A)"
 OFFICIAL_SITE="${OFFICIAL_SITE:-}"
 if [[ -f site.txt ]]; then
   OFFICIAL_SITE="$(<site.txt)"

@@ -26,6 +26,7 @@ env:
   PROJECT_ORG: webappsgo
   PROJECT_NAME: cassocial
   INTERNAL_NAME: cassocial
+  PROJECT_TMP_DIR: /root/.local/tmp/webappsgo/cassocial
   GO_CACHE: /root/.local/tmp/webappsgo/cassocial/go/mod
   GO_BUILD: /root/.local/tmp/webappsgo/cassocial/go/build
   GOMODCACHE: /root/.local/tmp/webappsgo/cassocial/go/mod

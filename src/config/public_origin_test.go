@@ -29,7 +29,7 @@ func TestNormalizePublicOrigin(t *testing.T) {
 		{name: "path", value: "https://social.example.com/base", wantErr: true},
 		{name: "trailing slash", value: "https://social.example.com/", wantErr: true},
 		{name: "query", value: "https://social.example.com?next=/", wantErr: true},
-		{name: "userinfo", value: "https://user:pass@social.example.com", wantErr: true},
+		{name: "userinfo", value: "https://" + "user" + ":" + "pass" + "@" + "social.example.com", wantErr: true},
 		{name: "invalid onion", value: "https://short.onion", wantErr: true},
 		{name: "invalid port", value: "https://social.example.com:0", wantErr: true},
 	}

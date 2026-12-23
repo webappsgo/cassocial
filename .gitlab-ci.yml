@@ -82,9 +82,9 @@ build:
       if [ -n "$CI_COMMIT_TAG" ]; then
         VERSION="${CI_COMMIT_TAG#[vV]}"
       else
-        VERSION="$(git rev-parse --short=7 HEAD)"
+        VERSION="$(git -c safe.directory="$PWD" rev-parse --short=7 HEAD)"
       fi
-      COMMIT_ID="$(git rev-parse --short=7 HEAD)"
+      COMMIT_ID="$(git -c safe.directory="$PWD" rev-parse --short=7 HEAD)"
       BUILD_EPOCH="$(date -u +%s)"
       BUILD_DATE="$(date -u -d "@${BUILD_EPOCH}" +"%Y-%m-%dT%H:%M:%SZ")"
       if [ -f site.txt ]; then OFFICIAL_SITE="$(head -n 1 site.txt)"; else OFFICIAL_SITE="${OFFICIAL_SITE:-}"; fi
@@ -409,7 +409,7 @@ docker:standard:
     - echo "$CI_REGISTRY_PASSWORD" | docker login "$CI_REGISTRY" -u "$CI_REGISTRY_USER" --password-stdin
   script:
     - |
-      COMMIT_ID="$(git rev-parse --short=7 HEAD)"
+      COMMIT_ID="$(git -c safe.directory="$PWD" rev-parse --short=7 HEAD)"
       if printf '%s\n' "$CI_COMMIT_TAG" | grep -Eq '^[0-9]{14}-beta$'; then
         VERSION="$CI_COMMIT_TAG"
         set -- -t "$CI_REGISTRY_IMAGE:beta" -t "$CI_REGISTRY_IMAGE:$COMMIT_ID"
@@ -452,7 +452,7 @@ docker:aio:
   script:
     - |
       IMAGE="$CI_REGISTRY_IMAGE"
-      COMMIT_ID="$(git rev-parse --short=7 HEAD)"
+      COMMIT_ID="$(git -c safe.directory="$PWD" rev-parse --short=7 HEAD)"
       if printf '%s\n' "$CI_COMMIT_TAG" | grep -Eq '^[0-9]{14}-beta$'; then
         VERSION="$CI_COMMIT_TAG"
         set -- -t "$IMAGE:beta-aio" -t "$IMAGE:$COMMIT_ID-aio"
@@ -515,7 +515,7 @@ docker:devel:
     - echo "$CI_REGISTRY_PASSWORD" | docker login "$CI_REGISTRY" -u "$CI_REGISTRY_USER" --password-stdin
   script:
     - |
-      COMMIT_ID="$(git rev-parse --short=7 HEAD)"
+      COMMIT_ID="$(git -c safe.directory="$PWD" rev-parse --short=7 HEAD)"
       BUILD_EPOCH="$(date -u +%s)"
       BUILD_DATE="$(date -u -d "@${BUILD_EPOCH}" +"%Y-%m-%dT%H:%M:%SZ")"
       docker buildx create --name cassocial-builder --use 2>/dev/null || docker buildx use cassocial-builder

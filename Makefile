@@ -15,7 +15,7 @@ INTERNAL_NAME := $(PROJECT_NAME)
 endif
 
 # Local builds only: VERSION env (user override, AI never sets it) > non-empty release.txt > devel rule (short commit id, "devel" outside git)
-VERSION ?= $(shell v=; [ -r release.txt ] && v=$$(tr -d '[:space:]' < release.txt); if [ -n "$$v" ]; then echo "$$v"; else git rev-parse --short=7 HEAD 2>/dev/null || echo devel; fi)
+VERSION ?= $(shell v=; [ -r release.txt ] && v=$$(tr -d '[:space:]' < release.txt); if [ -n "$$v" ]; then echo "$$v"; else git -c safe.directory="$$PWD" rev-parse --short=7 HEAD 2>/dev/null || echo devel; fi)
 
 # BuildEpoch — Unix build timestamp (seconds, UTC); the single captured time
 # source. Lets the updater detect a newer devel build; BUILD_DATE below is
@@ -24,7 +24,7 @@ BUILD_EPOCH := $(shell date -u +%s)
 # Build info — ISO 8601 / RFC 3339 UTC per version_conventions.md, derived from BUILD_EPOCH
 # Format: "2025-12-04T13:05:13Z"
 BUILD_DATE := $(shell date -u -d @$(BUILD_EPOCH) +"%Y-%m-%dT%H:%M:%SZ")
-COMMIT_ID := $(shell git rev-parse --short=7 HEAD 2>/dev/null || echo "N/A")
+COMMIT_ID := $(shell git -c safe.directory="$$PWD" rev-parse --short=7 HEAD 2>/dev/null || echo "N/A")
 # COMMIT_ID used directly - no VCS_REF alias
 
 # Official site URL (OPTIONAL - never guess or assume)

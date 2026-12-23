@@ -41,7 +41,7 @@ jobs:
         run: |
           # Devel identity is the commit, not a timestamp - the devel
           # release is a single rolling release, not a versioned tag
-          VERSION="$(git rev-parse --short=7 HEAD)"
+          VERSION="$(git -c safe.directory="$PWD" rev-parse --short=7 HEAD)"
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
 
   build:
@@ -88,7 +88,7 @@ jobs:
       - name: Set build info
         run: |
           VERSION="${{ needs.version.outputs.version }}"
-          COMMIT_ID="$(git rev-parse --short=7 HEAD)"
+          COMMIT_ID="$(git -c safe.directory="$PWD" rev-parse --short=7 HEAD)"
           BUILD_EPOCH=$(date -u +%s)
           BUILD_DATE="$(date -u -d "@$BUILD_EPOCH" +"%Y-%m-%dT%H:%M:%SZ")"
           {

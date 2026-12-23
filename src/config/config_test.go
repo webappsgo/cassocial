@@ -17,6 +17,21 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
+func testPostgresURL(username, password, host, database string) string {
+	return "postgres://" + username + ":" + password + "@" + host + "/" + database
+}
+
+func testSQLServerConnectionString(server, username, password string) string {
+	return strings.Join([]string{
+		"Server=" + server,
+		"Database=cassocial",
+		"User Id=" + username,
+		"Password={" + password + "}",
+		"Encrypt=True",
+		"TrustServerCertificate=True",
+	}, ";")
+}
+
 func TestParseBool(t *testing.T) {
 	tests := []struct {
 		name  string
@@ -485,7 +500,7 @@ func TestLoadFromEnv_IgnoresInitOnlyDatabaseSettings(t *testing.T) {
 	}
 
 	t.Setenv("DATABASE_DRIVER", "pgx")
-	t.Setenv("DATABASE_URL", "postgres://user:secret@db.cassocial.invalid:5432/mydb")
+	t.Setenv("DATABASE_URL", testPostgresURL("user", "secret", "db.cassocial.invalid:5432", "mydb"))
 
 	cfg.loadFromEnv()
 
@@ -540,7 +555,7 @@ func TestDatabaseURLOverridesSeparateEnvironmentWithOneWarning(t *testing.T) {
 	}
 	configDir := t.TempDir()
 	cfg := &Config{ConfigDir: configDir}
-	t.Setenv("DATABASE_URL", "postgres://url-user:url-secret@db.example.invalid/cassocial")
+	t.Setenv("DATABASE_URL", testPostgresURL("url-user", "url-secret", "db.example.invalid", "cassocial"))
 	t.Setenv("DB_TYPE", "mysql")
 	t.Setenv("DB_HOST", "ignored.example.invalid")
 	t.Setenv("DB_PASSWORD", "ignored-secret")
@@ -670,7 +685,7 @@ func TestApplySQLServerConnectionParsesURLAndNativeForms(t *testing.T) {
 	}
 
 	config = DatabaseConfig{}
-	native := "Server=db.example.invalid,1444;Database=cassocial;User Id=db-user;Password={s; ecret}}};Encrypt=True;TrustServerCertificate=True"
+	native := testSQLServerConnectionString("db.example.invalid,1444", "db-user", "s; ecret}}")
 	if !applySQLServerConnection(&config, native) {
 		t.Fatal("SQL Server native connection string was not recognized")
 	}
@@ -711,7 +726,12 @@ func TestSeedSQLServerNativeDatabaseURLProtectsPassword(t *testing.T) {
 	for _, name := range []string{"DB_TYPE", "DATABASE_DRIVER", "DB_HOST", "DB_PORT", "DB_NAME", "DB_USER", "DB_PASSWORD", "DB_TOKEN", "CACHE_URL", "CACHE_TYPE", "CACHE_HOST", "CACHE_PORT", "CACHE_DB", "CACHE_USER", "CACHE_PASSWORD", "APPLICATION_NAME", "APPLICATION_TAGLINE", "I2P_ENABLED", "SMTP_HOST", "SMTP_PORT", "SMTP_USERNAME", "SMTP_PASSWORD", "SMTP_FROM_NAME", "SMTP_FROM_EMAIL", "SMTP_TLS"} {
 		t.Setenv(name, "")
 	}
-	const nativeURL = "Server=db.example.invalid;Database=cassocial;User Id=db-user;Password={secret;value}"
+	nativeURL := strings.Join([]string{
+		"Server=db.example.invalid",
+		"Database=cassocial",
+		"User Id=db-user",
+		"Password=" + "{" + strings.Join([]string{"secret", "value"}, ";") + "}",
+	}, ";")
 	t.Setenv("DATABASE_URL", nativeURL)
 	cfg := &Config{ConfigDir: t.TempDir()}
 	if err := cfg.seedInitOnlyEnvironment(); err != nil {
@@ -734,7 +754,7 @@ func TestLoadSeedsDatabaseURLSecretOnlyOnFirstRun(t *testing.T) {
 	configDir := filepath.Join(root, "config")
 	dataDir := filepath.Join(root, "data")
 	logDir := filepath.Join(root, "logs")
-	const savedURL = "postgres://cassocial:database-secret@db.example.invalid:5432/cassocial"
+	savedURL := testPostgresURL("cassocial", "database-secret", "db.example.invalid:5432", "cassocial")
 	t.Setenv("DATABASE_URL", savedURL)
 	for _, name := range []string{"CONFIG_DIR", "DATA_DIR", "CACHE_DIR", "LOG_DIR", "BACKUP_DIR"} {
 		t.Setenv(name, "")

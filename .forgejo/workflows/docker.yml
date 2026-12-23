@@ -59,14 +59,14 @@ jobs:
 
       - name: Set build info
         run: |
-          echo "COMMIT_ID=$(git rev-parse --short=7 HEAD)" >> $FORGEJO_ENV
+          echo "COMMIT_ID=$(git -c safe.directory="$PWD" rev-parse --short=7 HEAD)" >> $FORGEJO_ENV
           echo "YYMM=$(date +"%y%m")" >> $FORGEJO_ENV
           if [[ "${{ forgejo.ref }}" == refs/tags/* && "${{ forgejo.ref }}" != refs/tags/*-beta ]]; then
             VERSION="${FORGEJO_REF_NAME}"
             echo "VERSION=${VERSION#[vV]}" >> $FORGEJO_ENV
             echo "IS_TAG=true" >> $FORGEJO_ENV
           else
-            echo "VERSION=$(git rev-parse --short=7 HEAD)" >> $FORGEJO_ENV
+            echo "VERSION=$(git -c safe.directory="$PWD" rev-parse --short=7 HEAD)" >> $FORGEJO_ENV
             echo "IS_TAG=false" >> $FORGEJO_ENV
           fi
           BUILD_EPOCH=$(date -u +%s)
@@ -186,7 +186,7 @@ jobs:
       - name: Set build info
         if: steps.image_file.outputs.available == 'true'
         run: |
-          echo "COMMIT_ID=$(git rev-parse --short=7 HEAD)" >> $FORGEJO_ENV
+          echo "COMMIT_ID=$(git -c safe.directory="$PWD" rev-parse --short=7 HEAD)" >> $FORGEJO_ENV
           BUILD_EPOCH=$(date -u +%s)
           echo "BUILD_EPOCH=$BUILD_EPOCH" >> $FORGEJO_ENV
           echo "BUILD_DATE=$(date -u -d @$BUILD_EPOCH +"%Y-%m-%dT%H:%M:%SZ")" >> $FORGEJO_ENV

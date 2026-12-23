@@ -28,10 +28,10 @@ if [[ -z "$BUILD_VERSION" && -r "$PROJECT_DIR/release.txt" ]]; then
   BUILD_VERSION="$(tr -d '[:space:]' <"$PROJECT_DIR/release.txt")"
 fi
 if [[ -z "$BUILD_VERSION" ]]; then
-  BUILD_VERSION="$(git -C "$PROJECT_DIR" rev-parse --short=7 HEAD 2>/dev/null || printf devel)"
+  BUILD_VERSION="$(git -c safe.directory="$PROJECT_DIR" -C "$PROJECT_DIR" rev-parse --short=7 HEAD 2>/dev/null || printf devel)"
 fi
 BUILD_EPOCH="$(date -u +%s)"
-COMMIT_ID="$(git -C "$PROJECT_DIR" rev-parse --short=7 HEAD 2>/dev/null || printf N/A)"
+COMMIT_ID="$(git -c safe.directory="$PROJECT_DIR" -C "$PROJECT_DIR" rev-parse --short=7 HEAD 2>/dev/null || printf N/A)"
 if [[ -f "$PROJECT_DIR/site.txt" ]]; then
   OFFICIAL_SITE="$(<"$PROJECT_DIR/site.txt")"
 else

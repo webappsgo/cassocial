@@ -56,7 +56,7 @@ jobs:
 
       - name: Set build info
         run: |
-          COMMIT_ID="$(git rev-parse --short=7 HEAD)"
+          COMMIT_ID="$(git -c safe.directory="$PWD" rev-parse --short=7 HEAD)"
           YYMM="$(date +"%y%m")"
           if [[ "$GITHUB_REF" == refs/tags/*-beta && ! "$GITHUB_REF" =~ ^refs/tags/([vV]?[0-9]+\.[0-9]+\.[0-9]+|[0-9]{14})-beta$ ]]; then
             echo "::error::Beta tags must use SemVer-beta or YYYYMMDDHHMMSS-beta."
@@ -194,7 +194,7 @@ jobs:
       - name: Set build info
         if: steps.image_file.outputs.available == 'true'
         run: |
-          COMMIT_ID="$(git rev-parse --short=7 HEAD)"
+          COMMIT_ID="$(git -c safe.directory="$PWD" rev-parse --short=7 HEAD)"
           BUILD_EPOCH=$(date -u +%s)
           BUILD_DATE="$(date -u -d "@$BUILD_EPOCH" +"%Y-%m-%dT%H:%M:%SZ")"
           {

@@ -88,12 +88,12 @@ jobs:
             echo "::error::release.yml requires an existing MAJOR.MINOR.PATCH tag with an optional leading v or V."
             exit 1
           fi
-          if [ "$(git rev-parse "refs/tags/$TAG^{commit}")" != "$(git rev-parse HEAD)" ]; then
+          if [ "$(git -c safe.directory="$PWD" rev-parse "refs/tags/$TAG^{commit}")" != "$(git -c safe.directory="$PWD" rev-parse HEAD)" ]; then
             echo "::error::Release tag '$TAG' does not point at the checked-out commit."
             exit 1
           fi
           VERSION="${TAG#[vV]}"
-          COMMIT_ID="$(git rev-parse --short=7 HEAD)"
+          COMMIT_ID="$(git -c safe.directory="$PWD" rev-parse --short=7 HEAD)"
           echo "VERSION=$VERSION" >> "$GITEA_ENV"
           echo "COMMIT_ID=$COMMIT_ID" >> "$GITEA_ENV"
           BUILD_EPOCH=$(date -u +%s)
@@ -189,11 +189,11 @@ jobs:
             echo "::error::Tag '$tag' contains whitespace or control characters and is not a valid tag name."
             exit 1
           fi
-          if [ "$(git rev-parse "refs/tags/$tag^{commit}")" != "$(git rev-parse HEAD)" ]; then
+          if [ "$(git -c safe.directory="$PWD" rev-parse "refs/tags/$tag^{commit}")" != "$(git -c safe.directory="$PWD" rev-parse HEAD)" ]; then
             echo "::error::Release tag '$tag' does not point at the checked-out commit."
             exit 1
           fi
-          echo "Release tag '$tag' verified at $(git rev-parse HEAD)"
+          echo "Release tag '$tag' verified at $(git -c safe.directory="$PWD" rev-parse HEAD)"
 
       - name: Download all artifacts
         uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c  # v8.0.1
@@ -203,7 +203,7 @@ jobs:
 
       - name: Set version
         run: |
-          TAG="$(git describe --tags --exact-match HEAD)"
+          TAG="$(git -c safe.directory="$PWD" describe --tags --exact-match HEAD)"
           {
             echo "TAG=$TAG"
             echo "VERSION=${TAG#[vV]}"

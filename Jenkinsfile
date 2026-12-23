@@ -38,12 +38,12 @@ pipeline {
                         env.VERSION = env.TAG_NAME.replaceFirst('^v', '')
                     } else if (env.BRANCH_NAME == 'main') {
                         env.BUILD_TYPE = 'devel'
-                        env.VERSION = sh(script: 'git rev-parse --short=7 HEAD', returnStdout: true).trim()
+                        env.VERSION = sh(script: 'git -c safe.directory=\"$PWD\" rev-parse --short=7 HEAD', returnStdout: true).trim()
                     } else {
                         env.BUILD_TYPE = 'dev'
-                        env.VERSION = sh(script: 'git rev-parse --short=7 HEAD', returnStdout: true).trim()
+                        env.VERSION = sh(script: 'git -c safe.directory=\"$PWD\" rev-parse --short=7 HEAD', returnStdout: true).trim()
                     }
-                    env.COMMIT_ID = sh(script: 'git rev-parse --short=7 HEAD', returnStdout: true).trim()
+                    env.COMMIT_ID = sh(script: 'git -c safe.directory=\"$PWD\" rev-parse --short=7 HEAD', returnStdout: true).trim()
                     env.BUILD_EPOCH = sh(script: 'date -u +%s', returnStdout: true).trim()
                     env.BUILD_DATE = sh(script: "date -u -d @${env.BUILD_EPOCH} +'%Y-%m-%dT%H:%M:%SZ'", returnStdout: true).trim()
                 }

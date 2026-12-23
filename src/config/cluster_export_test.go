@@ -152,7 +152,8 @@ func TestCompletePrunedClusterConfigCleanupRemovesClusterSecretsAndIdentity(t *t
 	if err := WriteClusterSharedSettings(configDir, map[string]any{"cluster.prune_after": "1h"}); err != nil {
 		t.Fatalf("write generated cluster drop-in: %v", err)
 	}
-	if err := os.WriteFile(secretsPath, []byte("server:\n  security:\n    encryption_key: private-key\n    encryption_key_version: 4\n  database:\n    password: db-password\n    token: db-token\n    url: postgres://db-user:db-url-secret@db.example.test/app\n  cache:\n    password: cache-password\n    url: rediss://cache-user:cache-url-secret@cache.example.test/0\n  token: operator-token\n"), 0600); err != nil {
+	secretYAML := "server:\n  security:\n    encryption_key: private-key\n    encryption_key_version: 4\n  database:\n    password: db-password\n    token: db-token\n    url: " + testPostgresURL("db-user", "db-url-secret", "db.example.test", "app") + "\n  cache:\n    password: cache-password\n    url: rediss://cache-user:cache-url-secret@cache.example.test/0\n  token: operator-token\n"
+	if err := os.WriteFile(secretsPath, []byte(secretYAML), 0600); err != nil {
 		t.Fatal(err)
 	}
 	if err := CompletePrunedClusterConfigCleanup(configDir); err != nil {
@@ -243,7 +244,7 @@ func TestWriteStandaloneSecretsInstallsNewKeyAndVersion(t *testing.T) {
 		"server.token":                   "operator-token",
 		"server.database.password":       "remote-password",
 		"server.database.token":          "remote-token",
-		"server.database.url":            "postgres://remote-user:remote-password@db.example.test/app",
+		"server.database.url":            testPostgresURL("remote-user", "remote-password", "db.example.test", "app"),
 		"server.cache.password":          "cache-password",
 		"server.cache.url":               "rediss://cache-user:cache-password@cache.example.test/0",
 		"notify.email.smtp_password":     "smtp-secret",
