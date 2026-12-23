@@ -128,11 +128,13 @@ terminal output. They always override file values and are never saved:
 
 `DOMAIN` accepts one host or a comma-separated list. The first valid entry is
 the primary public host; invalid entries are skipped with one startup warning.
-Production names must be DNS names with an ICANN-recognized public suffix; IP
-literals, single-label hosts, and local names are rejected. Development mode
-also accepts `localhost`, `dev.local`, `app.test`, and `staging.internal`; the
-exact project name is accepted only as a `DOMAIN` entry. IP literals and other
-single-label names remain invalid.
+Input host names must be DNS names with an ICANN-recognized public suffix in
+production; IP literals, single-label hosts, and local names are rejected.
+Development mode also accepts `localhost`, `dev.local`, `app.test`, and
+`staging.internal`; the exact project name is accepted only as a `DOMAIN`
+entry. IP literals and other single-label input names remain invalid. The
+server-detected public-IP fallback is a valid generated URL host and does not
+pass through input host validation; it is not used to request a certificate.
 For request URLs, forwarded host headers are honored
 only when the connecting peer is a trusted proxy. Otherwise the request `Host`
 is used only when it is valid and allowed by `DOMAIN`; a host that fails this
@@ -619,12 +621,14 @@ empty.
 
 ### CORS and trusted proxy origins
 
-An empty `web.cors` disables cross-origin access. The generated `*` value is
-treated as unset: Cassocial combines explicit configured origins, HTTPS origins
-from `DOMAIN`, and HTTPS hosts observed in `X-Forwarded-Host` from trusted
-proxies. If those sources provide no origins, the policy falls back to `*` and
-does not allow credentials. A resolved origin list allows credentials and is
-also used for the CSP `connect-src` directive.
+An empty `web.cors` disables cross-origin access. The default `*` value (or an
+unset value) allows every origin without credentials; `DOMAIN` and learned
+trusted-proxy hosts do not narrow that wildcard or build a CORS allow-list.
+When `web.cors` names origins or keywords, the list includes those entries,
+HTTPS origins from `DOMAIN`, and origins observed from trusted proxies. Listed
+origins allow credentials. CSP `connect-src` is built from `DOMAIN` and learned
+origins independently of the CORS policy. If a configured list resolves to no
+valid origins, it allows no cross-origin requests rather than widening to `*`.
 
 CORS preflights return `204` and allow `GET`, `POST`, `PUT`, `PATCH`, `DELETE`,
 and `OPTIONS`. Allowed request headers are `Content-Type`, `Accept`,
