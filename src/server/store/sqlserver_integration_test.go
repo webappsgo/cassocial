@@ -257,8 +257,42 @@ func TestSQLServerIntegrationSchemaAccountsAndProfiles(t *testing.T) {
 	if err != nil || secretValues["server.token"] != "sqlserver-updated-token" {
 		t.Fatalf("read SQL Server cluster secret: values=%#v error=%v", secretValues, err)
 	}
+	const concurrentSecretWriters = 8
+	startSecretWrites := make(chan struct{})
+	secretWriteErrors := make(chan error, concurrentSecretWriters)
+	concurrentSecretValues := make(map[string]struct{}, concurrentSecretWriters)
+	var secretWriteGroup sync.WaitGroup
+	for writer := range concurrentSecretWriters {
+		secretValue := fmt.Sprintf("sqlserver-concurrent-token-%d", writer)
+		concurrentSecretValues[secretValue] = struct{}{}
+		secretWriteGroup.Add(1)
+		go func(secretValue string) {
+			defer secretWriteGroup.Done()
+			<-startSecretWrites
+			if _, err := db.WriteClusterSecret(ctx, "server.token", secretValue, clusterKey, "node:node-sqlserver-test"); err != nil {
+				secretWriteErrors <- fmt.Errorf("write %s: %w", secretValue, err)
+			}
+		}(secretValue)
+	}
+	close(startSecretWrites)
+	secretWriteGroup.Wait()
+	close(secretWriteErrors)
+	for err := range secretWriteErrors {
+		t.Errorf("concurrent SQL Server cluster secret write failed: %v", err)
+	}
+	secretVersion, err = db.ClusterSecretVersion(ctx)
+	if err != nil || secretVersion != 2+concurrentSecretWriters {
+		t.Fatalf("SQL Server concurrent cluster secret version = %d, error=%v", secretVersion, err)
+	}
+	secretValues, err = db.DecryptedClusterSecrets(clusterKey)
+	if err != nil {
+		t.Fatalf("read concurrent SQL Server cluster secret: %v", err)
+	}
+	if _, ok := concurrentSecretValues[secretValues["server.token"]]; !ok {
+		t.Fatalf("SQL Server cluster secret did not retain one serialized concurrent write: %q", secretValues["server.token"])
+	}
 	deletedSecretVersion, err := db.DeleteClusterSecret(ctx, "server.token", clusterKey, "node:node-sqlserver-test")
-	if err != nil || deletedSecretVersion != 3 {
+	if err != nil || deletedSecretVersion != 3+concurrentSecretWriters {
 		t.Fatalf("delete SQL Server cluster secret: version=%d error=%v", deletedSecretVersion, err)
 	}
 	secretValues, err = db.DecryptedClusterSecrets(clusterKey)
@@ -266,11 +300,11 @@ func TestSQLServerIntegrationSchemaAccountsAndProfiles(t *testing.T) {
 		t.Fatalf("read deleted SQL Server cluster secret: values=%#v error=%v", secretValues, err)
 	}
 	secretAudits, err := db.PendingClusterSecretAudits(ctx)
-	if err != nil || len(secretAudits) != 3 {
+	if err != nil || len(secretAudits) != 3+concurrentSecretWriters {
 		t.Fatalf("list SQL Server cluster secret audit events: events=%#v error=%v", secretAudits, err)
 	}
-	for _, event := range secretAudits {
-		if event.Key != "server.token" || event.NodeID != "node-sqlserver-test" || event.Version < 1 {
+	for index, event := range secretAudits {
+		if event.Key != "server.token" || event.NodeID != "node-sqlserver-test" || event.Version != int64(index+1) {
 			t.Fatalf("SQL Server cluster secret audit event is invalid: %#v", event)
 		}
 		if err := db.MarkClusterSecretAuditDelivered(ctx, event.Key, event.Version); err != nil {

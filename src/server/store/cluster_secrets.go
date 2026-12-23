@@ -42,6 +42,23 @@ func clusterSecretKeyColumn(driver string) string {
 	return "key"
 }
 
+func lockSQLServerClusterSecretWrites(ctx context.Context, tx *sql.Tx, db *DB) error {
+	if db.Driver != "sqlserver" {
+		return nil
+	}
+	query := db.Rebind(`DECLARE @result int;
+		EXEC @result = sys.sp_getapplock @Resource = @p1, @LockMode = 'Exclusive', @LockOwner = 'Transaction', @LockTimeout = 60000;
+		SELECT @result;`)
+	var result int
+	if err := tx.QueryRowContext(ctx, query, "cassocial-srv-secrets-write").Scan(&result); err != nil {
+		return fmt.Errorf("acquire SQL Server shared secret write lock: %w", err)
+	}
+	if result < 0 {
+		return fmt.Errorf("acquire SQL Server shared secret write lock returned %d", result)
+	}
+	return nil
+}
+
 // PendingClusterSecretAudits returns changes whose local audit log write
 // still needs to complete.
 func (db *DB) PendingClusterSecretAudits(ctx context.Context) ([]ClusterSecretAuditEvent, error) {
@@ -251,6 +268,9 @@ func (db *DB) InitializeClusterSecrets(ctx context.Context, values map[string]st
 		return false, fmt.Errorf("begin shared secret initialization: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
+	if err := lockSQLServerClusterSecretWrites(ctx, tx, db); err != nil {
+		return false, err
+	}
 	var count int64
 	if err := tx.QueryRowContext(ctx, "SELECT COUNT(*) FROM srv_secrets").Scan(&count); err != nil {
 		return false, fmt.Errorf("count shared secrets: %w", err)
@@ -299,6 +319,9 @@ func (db *DB) WriteClusterSecret(ctx context.Context, key, value string, encrypt
 		return 0, fmt.Errorf("begin shared secret write: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
+	if err := lockSQLServerClusterSecretWrites(ctx, tx, db); err != nil {
+		return 0, err
+	}
 	var version sql.NullInt64
 	if err := tx.QueryRowContext(ctx, "SELECT MAX(version) FROM srv_secrets").Scan(&version); err != nil {
 		return 0, fmt.Errorf("read shared secret version: %w", err)
