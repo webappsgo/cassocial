@@ -62,7 +62,7 @@ jobs:
     runs-on: ubuntu-26.04
     container:
       image: casjaysdev/go:latest
-      options: "--user 0:0 --add-host=host.docker.internal:host-gateway"
+      options: "--user 0:0 --network host"
     services:
       sqlserver:
         image: mcr.microsoft.com/mssql/server:2022-latest
@@ -74,7 +74,7 @@ jobs:
           - 1433:1433
     env:
       CGO_ENABLED: "0"
-      CASSOCIAL_TEST_SQLSERVER_URL: sqlserver://sa:CassocialA${{ github.run_id }}z9@host.docker.internal:1433?database=master&encrypt=disable
+      CASSOCIAL_TEST_SQLSERVER_URL: sqlserver://sa:CassocialA${{ github.run_id }}z9@127.0.0.1:1433?database=master&encrypt=disable
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
       - name: Prepare canonical Go cache directories
