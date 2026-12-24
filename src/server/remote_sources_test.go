@@ -15,7 +15,7 @@ func TestRemoteSourceURLsDoNotReturnGoneStatuses(t *testing.T) {
 	}
 	sources := []source{
 		{id: "firehol_level1", url: builtinBlocklistURL},
-		{id: "nvd_cve_api", url: defaultNVDSource},
+		{id: "nvd_cve_modified_feed", url: defaultNVDSource + "/nvdcve-2.0-modified.meta"},
 		{id: "server_release_api", url: releaseListURL},
 		{id: "trivy_registry_manifest", url: "https://ghcr.io/v2/aquasecurity/trivy-db/manifests/2"},
 	}

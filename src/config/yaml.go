@@ -202,9 +202,8 @@ func (cfg *Config) MarshalCommented() ([]byte, error) {
 			)),
 		field("data", "External security database sources", mapping(
 			field("cve", "NVD vulnerability database", mapping(
-				field("source", "HTTPS NVD API endpoint", cfg.Data.CVE.Source),
+				field("source", "HTTPS NVD JSON 2.0 feeds base URL", cfg.Data.CVE.Source),
 				field("filter_by_cpe", "Filter using verified dependency CPE mappings", cfg.Data.CVE.FilterByCPE),
-				field("api_key", "Stored only in secrets.yml", ""),
 			)),
 			field("trivy", "Optional Trivy vulnerability database", mapping(
 				field("enabled", "Update the Trivy database with cve_update", cfg.Data.Trivy.Enabled),

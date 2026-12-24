@@ -426,7 +426,6 @@ func (cfg *CustomDomainsConfig) setDefaults() {
 type CVEDataConfig struct {
 	Source      string `yaml:"source"`
 	FilterByCPE bool   `yaml:"filter_by_cpe"`
-	APIKey      string `yaml:"api_key"`
 }
 
 type TrivyDataConfig struct {
@@ -2611,20 +2610,6 @@ func LoadWithDirectories(configDir, dataDir, cacheDir, logDir, backupDir string)
 		log.Printf("WARN: ignoring DATABASE_URL because the saved database connection is authoritative")
 	}
 	warnIgnoredCacheEnvironment(cfg.Server.Cache)
-	if !cfg.SecretsUnreadable && cfg.Data.CVE.APIKey == "" {
-		apiKey, found, secretErr := loadCVEAPIKeySecret(cfg.ConfigDir)
-		if secretErr != nil {
-			return nil, secretErr
-		}
-		if found {
-			cfg.Data.CVE.APIKey = apiKey
-		}
-	}
-	if !cfg.SecretsUnreadable && cfg.Data.CVE.APIKey != "" {
-		if err := cfg.persistAuthProviderSecrets(false); err != nil {
-			return nil, fmt.Errorf("persist NVD API key in secrets file: %w", err)
-		}
-	}
 	if !cfg.SecretsUnreadable && hasAuthProviderSecrets(cfg.Server.Auth) {
 		if err := cfg.persistAuthProviderSecrets(false); err != nil {
 			return nil, fmt.Errorf("migrate external identity secrets: %w", err)
@@ -2675,7 +2660,6 @@ func LoadWithDirectories(configDir, dataDir, cacheDir, logDir, backupDir string)
 		cfg.Server.SSL.LetsEncrypt.DNSCredentials = nil
 		cfg.Server.Backup.Encryption.Password = ""
 		cfg.Server.Backup.Encryption.Enabled = false
-		cfg.Data.CVE.APIKey = ""
 		cfg.Database.SecretURL = ""
 		cfg.Database.Password = ""
 		cfg.Server.Cache.SecretURL = ""
@@ -3377,13 +3361,6 @@ func (cfg *Config) persistAuthProviderSecrets(update bool) error {
 			}
 		}
 	}
-	if cfg.Data.CVE.APIKey != "" {
-		cveValues := ensureNestedMap(ensureNestedMap(values, "data"), "cve")
-		if current, _ := cveValues["api_key"].(string); current != cfg.Data.CVE.APIKey {
-			cveValues["api_key"] = cfg.Data.CVE.APIKey
-			changed = true
-		}
-	}
 	if !changed {
 		return nil
 	}
@@ -3549,17 +3526,6 @@ func loadAuthProviderSecrets(cfg *Config, key []byte) (bool, error) {
 	return needsRewrite, nil
 }
 
-func loadCVEAPIKeySecret(configDir string) (string, bool, error) {
-	values, exists, err := readSecretsValues(configDir)
-	if err != nil || !exists {
-		return "", false, err
-	}
-	data := nestedMap(values, "data")
-	cve := nestedMap(data, "cve")
-	value, ok := cve["api_key"].(string)
-	return value, ok && value != "", nil
-}
-
 func namedSecretValue(auth map[string]interface{}, family, name, key string) (string, bool) {
 	familyValues := nestedMap(auth, family)
 	providers, _ := familyValues["providers"].([]interface{})
@@ -3695,6 +3661,26 @@ func removeAuthProviderSecretsFromConfig(configDir, logDir string) error {
 	if legacyWebhookSecretFound {
 		if err := appendConfigSecretMigrationAudit(logDir, []string{"server.security.webhook_secret"}); err != nil {
 			return err
+		}
+	}
+	secretValues, exists, err := readSecretsValues(configDir)
+	if err != nil {
+		return fmt.Errorf("read legacy CVE secret: %w", err)
+	}
+	if exists {
+		data := nestedMap(secretValues, "data")
+		cve := nestedMap(data, "cve")
+		if _, found := cve["api_key"]; found {
+			delete(cve, "api_key")
+			if len(cve) == 0 {
+				delete(data, "cve")
+			}
+			if len(data) == 0 {
+				delete(secretValues, "data")
+			}
+			if err := writeSecretsValues(configDir, filepath.Join(configDir, "secrets.yml"), secretValues); err != nil {
+				return fmt.Errorf("remove obsolete NVD API key: %w", err)
+			}
 		}
 	}
 	return nil
@@ -3988,11 +3974,11 @@ func (cfg *Config) Validate() error {
 		return fmt.Errorf("web.headers.nel.sample_rate must be between 0.0 and 1.0")
 	}
 	if cfg.Data.CVE.Source == "" {
-		cfg.Data.CVE.Source = "https://services.nvd.nist.gov/rest/json/cves/2.0"
+		cfg.Data.CVE.Source = "https://nvd.nist.gov/feeds/json/cve/2.0"
 	}
 	nvdURL, nvdErr := url.ParseRequestURI(cfg.Data.CVE.Source)
 	if nvdErr != nil || nvdURL.Scheme != "https" || nvdURL.Host == "" {
-		return fmt.Errorf("data.cve.source must be an HTTPS URL")
+		return fmt.Errorf("data.cve.source must be an HTTPS NVD JSON 2.0 feeds base URL")
 	}
 	if cfg.Data.Trivy.Source == "" {
 		cfg.Data.Trivy.Source = "ghcr.io/aquasecurity/trivy-db:2"
@@ -4581,7 +4567,7 @@ func (cfg *Config) setDefaults() error {
 	}
 	cfg.Server.Auth.Allow2FA = true
 	if cfg.Data.CVE.Source == "" {
-		cfg.Data.CVE.Source = "https://services.nvd.nist.gov/rest/json/cves/2.0"
+		cfg.Data.CVE.Source = "https://nvd.nist.gov/feeds/json/cve/2.0"
 	}
 	if cfg.Data.Trivy.Source == "" {
 		cfg.Data.Trivy.Source = "ghcr.io/aquasecurity/trivy-db:2"
@@ -4810,7 +4796,7 @@ func defaultSchedulerTasks() map[string]SchedulerTaskConfig {
 		"blocklist_update":           {Enabled: true, Schedule: "0 4 * * *", RetryOnFail: true, RetryDelay: "1h"},
 		"security_cleanup":           {Enabled: true, Schedule: "30 3 * * *"},
 		"keyserver_retry":            {Enabled: true, Schedule: "@every 15m"},
-		"cve_update":                 {Enabled: true, Schedule: "0 5 * * *", RetryOnFail: true, RetryDelay: "1h"},
+		"cve_update":                 {Enabled: true, Schedule: "0 5 * * *", RetryOnFail: true, RetryDelay: "5m"},
 		"update_check":               {Enabled: true, Schedule: "0 6 * * *"},
 		"session_cleanup":            {Enabled: true, Schedule: "@every 15m"},
 		"ip_block_cleanup":           {Enabled: true, Schedule: "@every 1m"},

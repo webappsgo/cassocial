@@ -27,10 +27,9 @@ func TestTrivySourceReferenceValidation(t *testing.T) {
 	}
 }
 
-func TestSecurityDatabaseConfigSerializationKeepsNVDKeyOutOfConfig(t *testing.T) {
+func TestSecurityDatabaseConfigSerializationUsesNVDFeedBase(t *testing.T) {
 	cfg := &Config{}
-	cfg.Data.CVE.Source = "https://services.nvd.nist.gov/rest/json/cves/2.0"
-	cfg.Data.CVE.APIKey = "nvd-secret-value"
+	cfg.Data.CVE.Source = "https://nvd.nist.gov/feeds/json/cve/2.0"
 	cfg.Data.Trivy = TrivyDataConfig{Enabled: true, Source: "ghcr.io/aquasecurity/trivy-db:2"}
 
 	data, err := cfg.MarshalCommented()
@@ -43,7 +42,7 @@ func TestSecurityDatabaseConfigSerializationKeepsNVDKeyOutOfConfig(t *testing.T)
 			t.Errorf("config serialization is missing %q", expected)
 		}
 	}
-	if strings.Contains(encoded, cfg.Data.CVE.APIKey) {
-		t.Fatal("NVD API key was serialized into server.yml")
+	if strings.Contains(encoded, "api_key:") || strings.Contains(encoded, "services.nvd.nist.gov") {
+		t.Fatal("legacy NVD API settings were serialized into server.yml")
 	}
 }

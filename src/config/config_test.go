@@ -1040,34 +1040,45 @@ func TestWebSecurityPolicyValidation(t *testing.T) {
 	}
 }
 
-func TestNVDAPIKeyIsStoredOnlyInSecretsFile(t *testing.T) {
-	tmp := t.TempDir()
-	cfg := &Config{ConfigDir: tmp, Data: DataConfig{CVE: CVEDataConfig{APIKey: "nvd-test-secret"}}}
-	if err := cfg.SaveAuthSecrets(); err != nil {
-		t.Fatalf("SaveAuthSecrets(): %v", err)
+func TestCVEConfigDefaultsToNVDJSONFeedBase(t *testing.T) {
+	cfg := &Config{}
+	if err := cfg.setDefaults(); err != nil {
+		t.Fatalf("setDefaults(): %v", err)
 	}
-	secretPath := filepath.Join(tmp, "secrets.yml")
-	secretData, err := os.ReadFile(secretPath)
+	if cfg.Data.CVE.Source != "https://nvd.nist.gov/feeds/json/cve/2.0" {
+		t.Fatalf("NVD feed source = %q", cfg.Data.CVE.Source)
+	}
+}
+
+func TestLegacyNVDAPIKeyIsRemovedFromConfigAndSecrets(t *testing.T) {
+	configDir := t.TempDir()
+	logDir := filepath.Join(configDir, "logs")
+	serverConfig := []byte("data:\n  cve:\n    source: https://nvd.nist.gov/feeds/json/cve/2.0\n    api_key: obsolete-config-value\n")
+	if err := os.WriteFile(filepath.Join(configDir, "server.yml"), serverConfig, 0600); err != nil {
+		t.Fatal(err)
+	}
+	secretConfig := []byte("data:\n  cve:\n    api_key: obsolete-secret-value\nserver:\n  database:\n    password: keep-this-secret\n")
+	if err := os.WriteFile(filepath.Join(configDir, "secrets.yml"), secretConfig, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := removeAuthProviderSecretsFromConfig(configDir, logDir); err != nil {
+		t.Fatalf("removeAuthProviderSecretsFromConfig(): %v", err)
+	}
+	serverData, err := os.ReadFile(filepath.Join(configDir, "server.yml"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(secretData), "api_key: nvd-test-secret") {
-		t.Fatalf("secrets.yml omitted NVD API key: %s", secretData)
-	}
-	info, err := os.Stat(secretPath)
-	if err != nil || info.Mode().Perm() != 0600 {
-		t.Fatalf("secrets.yml mode = %v, err=%v; want 0600", info, err)
-	}
-	serverData, err := cfg.MarshalCommented()
+	secretData, err := os.ReadFile(filepath.Join(configDir, "secrets.yml"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if strings.Contains(string(serverData), "nvd-test-secret") {
-		t.Fatal("server.yml serialization exposed the NVD API key")
+	for _, value := range []string{string(serverData), string(secretData)} {
+		if strings.Contains(value, "api_key:") || strings.Contains(value, "obsolete-") {
+			t.Fatal("obsolete NVD API key remains in configuration")
+		}
 	}
-	loaded, found, err := loadCVEAPIKeySecret(tmp)
-	if err != nil || !found || loaded != "nvd-test-secret" {
-		t.Fatalf("loadCVEAPIKeySecret() = %q, %t, %v", loaded, found, err)
+	if !strings.Contains(string(secretData), "keep-this-secret") {
+		t.Fatal("removing the obsolete NVD API key removed unrelated secrets")
 	}
 }
 
@@ -3333,6 +3344,9 @@ func TestDefaultBackupAndRestoreConfig(t *testing.T) {
 	}
 	if !cfg.Server.Scheduler.Tasks["backup_daily"].Enabled || cfg.Server.Scheduler.Tasks["backup_hourly"].Enabled {
 		t.Fatalf("backup scheduler defaults = daily:%+v hourly:%+v", cfg.Server.Scheduler.Tasks["backup_daily"], cfg.Server.Scheduler.Tasks["backup_hourly"])
+	}
+	if task := cfg.Server.Scheduler.Tasks["cve_update"]; !task.RetryOnFail || task.RetryDelay != "5m" {
+		t.Fatalf("CVE scheduler retry defaults = %+v, want enabled with 5m initial delay", task)
 	}
 	for name, schedule := range map[string]string{
 		"session_cleanup":   "@every 15m",

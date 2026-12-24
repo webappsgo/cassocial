@@ -628,9 +628,8 @@ func (s *Server) StartWithListenersAndSignals(listener, httpsListener net.Listen
 	if s.config.Server.SSL.Enabled {
 		tasks.SetSSLRenewer(s.CheckCertificateRenewal)
 	}
-	nvdUpdater := NewNVDUpdater(s.config.DataDir, s.config.Data.CVE.APIKey, nil)
-	nvdUpdater.Client = s.tor.NewOutboundHTTPClient(60*time.Second, nil)
-	nvdUpdater.Endpoint = s.config.Data.CVE.Source
+	nvdUpdater := NewNVDUpdater(s.config.DataDir, s.config.Data.CVE.Source, nil)
+	nvdUpdater.Client = s.tor.NewOutboundHTTPClient(5*time.Minute, nil)
 	if sourceLogger, ok := s.httpServer.Handler.(interface{ LogWarn(string, string) }); ok {
 		nvdUpdater.SetLogger(sourceLogger)
 	}

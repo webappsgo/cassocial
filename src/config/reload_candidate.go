@@ -464,9 +464,6 @@ func applyReloadSecrets(cfg *Config) error {
 			cfg.Server.Notifications.Email.SMTP.Password = value
 		}
 	}
-	if value, ok := nestedMap(nestedMap(values, "data"), "cve")["api_key"].(string); ok {
-		cfg.Data.CVE.APIKey = value
-	}
 	if _, err := loadAuthProviderSecrets(cfg, cfg.Server.Security.EncryptionKey); err != nil {
 		return fmt.Errorf("load reload auth secrets: %w", err)
 	}
