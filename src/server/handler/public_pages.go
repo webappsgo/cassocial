@@ -124,20 +124,20 @@ func (rt *Router) effectivePrivacyConfig() config.PrivacyConfig {
 }
 
 func withAutomaticPrivacyServices(privacy config.PrivacyConfig) config.PrivacyConfig {
-	services := make([]config.PrivacyServiceConfig, 0, len(privacy.ThirdParty.Services)+1)
+	services := make([]config.PrivacyServiceConfig, 0, len(privacy.ThirdParty.Services)+len(automaticPrivacyServices))
 	for _, service := range privacy.ThirdParty.Services {
-		if service.Name != nvdPrivacyService.Name {
+		if !isAutomaticPrivacyService(service.Name) {
 			services = append(services, service)
 		}
 	}
-	privacy.ThirdParty.Services = append(services, nvdPrivacyService)
+	privacy.ThirdParty.Services = append(services, automaticPrivacyServices...)
 	return privacy
 }
 
 func withoutAutomaticPrivacyServices(privacy config.PrivacyConfig) config.PrivacyConfig {
 	services := privacy.ThirdParty.Services[:0]
 	for _, service := range privacy.ThirdParty.Services {
-		if service.Name != nvdPrivacyService.Name {
+		if !isAutomaticPrivacyService(service.Name) {
 			services = append(services, service)
 		}
 	}
@@ -145,12 +145,26 @@ func withoutAutomaticPrivacyServices(privacy config.PrivacyConfig) config.Privac
 	return privacy
 }
 
-var nvdPrivacyService = config.PrivacyServiceConfig{
+func isAutomaticPrivacyService(name string) bool {
+	for _, service := range automaticPrivacyServices {
+		if service.Name == name {
+			return true
+		}
+	}
+	return false
+}
+
+var automaticPrivacyServices = []config.PrivacyServiceConfig{{
 	Name:      "National Vulnerability Database (NVD)",
 	Purpose:   "Provide CVE data for security checks; feed failures keep the last-good database in use and only degrade CVE health.",
 	DataSent:  "The server's egress IP address and requested feed names; no user or visitor data.",
 	PolicyURL: "https://www.nist.gov/privacy",
-}
+}, {
+	Name:      "GeoIP database downloads (GitHub Releases)",
+	Purpose:   "Provide IP risk signals and profile analytics using locally processed datasets; unavailable datasets leave GeoIP degraded and country filtering fails open.",
+	DataSent:  "The server's egress IP address and requested database asset names; visitor addresses are processed locally and are not sent to GitHub.",
+	PolicyURL: "https://docs.github.com/en/site-policy/privacy-policies/github-general-privacy-statement",
+}}
 
 func (rt *Router) serveTermsPage(w http.ResponseWriter, r *http.Request) {
 	if content := rt.operatorHTML(r, "terms"); content != "" {

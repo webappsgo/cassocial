@@ -49,18 +49,25 @@ func TestAdminPrivacyAPIUpdatesAndReturnsSettings(t *testing.T) {
 	if response.Code != http.StatusOK || !strings.Contains(response.Body.String(), `"sold":true`) {
 		t.Fatalf("API update response = %d %s", response.Code, response.Body.String())
 	}
-	if strings.Count(response.Body.String(), nvdPrivacyService.Name) != 1 {
-		t.Fatalf("API update response must contain the generated NVD disclosure once: %s", response.Body.String())
-	}
-	for _, service := range rt.cfg.Server.Privacy.ThirdParty.Services {
-		if service.Name == nvdPrivacyService.Name {
-			t.Fatal("generated NVD disclosure was persisted as an operator-managed entry")
+	for _, generated := range automaticPrivacyServices {
+		if strings.Count(response.Body.String(), generated.Name) != 1 {
+			t.Errorf("API update response must contain generated disclosure %q once: %s", generated.Name, response.Body.String())
+		}
+		for _, service := range rt.cfg.Server.Privacy.ThirdParty.Services {
+			if service.Name == generated.Name {
+				t.Errorf("generated disclosure %q was persisted as an operator-managed entry", generated.Name)
+			}
 		}
 	}
 	get := httptest.NewRecorder()
 	rt.getAdminPrivacyAPI(get, httptest.NewRequest(http.MethodGet, "/api/v1/server/administration/privacy", nil))
-	if get.Code != http.StatusOK || !strings.Contains(get.Body.String(), "\"privacy\"") || strings.Count(get.Body.String(), nvdPrivacyService.Name) != 1 {
+	if get.Code != http.StatusOK || !strings.Contains(get.Body.String(), "\"privacy\"") {
 		t.Fatalf("API get response = %d %s", get.Code, get.Body.String())
+	}
+	for _, generated := range automaticPrivacyServices {
+		if strings.Count(get.Body.String(), generated.Name) != 1 {
+			t.Errorf("API get response must contain generated disclosure %q once: %s", generated.Name, get.Body.String())
+		}
 	}
 }
 
