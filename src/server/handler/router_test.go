@@ -40,8 +40,11 @@ func newTestRouter(t *testing.T) *Router {
 	cfg := &config.Config{
 		ConfigDir: t.TempDir(), DataDir: t.TempDir(), LogDir: t.TempDir(),
 		Server: config.ServerConfig{
-			Privacy:      config.PrivacyConfig{Cookies: config.PrivacyCookieConfig{PreferencesEnabled: true, AnalyticsEnabled: true}},
-			Security:     config.SecurityConfig{EncryptionKey: []byte(strings.Repeat("t", 32)), EncryptionKeyVersion: 1},
+			Privacy:  config.PrivacyConfig{Cookies: config.PrivacyCookieConfig{PreferencesEnabled: true, AnalyticsEnabled: true}},
+			Security: config.SecurityConfig{EncryptionKey: []byte(strings.Repeat("t", 32)), EncryptionKeyVersion: 1},
+			Notifications: config.NotificationsConfig{Email: config.EmailNotificationsConfig{
+				SMTP: config.SMTPConfig{Host: "127.0.0.1", Port: 1, TLS: "none"},
+			}},
 			URLDetection: config.URLDetectionConfig{Learning: true, MinSamples: 3, SampleWindow: "5m", LogChanges: true, LiveReload: true},
 		},
 	}
@@ -52,6 +55,16 @@ func newTestRouter(t *testing.T) *Router {
 		}
 	})
 	return router
+}
+
+func TestNewTestRouterDisablesEmailWithoutProbingAutoDetectCandidates(t *testing.T) {
+	rt := newTestRouter(t)
+	if rt.cfg.Server.Notifications.Email.SMTP.Host != "127.0.0.1" || rt.cfg.Server.Notifications.Email.SMTP.Port != 1 {
+		t.Fatalf("test SMTP endpoint = %q:%d, want loopback port 1", rt.cfg.Server.Notifications.Email.SMTP.Host, rt.cfg.Server.Notifications.Email.SMTP.Port)
+	}
+	if rt.authHandlers.mailer == nil || rt.authHandlers.mailer.IsEnabled() {
+		t.Fatal("test router unexpectedly enabled outbound email")
+	}
 }
 
 func TestNewRouter_NotNil(t *testing.T) {
