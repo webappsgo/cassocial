@@ -49,7 +49,7 @@ func TestAdminPrivacyAPIUpdatesAndReturnsSettings(t *testing.T) {
 	if response.Code != http.StatusOK || !strings.Contains(response.Body.String(), `"sold":true`) {
 		t.Fatalf("API update response = %d %s", response.Code, response.Body.String())
 	}
-	for _, generated := range enabledAutomaticPrivacyServices(rt.cfg.Data.Trivy.Enabled) {
+	for _, generated := range enabledAutomaticPrivacyServices(rt.cfg.Data.Trivy.Enabled, rt.cfg.Server.SSL.LetsEncrypt.Enabled) {
 		if strings.Count(response.Body.String(), generated.Name) != 1 {
 			t.Errorf("API update response must contain generated disclosure %q once: %s", generated.Name, response.Body.String())
 		}
@@ -64,7 +64,7 @@ func TestAdminPrivacyAPIUpdatesAndReturnsSettings(t *testing.T) {
 	if get.Code != http.StatusOK || !strings.Contains(get.Body.String(), "\"privacy\"") {
 		t.Fatalf("API get response = %d %s", get.Code, get.Body.String())
 	}
-	for _, generated := range enabledAutomaticPrivacyServices(rt.cfg.Data.Trivy.Enabled) {
+	for _, generated := range enabledAutomaticPrivacyServices(rt.cfg.Data.Trivy.Enabled, rt.cfg.Server.SSL.LetsEncrypt.Enabled) {
 		if strings.Count(get.Body.String(), generated.Name) != 1 {
 			t.Errorf("API get response must contain generated disclosure %q once: %s", generated.Name, get.Body.String())
 		}

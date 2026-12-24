@@ -123,7 +123,7 @@ func (rt *Router) getAdminPrivacyAPI(w http.ResponseWriter, _ *http.Request) {
 }
 
 func (rt *Router) adminPrivacyData(r *http.Request, privacy config.PrivacyConfig) adminPrivacyPageData {
-	privacy = withAutomaticPrivacyServices(privacy, rt.cfg.Data.Trivy.Enabled)
+	privacy = withAutomaticPrivacyServices(privacy, rt.cfg.Data.Trivy.Enabled, rt.cfg.Server.SSL.LetsEncrypt.Enabled)
 	base := newBaseData(rt, r)
 	base.MetaTitle = base.T("admin.privacy.title")
 	base.ActiveNav = "privacy"

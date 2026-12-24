@@ -120,11 +120,11 @@ func (rt *Router) servePrivacyPage(w http.ResponseWriter, r *http.Request) {
 }
 
 func (rt *Router) effectivePrivacyConfig() config.PrivacyConfig {
-	return withAutomaticPrivacyServices(rt.cfg.Server.Privacy, rt.cfg.Data.Trivy.Enabled)
+	return withAutomaticPrivacyServices(rt.cfg.Server.Privacy, rt.cfg.Data.Trivy.Enabled, rt.cfg.Server.SSL.LetsEncrypt.Enabled)
 }
 
-func withAutomaticPrivacyServices(privacy config.PrivacyConfig, trivyEnabled bool) config.PrivacyConfig {
-	generated := enabledAutomaticPrivacyServices(trivyEnabled)
+func withAutomaticPrivacyServices(privacy config.PrivacyConfig, trivyEnabled, acmeEnabled bool) config.PrivacyConfig {
+	generated := enabledAutomaticPrivacyServices(trivyEnabled, acmeEnabled)
 	services := make([]config.PrivacyServiceConfig, 0, len(privacy.ThirdParty.Services)+len(generated))
 	for _, service := range privacy.ThirdParty.Services {
 		if !isAutomaticPrivacyService(service.Name) {
@@ -152,13 +152,16 @@ func isAutomaticPrivacyService(name string) bool {
 			return true
 		}
 	}
-	return name == trivyPrivacyService.Name
+	return name == trivyPrivacyService.Name || name == acmePrivacyService.Name
 }
 
-func enabledAutomaticPrivacyServices(trivyEnabled bool) []config.PrivacyServiceConfig {
+func enabledAutomaticPrivacyServices(trivyEnabled, acmeEnabled bool) []config.PrivacyServiceConfig {
 	services := append([]config.PrivacyServiceConfig(nil), automaticPrivacyServices...)
 	if trivyEnabled {
 		services = append(services, trivyPrivacyService)
+	}
+	if acmeEnabled {
+		services = append(services, acmePrivacyService)
 	}
 	return services
 }
@@ -190,6 +193,13 @@ var trivyPrivacyService = config.PrivacyServiceConfig{
 	Purpose:   "Enrich security checks with container vulnerability data; failures retain the last-good database and only degrade Trivy health.",
 	DataSent:  "The server's egress IP address and requested OCI registry manifest and layer; no user or visitor data.",
 	PolicyURL: "https://docs.github.com/en/site-policy/privacy-policies/github-general-privacy-statement",
+}
+
+var acmePrivacyService = config.PrivacyServiceConfig{
+	Name:      "Let's Encrypt ACME",
+	Purpose:   "Issue and renew certificates for operator-controlled domains; failures retain an existing valid certificate and do not block other service features.",
+	DataSent:  "Requested domain names, ACME account contact email, challenge proofs, and the server's network address as required for validation.",
+	PolicyURL: "https://letsencrypt.org/privacy/",
 }
 
 func (rt *Router) serveTermsPage(w http.ResponseWriter, r *http.Request) {

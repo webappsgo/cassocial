@@ -3,6 +3,7 @@ package handler
 import (
 	"encoding/json"
 	"fmt"
+	"html"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -165,7 +166,7 @@ func TestPrivacyAPIUsesLocalizedCookieDescriptionsAndOfferFlags(t *testing.T) {
 	if cookies["analytics"].Description != rt.i18n.Translate("privacy.cookies.analytics", "fr")+" "+rt.i18n.Translate("privacy.cookies.analytics_suffix_sold", "fr") {
 		t.Fatalf("sold analytics description = %q", cookies["analytics"].Description)
 	}
-	generated := enabledAutomaticPrivacyServices(rt.cfg.Data.Trivy.Enabled)
+	generated := enabledAutomaticPrivacyServices(rt.cfg.Data.Trivy.Enabled, rt.cfg.Server.SSL.LetsEncrypt.Enabled)
 	if len(envelope.Data.ThirdParty.Services) != len(generated) {
 		t.Fatalf("privacy API third-party services = %#v, want generated disclosures", envelope.Data.ThirdParty.Services)
 	}
@@ -185,10 +186,34 @@ func TestPrivacyPageDisplaysAutomaticallyDisclosedServices(t *testing.T) {
 	if response.Code != http.StatusOK {
 		t.Fatalf("privacy page status = %d body=%s", response.Code, response.Body.String())
 	}
-	for _, service := range enabledAutomaticPrivacyServices(rt.cfg.Data.Trivy.Enabled) {
+	for _, service := range enabledAutomaticPrivacyServices(rt.cfg.Data.Trivy.Enabled, rt.cfg.Server.SSL.LetsEncrypt.Enabled) {
 		if !strings.Contains(response.Body.String(), service.Name) || !strings.Contains(response.Body.String(), service.PolicyURL) {
 			t.Errorf("privacy page does not disclose %q: body=%s", service.Name, response.Body.String())
 		}
+	}
+}
+
+func TestPrivacyDisclosureIncludesACMEOnlyWhenEnabled(t *testing.T) {
+	rt := newTestRouter(t)
+	rt.cfg.Server.Privacy.ThirdParty.Services = nil
+	if rt.cfg.Server.SSL.LetsEncrypt.Enabled {
+		t.Fatal("Let's Encrypt must be disabled by default")
+	}
+	response := httptest.NewRecorder()
+	rt.privacyAPI(response, httptest.NewRequest(http.MethodGet, "/api/v1/server/privacy", nil))
+	if strings.Contains(response.Body.String(), acmePrivacyService.Name) {
+		t.Fatalf("disabled Let's Encrypt was disclosed: %s", response.Body.String())
+	}
+	rt.cfg.Server.SSL.LetsEncrypt.Enabled = true
+	response = httptest.NewRecorder()
+	rt.privacyAPI(response, httptest.NewRequest(http.MethodGet, "/api/v1/server/privacy", nil))
+	if response.Code != http.StatusOK || strings.Count(response.Body.String(), acmePrivacyService.Name) != 1 || !strings.Contains(response.Body.String(), acmePrivacyService.PolicyURL) {
+		t.Fatalf("enabled Let's Encrypt disclosure = %d %s", response.Code, response.Body.String())
+	}
+	page := httptest.NewRecorder()
+	rt.servePrivacyPage(page, httptest.NewRequest(http.MethodGet, "/server/privacy", nil))
+	if page.Code != http.StatusOK || !strings.Contains(html.UnescapeString(page.Body.String()), acmePrivacyService.Name) {
+		t.Fatalf("privacy page omitted enabled Let's Encrypt: %d %s", page.Code, page.Body.String())
 	}
 }
 
