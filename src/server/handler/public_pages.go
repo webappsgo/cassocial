@@ -87,14 +87,15 @@ func (rt *Router) serveHelpPage(w http.ResponseWriter, r *http.Request) {
 }
 
 func (rt *Router) servePrivacyPage(w http.ResponseWriter, r *http.Request) {
+	privacy := rt.effectivePrivacyConfig()
 	sections := []PublicPageSection{
 		{Title: "Data collection", Body: "We collect the account identifiers needed to provide the service, including email address and username; password hashes, never plaintext passwords; profile content and links; session data; and technical request information for security and abuse prevention. We do not collect payment information, precise location data, or data from other websites or apps."},
-		{Title: "How information is used", Body: privacyDataUsage(rt.cfg.Server.Privacy.Data.Sold)},
+		{Title: "How information is used", Body: privacyDataUsage(privacy.Data.Sold)},
 		{Title: "Data security", Body: privacyDataSecurity(r)},
-		{Title: "Storage and sharing", Body: privacyStorageText(rt.cfg.Server.Privacy)},
-		{Title: "Retention and your choices", Body: privacyRetentionText(rt.cfg.Server.Privacy)},
-		{Title: "Cookies", Body: privacyCookiesText(rt, r, rt.cfg.Server.Privacy)},
-		{Title: "Third-party services", Body: privacyThirdPartyText(rt.cfg.Server.Privacy)},
+		{Title: "Storage and sharing", Body: privacyStorageText(privacy)},
+		{Title: "Retention and your choices", Body: privacyRetentionText(privacy)},
+		{Title: "Cookies", Body: privacyCookiesText(rt, r, privacy)},
+		{Title: "Third-party services", Body: privacyThirdPartyText(privacy)},
 	}
 	base := newBaseData(rt, r)
 	base.MetaTitle = "Privacy"
@@ -105,9 +106,9 @@ func (rt *Router) servePrivacyPage(w http.ResponseWriter, r *http.Request) {
 		Sections:            sections,
 		OperatorPrivacyHTML: rt.operatorHTML(r, "privacy"),
 		Links:               []PublicPageLink{{Label: "Privacy requests and reporting channels", URL: "/server/security"}},
-		CCPAAvailable:       rt.cfg.Server.Privacy.Data.Sold,
+		CCPAAvailable:       privacy.Data.Sold,
 		CCPAOptOut:          config.IsTruthy(guestCookieValue(r, "ccpa_opt_out")),
-		ShowConsentControls: rt.cfg.Server.Privacy.Consent.ShowUntilAcknowledged,
+		ShowConsentControls: privacy.Consent.ShowUntilAcknowledged,
 		PreferencesOffered:  privacyCookieCategoryOffered(rt.cfg.Server, "preferences"),
 		AnalyticsOffered:    privacyCookieCategoryOffered(rt.cfg.Server, "analytics"),
 	}
@@ -116,6 +117,39 @@ func (rt *Router) servePrivacyPage(w http.ResponseWriter, r *http.Request) {
 		data.AnalyticsAllowed = consent.Analytics
 	}
 	renderTemplate(w, "public_information", data)
+}
+
+func (rt *Router) effectivePrivacyConfig() config.PrivacyConfig {
+	return withAutomaticPrivacyServices(rt.cfg.Server.Privacy)
+}
+
+func withAutomaticPrivacyServices(privacy config.PrivacyConfig) config.PrivacyConfig {
+	services := make([]config.PrivacyServiceConfig, 0, len(privacy.ThirdParty.Services)+1)
+	for _, service := range privacy.ThirdParty.Services {
+		if service.Name != nvdPrivacyService.Name {
+			services = append(services, service)
+		}
+	}
+	privacy.ThirdParty.Services = append(services, nvdPrivacyService)
+	return privacy
+}
+
+func withoutAutomaticPrivacyServices(privacy config.PrivacyConfig) config.PrivacyConfig {
+	services := privacy.ThirdParty.Services[:0]
+	for _, service := range privacy.ThirdParty.Services {
+		if service.Name != nvdPrivacyService.Name {
+			services = append(services, service)
+		}
+	}
+	privacy.ThirdParty.Services = services
+	return privacy
+}
+
+var nvdPrivacyService = config.PrivacyServiceConfig{
+	Name:      "National Vulnerability Database (NVD)",
+	Purpose:   "Provide CVE data for security checks; feed failures keep the last-good database in use and only degrade CVE health.",
+	DataSent:  "The server's egress IP address and requested feed names; no user or visitor data.",
+	PolicyURL: "https://www.nist.gov/privacy",
 }
 
 func (rt *Router) serveTermsPage(w http.ResponseWriter, r *http.Request) {

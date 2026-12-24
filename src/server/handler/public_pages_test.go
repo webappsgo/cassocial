@@ -142,6 +142,14 @@ func TestPrivacyAPIUsesLocalizedCookieDescriptionsAndOfferFlags(t *testing.T) {
 				Enabled     bool   `json:"enabled"`
 				Description string `json:"description"`
 			} `json:"cookies"`
+			ThirdParty struct {
+				Services []struct {
+					Name      string `json:"name"`
+					Purpose   string `json:"purpose"`
+					DataSent  string `json:"data_sent"`
+					PolicyURL string `json:"policy_url"`
+				} `json:"services"`
+			} `json:"third_party"`
 		} `json:"data"`
 	}
 	if err := json.Unmarshal(response.Body.Bytes(), &envelope); err != nil {
@@ -156,6 +164,23 @@ func TestPrivacyAPIUsesLocalizedCookieDescriptionsAndOfferFlags(t *testing.T) {
 	}
 	if cookies["analytics"].Description != rt.i18n.Translate("privacy.cookies.analytics", "fr")+" "+rt.i18n.Translate("privacy.cookies.analytics_suffix_sold", "fr") {
 		t.Fatalf("sold analytics description = %q", cookies["analytics"].Description)
+	}
+	if len(envelope.Data.ThirdParty.Services) != 1 {
+		t.Fatalf("privacy API third-party services = %#v, want generated NVD service", envelope.Data.ThirdParty.Services)
+	}
+	service := envelope.Data.ThirdParty.Services[0]
+	if service.Name != nvdPrivacyService.Name || service.Purpose == "" || service.DataSent == "" || service.PolicyURL != nvdPrivacyService.PolicyURL {
+		t.Fatalf("privacy API NVD disclosure = %#v", service)
+	}
+}
+
+func TestPrivacyPageDisplaysAutomaticallyDisclosedNVDService(t *testing.T) {
+	rt := newTestRouter(t)
+	rt.cfg.Server.Privacy.ThirdParty.Services = nil
+	response := httptest.NewRecorder()
+	rt.servePrivacyPage(response, httptest.NewRequest(http.MethodGet, "/server/privacy", nil))
+	if response.Code != http.StatusOK || !strings.Contains(response.Body.String(), nvdPrivacyService.Name) || !strings.Contains(response.Body.String(), nvdPrivacyService.PolicyURL) {
+		t.Fatalf("privacy page does not disclose NVD: status=%d body=%s", response.Code, response.Body.String())
 	}
 }
 

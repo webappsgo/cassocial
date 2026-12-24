@@ -53,7 +53,7 @@ func (rt *Router) helpAPI(w http.ResponseWriter, r *http.Request) {
 }
 
 func (rt *Router) privacyAPI(w http.ResponseWriter, r *http.Request) {
-	privacy := rt.cfg.Server.Privacy
+	privacy := rt.effectivePrivacyConfig()
 	language := rt.i18n.DetectLanguage(r)
 	analyticsDescription := rt.i18n.Translate("privacy.cookies.analytics", language)
 	if privacy.Data.Sold {

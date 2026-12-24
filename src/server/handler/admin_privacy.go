@@ -82,6 +82,7 @@ func (rt *Router) updateAdminPrivacy(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	normalizePrivacyInvariants(&next)
+	next = withoutAutomaticPrivacyServices(next)
 	if err := config.ValidatePrivacySettings(next); err != nil {
 		if isAPI {
 			respondAPIError(w, http.StatusBadRequest, "VALIDATION_FAILED", err.Error())
@@ -107,7 +108,7 @@ func (rt *Router) updateAdminPrivacy(w http.ResponseWriter, r *http.Request) {
 		rt.logger.LogAuditSource(adminID, "config.updated", "server.privacy", "web", map[string]any{"keys": changed})
 	}
 	if isAPI {
-		respondJSON(w, http.StatusOK, map[string]any{"ok": true, "data": map[string]any{"privacy": next}})
+		respondJSON(w, http.StatusOK, map[string]any{"ok": true, "data": map[string]any{"privacy": rt.effectivePrivacyConfig()}})
 		return
 	}
 	http.Redirect(w, r, adminPageBase(rt)+"/privacy?saved=1", http.StatusSeeOther)
@@ -118,10 +119,11 @@ func normalizePrivacyInvariants(privacy *config.PrivacyConfig) {
 }
 
 func (rt *Router) getAdminPrivacyAPI(w http.ResponseWriter, _ *http.Request) {
-	respondJSON(w, http.StatusOK, map[string]any{"ok": true, "data": map[string]any{"privacy": rt.cfg.Server.Privacy}})
+	respondJSON(w, http.StatusOK, map[string]any{"ok": true, "data": map[string]any{"privacy": rt.effectivePrivacyConfig()}})
 }
 
 func (rt *Router) adminPrivacyData(r *http.Request, privacy config.PrivacyConfig) adminPrivacyPageData {
+	privacy = withAutomaticPrivacyServices(privacy)
 	base := newBaseData(rt, r)
 	base.MetaTitle = base.T("admin.privacy.title")
 	base.ActiveNav = "privacy"

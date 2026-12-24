@@ -4,9 +4,16 @@ import (
 	"context"
 	"io"
 	"net/http"
+	"strconv"
 	"testing"
 	"time"
 )
+
+type remoteSourceProbeFailure struct {
+	id  string
+	url string
+	err error
+}
 
 func TestRemoteSourceURLsDoNotReturnGoneStatuses(t *testing.T) {
 	type source struct {
@@ -15,10 +22,20 @@ func TestRemoteSourceURLsDoNotReturnGoneStatuses(t *testing.T) {
 	}
 	sources := []source{
 		{id: "firehol_level1", url: builtinBlocklistURL},
-		{id: "nvd_cve_modified_feed", url: defaultNVDSource + "/nvdcve-2.0-modified.meta"},
 		{id: "server_release_api", url: releaseListURL},
 		{id: "trivy_registry_manifest", url: "https://ghcr.io/v2/aquasecurity/trivy-db/manifests/2"},
 	}
+	for year := 2002; year <= time.Now().UTC().Year(); year++ {
+		filename := "nvdcve-2.0-" + strconv.Itoa(year)
+		sources = append(sources,
+			source{id: "nvd_cve_" + strconv.Itoa(year) + "_metadata", url: defaultNVDSource + "/" + filename + ".meta"},
+			source{id: "nvd_cve_" + strconv.Itoa(year) + "_feed", url: defaultNVDSource + "/" + filename + ".json.gz"},
+		)
+	}
+	sources = append(sources,
+		source{id: "nvd_cve_modified_metadata", url: defaultNVDSource + "/nvdcve-2.0-modified.meta"},
+		source{id: "nvd_cve_modified_feed", url: defaultNVDSource + "/nvdcve-2.0-modified.json.gz"},
+	)
 	for _, asset := range geoIPAssets {
 		sources = append(sources, source{id: "geoip_" + asset.name, url: geoIPReleaseBase + "/latest/" + asset.file})
 	}
@@ -28,12 +45,13 @@ func TestRemoteSourceURLsDoNotReturnGoneStatuses(t *testing.T) {
 
 	client := &http.Client{Timeout: 8 * time.Second}
 	verified := 0
+	var failures []remoteSourceProbeFailure
 	for _, candidate := range sources {
 		candidate := candidate
 		t.Run(candidate.id, func(t *testing.T) {
 			status, err := checkRemoteSourceURL(client, candidate.url)
 			if err != nil {
-				t.Logf("SKIP: could not verify %s at %s: %v", candidate.id, candidate.url, err)
+				failures = append(failures, remoteSourceProbeFailure{id: candidate.id, url: candidate.url, err: err})
 				return
 			}
 			verified++
@@ -42,8 +60,31 @@ func TestRemoteSourceURLsDoNotReturnGoneStatuses(t *testing.T) {
 			}
 		})
 	}
-	if verified == 0 {
+	if skip, failures := classifyRemoteSourceProbeResults(verified, failures); skip {
 		t.Skip("SKIP: no remote source URL could be reached; network access is unavailable")
+	} else {
+		for _, failure := range failures {
+			t.Errorf("could not verify remote source %s at %s after network access succeeded: %v", failure.id, failure.url, failure.err)
+		}
+	}
+}
+
+func classifyRemoteSourceProbeResults(verified int, failures []remoteSourceProbeFailure) (bool, []remoteSourceProbeFailure) {
+	if verified == 0 {
+		return true, nil
+	}
+	return false, failures
+}
+
+func TestRemoteSourceProbeFailsUnverifiedSourcesAfterConnectivity(t *testing.T) {
+	want := []remoteSourceProbeFailure{{id: "nvd", url: "https://nvd.example/feed", err: context.DeadlineExceeded}}
+	skip, failures := classifyRemoteSourceProbeResults(1, want)
+	if skip || len(failures) != 1 || failures[0] != want[0] {
+		t.Fatalf("probe result with connectivity = skip %t, failures %#v; want the source failure", skip, failures)
+	}
+	skip, failures = classifyRemoteSourceProbeResults(0, want)
+	if !skip || failures != nil {
+		t.Fatalf("probe result without connectivity = skip %t, failures %#v; want a network-unavailable skip", skip, failures)
 	}
 }
 
