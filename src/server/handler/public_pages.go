@@ -178,6 +178,11 @@ var automaticPrivacyServices = []config.PrivacyServiceConfig{{
 	Purpose:   "Protect public requests against known abusive IP addresses using the built-in network blocklist; failures retain the last-good list and leave enforcement fail-open and degraded.",
 	DataSent:  "The server's egress IP address and requested feed URL; visitor addresses are checked locally and are not sent to GitHub.",
 	PolicyURL: "https://docs.github.com/en/site-policy/privacy-policies/github-general-privacy-statement",
+}, {
+	Name:      "GitHub Releases API",
+	Purpose:   "Check for Cassocial server releases and notify Server Admins about eligible updates; failures retain the last successful update-check result.",
+	DataSent:  "The server's egress IP address and running Cassocial version in the request User-Agent; no user or visitor data.",
+	PolicyURL: "https://docs.github.com/en/site-policy/privacy-policies/github-general-privacy-statement",
 }}
 
 var trivyPrivacyService = config.PrivacyServiceConfig{
