@@ -563,6 +563,7 @@ are ignored with a warning.
 | `server.restore.max_archive_size`, `.max_expanded_size`, `.max_files`, `.max_file_size`, `.max_ratio` | Limits checked before and during backup archive extraction. |
 | `scheduler.tasks.backup_daily.enabled`, `.schedule` | Daily full backup and differential task state and schedule. Retention remains under `server.backup.retention`. |
 | `scheduler.tasks.backup_hourly.enabled`, `.schedule` | Optional cumulative hourly differential task; disabled by default. |
+| `scheduler.tasks.notification_queue.enabled`, `.schedule` | Send queued breach notices and retry failed deliveries; runs every minute by default. |
 | `scheduler.tasks.public_ip_refresh.enabled`, `.schedule` | Refresh the validated public IP snapshot on startup and every 12 hours; external lookups are tried per address family, with local IPv6 as the only interface fallback. |
 | `server.notifications.webui.position` | Toast placement: `top-right`, `top-left`, `bottom-right`, or `bottom-left`. |
 | `server.notifications.webui.duration`, `.warning_duration` | Success/info and warning toast lifetime in seconds; `0` means manual dismissal. Error toasts always require manual dismissal. |

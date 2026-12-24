@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/tls"
 	"crypto/x509"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -550,6 +551,11 @@ func (s *Server) StartWithListenersAndSignals(listener, httpsListener net.Listen
 		return fmt.Errorf("configure scheduler persistence: %w", err)
 	}
 	tasks := scheduler.NewTasks(s.config, s.db)
+	mailURL, _ := config.BuildStartupURL(s.config, "")
+	breachMailer := NewMailerFromConfig(s.config, s.config.Cassocial.SiteName, strings.TrimRight(mailURL, "/"))
+	tasks.SetTaskHandler("notification_queue", func() error {
+		return s.deliverQueuedBreachNotifications(context.Background(), breachMailer, strings.TrimRight(mailURL, "/"))
+	})
 	if !strings.EqualFold(s.db.Driver, "sqlite") && !strings.EqualFold(s.db.Driver, "libsql") {
 		assetSyncer, err := NewClusterAssetSyncer(s.db, s.config.DataDir, s.config.Cluster.NodeID)
 		if err != nil {
@@ -674,7 +680,18 @@ func (s *Server) StartWithListenersAndSignals(listener, httpsListener net.Listen
 		if s.keyserverPublisherErr != nil {
 			return fmt.Errorf("load keyserver retry state: %w", s.keyserverPublisherErr)
 		}
-		return s.keyserverPublisher.RetryDue(context.Background())
+		retryErr := s.keyserverPublisher.RetryDue(context.Background())
+		metadata, err := backupservice.LoadPGPKeypairMetadata(s.db)
+		if errors.Is(err, sql.ErrNoRows) {
+			return retryErr
+		}
+		if err != nil {
+			return errors.Join(retryErr, fmt.Errorf("load PGP key metadata after keyserver retry: %w", err))
+		}
+		if err := s.db.SetSecurityPGPPublishedKeyservers(metadata.Fingerprint, s.keyserverPublisher.PublishedKeyserverRecords(metadata.Fingerprint)); err != nil {
+			return errors.Join(retryErr, fmt.Errorf("synchronize PGP keyserver publication metadata: %w", err))
+		}
+		return retryErr
 	})
 	tasks.SetTaskHandler("contact_webhook_retry", s.retryContactWebhooks)
 	tasks.SetTaskHandler("health_probe", func() error {

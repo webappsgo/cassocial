@@ -137,22 +137,34 @@ func (rt *Router) rotateAdminKeypair(w http.ResponseWriter, r *http.Request) {
 }
 
 func (rt *Router) publishCurrentPGPKey() {
-	if rt.keyserverPublisher == nil || rt.cfg == nil || len(rt.cfg.Web.Security.Keyservers) == 0 {
-		return
-	}
-	publicKey, err := service.ExportPGPPublicKey(rt.cfg.ConfigDir)
-	if err != nil {
+	if rt.keyserverPublisher == nil || rt.cfg == nil {
 		return
 	}
 	metadata, err := service.LoadPGPKeypairMetadata(rt.db)
 	if err != nil {
 		return
 	}
-	for _, host := range rt.cfg.Web.Security.Keyservers {
-		if err := rt.keyserverPublisher.PublishPublicKey(context.Background(), host, metadata.Fingerprint, string(publicKey)); err != nil && rt.logger != nil {
-			rt.logger.LogError("security", "PGP public key publication is pending or failed for "+host, err)
+	if len(rt.cfg.Web.Security.Keyservers) > 0 {
+		publicKey, err := service.ExportPGPPublicKey(rt.cfg.ConfigDir)
+		if err != nil {
+			return
+		}
+		for _, host := range rt.cfg.Web.Security.Keyservers {
+			if err := rt.keyserverPublisher.PublishPublicKey(context.Background(), host, metadata.Fingerprint, string(publicKey)); err != nil && rt.logger != nil {
+				rt.logger.LogError("security", "PGP public key publication is pending or failed for "+host, err)
+			}
 		}
 	}
+	if err := rt.syncPublishedPGPKeyservers(metadata.Fingerprint); err != nil && rt.logger != nil {
+		rt.logger.LogError("security", "could not synchronize PGP keyserver publication metadata", err)
+	}
+}
+
+func (rt *Router) syncPublishedPGPKeyservers(fingerprint string) error {
+	if rt.keyserverPublisher == nil {
+		return errors.New("PGP keyserver publisher is unavailable")
+	}
+	return rt.db.SetSecurityPGPPublishedKeyservers(fingerprint, rt.keyserverPublisher.PublishedKeyserverRecords(fingerprint))
 }
 
 func (rt *Router) republishAdminKeypair(w http.ResponseWriter, r *http.Request) {
@@ -182,6 +194,9 @@ func (rt *Router) republishAdminKeypair(w http.ResponseWriter, r *http.Request) 
 		if err := rt.keyserverPublisher.RepublishPublicKey(r.Context(), host, metadata.Fingerprint, string(publicKey)); err != nil {
 			failures = append(failures, err)
 		}
+	}
+	if err := rt.syncPublishedPGPKeyservers(metadata.Fingerprint); err != nil {
+		failures = append(failures, err)
 	}
 	if len(failures) > 0 {
 		rt.auditPGPAction(r, adminID, "security.pgp_keypair_republished", "partial", reason)

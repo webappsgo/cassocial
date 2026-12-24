@@ -57,6 +57,7 @@ var userPrivacyOwnershipRegistry = []privacyOwnershipEntry{
 	{Table: "user_consent", OwnerKind: privacyOwnerUser, ExportGroup: "consent_history", ExportOrderBy: "user_id"},
 	{Table: "user_consents", OwnerKind: privacyOwnerUser, ExportGroup: "consent_history", ExportOrderBy: "occurred_at, id"},
 	{Table: "user_notifications", OwnerKind: privacyOwnerUser, ExportGroup: "notifications", ExportOrderBy: "created_at, id"},
+	{Table: "breach_notifications", OwnerKind: privacyOwnerUser, ExemptionReason: "Delivery bookkeeping about an incident is excluded from the user's export."},
 	{Table: "user_sessions", OwnerKind: privacyOwnerUser, ExemptionReason: "Session credentials and activity are excluded from export and all sessions are revoked on deletion."},
 	{Table: "user_activity", OwnerKind: privacyOwnerUser, ExemptionReason: "Security and abuse activity is internal and excluded from privacy exports."},
 	{Table: "user_activations", OwnerKind: privacyOwnerUser, ExemptionReason: "Activation token hashes are credentials and excluded from privacy exports."},

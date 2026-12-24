@@ -4554,6 +4554,7 @@ func (cfg *Config) setDefaults() error {
 		"ssl_expiring": true, "ssl_renewed": false, "ssl_renewal_failed": true, "login_alert": true,
 		"security_alert": true, "scheduler_error": true, "password_changed": true, "token_regenerated": true,
 		"update_available": false, "update_installed": true, "update_failed": true, "update_staged": true,
+		"breach_notification": true, "breach_admin_alert": false,
 	}
 	if cfg.Server.Notifications.Email.Events == nil {
 		cfg.Server.Notifications.Email.Events = make(map[string]bool, len(defaultEmailEvents))

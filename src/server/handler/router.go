@@ -1666,6 +1666,7 @@ func (rt *Router) SetupRoutes() http.Handler {
 		rt.h("PUT "+prefix+"/notifications/preferences",
 			rt.middleware.RequireAdmin(http.HandlerFunc(rt.adminHandlers.UpdateNotificationPreferences)))
 	}
+	rt.registerBreachAPIRoutes(adminAPI + "/compliance/breaches")
 
 	// ── Link click redirect ────────────────────────────────────────────────────
 	rt.h("GET /links/{id}/click", rt.middleware.OptionalAuth(http.HandlerFunc(rt.publicHandlers.TrackLinkClick)))
@@ -1947,6 +1948,13 @@ func (rt *Router) SetupRoutes() http.Handler {
 	rt.h("GET "+adminWeb+"/security/reports", rt.middleware.RequireAdminSession(http.HandlerFunc(rt.serveAdminSecurityReports)))
 	rt.h("GET "+adminWeb+"/security/reports/{tracking_id}", rt.middleware.RequireAdminSession(http.HandlerFunc(rt.serveAdminSecurityReport)))
 	rt.h("POST "+adminWeb+"/security/reports/{tracking_id}", rt.middleware.RequireAdminSession(http.HandlerFunc(rt.updateAdminSecurityReport)))
+	rt.h("GET "+adminWeb+"/compliance/breaches/{breach_id}/report", rt.middleware.RequireAdminSession(http.HandlerFunc(rt.breachAuthorityReportAPI)))
+	rt.h("GET "+adminWeb+"/compliance/breaches", rt.middleware.RequireAdminSession(http.HandlerFunc(rt.serveAdminBreaches)))
+	rt.h("POST "+adminWeb+"/compliance/breaches", rt.middleware.RequireAdminSession(http.HandlerFunc(rt.createAdminBreachForm)))
+	rt.h("GET "+adminWeb+"/compliance/breaches/{breach_id}", rt.middleware.RequireAdminSession(http.HandlerFunc(rt.serveAdminBreach)))
+	rt.h("POST "+adminWeb+"/compliance/breaches/{breach_id}", rt.middleware.RequireAdminSession(http.HandlerFunc(rt.updateAdminBreachForm)))
+	rt.h("GET "+adminWeb+"/compliance/breaches/{breach_id}/investigate", rt.middleware.RequireAdminSession(http.HandlerFunc(rt.serveAdminBreach)))
+	rt.h("POST "+adminWeb+"/compliance/breaches/{breach_id}/{action}", rt.middleware.RequireAdminSession(http.HandlerFunc(rt.transitionAdminBreachForm)))
 
 	// Single-segment profile URLs are the public canonical profile pages.
 	rt.h("GET /{slug}", rt.middleware.OptionalUserSession(http.HandlerFunc(rt.serveProfilePage)))

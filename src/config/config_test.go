@@ -2221,8 +2221,8 @@ func TestSetDefaultsServerPortAndAdminPath(t *testing.T) {
 	if cfg.Server.Users.Registration.AllowedDomains == nil || cfg.Server.Users.Registration.BlockedDomains == nil || cfg.Server.Users.Registration.InviteExpiration != "7d" {
 		t.Errorf("default registration restrictions = %+v, want empty domain lists and seven-day invites", cfg.Server.Users.Registration)
 	}
-	if cfg.Server.Notifications.Email.Events["login_alert"] || !cfg.Server.Notifications.Email.Events["backup_failed"] {
-		t.Errorf("email event defaults = %+v, want configured login_alert preserved and backup_failed enabled", cfg.Server.Notifications.Email.Events)
+	if cfg.Server.Notifications.Email.Events["login_alert"] || !cfg.Server.Notifications.Email.Events["backup_failed"] || !cfg.Server.Notifications.Email.Events["breach_notification"] || cfg.Server.Notifications.Email.Events["breach_admin_alert"] {
+		t.Errorf("email event defaults = %+v, want configured login_alert preserved, backup_failed and breach_notification enabled, and breach_admin_alert disabled", cfg.Server.Notifications.Email.Events)
 	}
 	if cfg.Server.I18N.DefaultLanguage != "en" {
 		t.Errorf("default language = %q, want en", cfg.Server.I18N.DefaultLanguage)

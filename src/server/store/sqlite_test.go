@@ -71,7 +71,7 @@ func TestEnsureSchema(t *testing.T) {
 	if err := db.EnsureSchema(); err != nil {
 		t.Errorf("EnsureSchema returned error: %v", err)
 	}
-	for _, table := range []string{"backups", "rate_limits", "compliance_breaches", "compliance_breach_events", "compliance_reports", "security_pgp_key_metadata", "privacy_cleanup_outbox", "trusted_devices", "webauthn_challenges", "webauthn_users"} {
+	for _, table := range []string{"backups", "rate_limits", "compliance_breaches", "compliance_breach_events", "compliance_reports", "security_pgp_key_metadata", "privacy_cleanup_outbox", "breach_notifications", "trusted_devices", "webauthn_challenges", "webauthn_users"} {
 		var tableCount int
 		handle := db.writeDB
 		if db.usesSplitSQLite() && userTables[table] {

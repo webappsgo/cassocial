@@ -696,6 +696,7 @@ var userTables = map[string]bool{
 	"server_admin_backup_codes": true, "admin_preferences": true, "admin_notifications": true,
 	"external_oidc_sessions": true,
 	"privacy_requests":       true, "privacy_subjects": true, "privacy_subjects_legacy": true,
+	"breach_notifications":   true,
 	"privacy_cleanup_outbox": true, "user_data_requests": true,
 }
 

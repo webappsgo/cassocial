@@ -242,6 +242,18 @@ func (db *DB) ensureUserAccountTables() error {
 	if _, err := db.Exec(userConsentDDL); err != nil {
 		return fmt.Errorf("create user consent schema: %w", err)
 	}
+	breachNotificationDDL := fmt.Sprintf(`CREATE TABLE IF NOT EXISTS breach_notifications (
+		breach_id VARCHAR(36) NOT NULL,
+		user_id %s NOT NULL,
+		status VARCHAR(16) NOT NULL CHECK (status IN ('queued', 'sent', 'failed')),
+		queued_at INTEGER NOT NULL,
+		sent_at INTEGER,
+		error TEXT NOT NULL DEFAULT '',
+		PRIMARY KEY (breach_id, user_id)
+	)`, userIDType)
+	if _, err := db.Exec(db.adaptSQL(breachNotificationDDL)); err != nil {
+		return fmt.Errorf("create breach notification schema: %w", err)
+	}
 	return nil
 }
 
@@ -477,6 +489,8 @@ func (db *DB) ensureUserAccountIndexes() error {
 		{"idx_user_consents_user_time", "user_consents", "user_id, occurred_at"},
 		{"idx_trusted_devices_user", "trusted_devices", "user_type, user_id"},
 		{"idx_trusted_devices_expires", "trusted_devices", "expires_at"},
+		{"idx_breach_notifications_user", "breach_notifications", "user_id"},
+		{"idx_breach_notifications_status", "breach_notifications", "breach_id, status"},
 	} {
 		if err := db.ensureUserAccountIndex(index.name, index.table, index.field); err != nil {
 			return err

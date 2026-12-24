@@ -232,11 +232,12 @@ func decryptPGPMessage(entity *openpgp.Entity, ciphertext []byte) ([]byte, error
 }
 
 type PGPKeypairMetadata struct {
-	Fingerprint   string `json:"fingerprint"`
-	CreatedAt     string `json:"created_at"`
-	ExpiresAt     string `json:"expires_at"`
-	LastRotatedAt string `json:"last_rotated_at,omitempty"`
-	Revoked       bool   `json:"revoked"`
+	Fingerprint         string                                `json:"fingerprint"`
+	CreatedAt           string                                `json:"created_at"`
+	ExpiresAt           string                                `json:"expires_at"`
+	LastRotatedAt       string                                `json:"last_rotated_at,omitempty"`
+	KeyserversPublished []store.SecurityPGPPublishedKeyserver `json:"keyservers_published"`
+	Revoked             bool                                  `json:"revoked"`
 }
 
 type encryptedPGPPrivateKey struct {
@@ -419,23 +420,41 @@ func commitPGPKeypairRotation(db *store.DB, oldEntity, newEntity *openpgp.Entity
 }
 
 func persistPGPMetadataTx(tx *sql.Tx, db *store.DB, metadata PGPKeypairMetadata) error {
-	query := `INSERT INTO app_secrets (name, value, updated_at) VALUES (?, ?, ?) ON CONFLICT(name) DO UPDATE SET version = app_secrets.version + CASE WHEN app_secrets.value <> excluded.value THEN 1 ELSE 0 END, value = excluded.value, updated_at = excluded.updated_at`
-	if db.Driver == "mysql" {
-		query = `INSERT INTO app_secrets (name, value, updated_at) VALUES (?, ?, ?) ON DUPLICATE KEY UPDATE version = version + IF(value <> VALUES(value), 1, 0), value = VALUES(value), updated_at = VALUES(updated_at)`
+	if metadata.Fingerprint == "" {
+		return fmt.Errorf("PGP metadata fingerprint is required")
 	}
-	values := map[string]string{
-		"pgp_fingerprint":     metadata.Fingerprint,
-		"pgp_created_at":      metadata.CreatedAt,
-		"pgp_expires_at":      metadata.ExpiresAt,
-		"pgp_last_rotated_at": metadata.LastRotatedAt,
-		"pgp_revoked":         fmt.Sprintf("%t", metadata.Revoked),
+	createdAt, err := time.Parse(time.RFC3339, metadata.CreatedAt)
+	if err != nil {
+		return fmt.Errorf("parse PGP key creation time: %w", err)
 	}
-	for name, value := range values {
-		if _, err := tx.Exec(db.Rebind(query), name, value, metadata.LastRotatedAt); err != nil {
-			return fmt.Errorf("persist PGP rotation marker: %w", err)
+	var expiresAt, lastRotatedAt *time.Time
+	if metadata.ExpiresAt != "" {
+		parsed, err := time.Parse(time.RFC3339, metadata.ExpiresAt)
+		if err != nil {
+			return fmt.Errorf("parse PGP key expiry time: %w", err)
 		}
+		value := parsed.UTC()
+		expiresAt = &value
 	}
-	return nil
+	if metadata.LastRotatedAt != "" {
+		parsed, err := time.Parse(time.RFC3339, metadata.LastRotatedAt)
+		if err != nil {
+			return fmt.Errorf("parse PGP key rotation time: %w", err)
+		}
+		value := parsed.UTC()
+		lastRotatedAt = &value
+	}
+	if metadata.KeyserversPublished == nil {
+		metadata.KeyserversPublished = []store.SecurityPGPPublishedKeyserver{}
+	}
+	keyserversPublished, err := json.Marshal(metadata.KeyserversPublished)
+	if err != nil {
+		return fmt.Errorf("encode PGP keyserver publication metadata: %w", err)
+	}
+	return db.UpsertSecurityPGPKeyMetadataTx(tx, store.SecurityPGPKeyMetadata{
+		Fingerprint: metadata.Fingerprint, CreatedAt: createdAt.UTC(), ExpiresAt: expiresAt,
+		LastRotatedAt: lastRotatedAt, KeyserversPublished: string(keyserversPublished), Revoked: metadata.Revoked,
+	})
 }
 
 func RecoverStagedPGPKeypair(configDir string, db *store.DB) error {
@@ -452,7 +471,7 @@ func RecoverStagedPGPKeypair(configDir string, db *store.DB) error {
 		return fmt.Errorf("parse staged PGP public key")
 	}
 	fingerprint := pgpFingerprint(entity)
-	stored, err := db.GetAppSecret("pgp_fingerprint")
+	stored, err := LoadPGPKeypairMetadata(db)
 	if errors.Is(err, sql.ErrNoRows) {
 		removePGPStages(configDir)
 		return nil
@@ -460,7 +479,7 @@ func RecoverStagedPGPKeypair(configDir string, db *store.DB) error {
 	if err != nil {
 		return fmt.Errorf("read PGP key rotation marker")
 	}
-	if fingerprint != stored {
+	if fingerprint != stored.Fingerprint {
 		removePGPStages(configDir)
 		return nil
 	}
@@ -602,14 +621,30 @@ func deletePGPKeypairLocked(configDir string, db *store.DB, now time.Time) error
 	if strings.TrimSpace(configDir) == "" || db == nil {
 		return fmt.Errorf("PGP keypair storage is unavailable")
 	}
+	metadata, err := LoadPGPKeypairMetadata(db)
+	if errors.Is(err, sql.ErrNoRows) {
+		public, readErr := os.ReadFile(pgpPath(configDir, pgpPublicFile))
+		if readErr != nil {
+			if errors.Is(readErr, os.ErrNotExist) {
+				return ErrPGPKeypairMissing
+			}
+			return fmt.Errorf("read public PGP key")
+		}
+		entity, parseErr := readPGPEntity(public)
+		if parseErr != nil || entity.PrimaryKey == nil {
+			return fmt.Errorf("adopt existing PGP public key: invalid key")
+		}
+		metadata = metadataForEntity(entity, now.UTC())
+		if err := persistPGPMetadata(db, metadata); err != nil {
+			return err
+		}
+	} else if err != nil {
+		return err
+	}
 	for _, name := range []string{pgpPrivateFile, pgpPublicFile, pgpPrivateOld, pgpPrivateNew, pgpPublicNew} {
 		if err := os.Remove(pgpPath(configDir, name)); err != nil && !errors.Is(err, os.ErrNotExist) {
 			return fmt.Errorf("remove PGP key file")
 		}
-	}
-	metadata, err := LoadPGPKeypairMetadata(db)
-	if err != nil && !errors.Is(err, sql.ErrNoRows) {
-		return err
 	}
 	metadata.Revoked = true
 	return persistPGPMetadata(db, metadata)
@@ -620,7 +655,70 @@ func LoadPGPKeypairMetadata(db *store.DB) (PGPKeypairMetadata, error) {
 		return PGPKeypairMetadata{}, fmt.Errorf("PGP metadata store is unavailable")
 	}
 	var metadata PGPKeypairMetadata
-	values := []struct {
+	stored, err := db.GetSecurityPGPKeyMetadata()
+	if errors.Is(err, sql.ErrNoRows) {
+		legacy, legacyErr := loadLegacyPGPKeypairMetadata(db)
+		if legacyErr != nil {
+			return PGPKeypairMetadata{}, legacyErr
+		}
+		stored, err := toStorePGPMetadata(legacy)
+		if err != nil {
+			return PGPKeypairMetadata{}, err
+		}
+		if err := db.MigrateLegacyPGPKeyMetadata(stored, []string{"pgp_fingerprint", "pgp_created_at", "pgp_expires_at", "pgp_last_rotated_at", "pgp_revoked"}); err != nil {
+			return PGPKeypairMetadata{}, err
+		}
+		return legacy, nil
+	}
+	if err != nil {
+		return PGPKeypairMetadata{}, fmt.Errorf("load PGP key metadata: %w", err)
+	}
+	if stored.Fingerprint == "" {
+		return PGPKeypairMetadata{}, fmt.Errorf("PGP key fingerprint is missing")
+	}
+	metadata.Fingerprint = stored.Fingerprint
+	metadata.CreatedAt = stored.CreatedAt.UTC().Format(time.RFC3339)
+	if err := json.Unmarshal([]byte(stored.KeyserversPublished), &metadata.KeyserversPublished); err != nil {
+		return PGPKeypairMetadata{}, fmt.Errorf("decode published PGP keyservers: %w", err)
+	}
+	if stored.ExpiresAt != nil {
+		metadata.ExpiresAt = stored.ExpiresAt.UTC().Format(time.RFC3339)
+	}
+	if stored.LastRotatedAt != nil {
+		metadata.LastRotatedAt = stored.LastRotatedAt.UTC().Format(time.RFC3339)
+	}
+	metadata.Revoked = stored.Revoked
+	return metadata, nil
+}
+
+func toStorePGPMetadata(metadata PGPKeypairMetadata) (store.SecurityPGPKeyMetadata, error) {
+	createdAt, err := time.Parse(time.RFC3339, metadata.CreatedAt)
+	if err != nil {
+		return store.SecurityPGPKeyMetadata{}, fmt.Errorf("parse legacy PGP key creation time: %w", err)
+	}
+	result := store.SecurityPGPKeyMetadata{Fingerprint: metadata.Fingerprint, CreatedAt: createdAt.UTC(), Revoked: metadata.Revoked}
+	if metadata.ExpiresAt != "" {
+		value, err := time.Parse(time.RFC3339, metadata.ExpiresAt)
+		if err != nil {
+			return store.SecurityPGPKeyMetadata{}, fmt.Errorf("parse legacy PGP key expiry time: %w", err)
+		}
+		value = value.UTC()
+		result.ExpiresAt = &value
+	}
+	if metadata.LastRotatedAt != "" {
+		value, err := time.Parse(time.RFC3339, metadata.LastRotatedAt)
+		if err != nil {
+			return store.SecurityPGPKeyMetadata{}, fmt.Errorf("parse legacy PGP key rotation time: %w", err)
+		}
+		value = value.UTC()
+		result.LastRotatedAt = &value
+	}
+	return result, nil
+}
+
+func loadLegacyPGPKeypairMetadata(db *store.DB) (PGPKeypairMetadata, error) {
+	var metadata PGPKeypairMetadata
+	for _, item := range []struct {
 		name string
 		out  *string
 	}{
@@ -628,15 +726,15 @@ func LoadPGPKeypairMetadata(db *store.DB) (PGPKeypairMetadata, error) {
 		{"pgp_created_at", &metadata.CreatedAt},
 		{"pgp_expires_at", &metadata.ExpiresAt},
 		{"pgp_last_rotated_at", &metadata.LastRotatedAt},
-	}
-	for _, item := range values {
+	} {
 		value, err := db.GetAppSecret(item.name)
-		if err != nil && (item.name != "pgp_last_rotated_at" || !errors.Is(err, sql.ErrNoRows)) {
+		if errors.Is(err, sql.ErrNoRows) && item.name == "pgp_last_rotated_at" {
+			continue
+		}
+		if err != nil {
 			return PGPKeypairMetadata{}, err
 		}
-		if err == nil {
-			*item.out = value
-		}
+		*item.out = value
 	}
 	if value, err := db.GetAppSecret("pgp_revoked"); err == nil {
 		metadata.Revoked = value == "true"
@@ -647,6 +745,33 @@ func LoadPGPKeypairMetadata(db *store.DB) (PGPKeypairMetadata, error) {
 		return PGPKeypairMetadata{}, sql.ErrNoRows
 	}
 	return metadata, nil
+}
+
+// AdoptPGPKeypairMetadata migrates legacy app_secrets metadata or adopts an
+// existing public key, then completes any committed staged-key rotation.
+func AdoptPGPKeypairMetadata(configDir string, db *store.DB, now time.Time) error {
+	if strings.TrimSpace(configDir) == "" || db == nil || now.IsZero() {
+		return fmt.Errorf("PGP keypair startup recovery is unavailable")
+	}
+	_, err := LoadPGPKeypairMetadata(db)
+	if errors.Is(err, sql.ErrNoRows) {
+		public, readErr := os.ReadFile(pgpPath(configDir, pgpPublicFile))
+		if readErr == nil {
+			entity, parseErr := readPGPEntity(public)
+			if parseErr != nil || entity.PrimaryKey == nil {
+				return fmt.Errorf("adopt existing PGP public key: invalid key")
+			}
+			metadata := metadataForEntity(entity, now.UTC())
+			if err := persistPGPMetadata(db, metadata); err != nil {
+				return err
+			}
+		} else if !errors.Is(readErr, os.ErrNotExist) {
+			return fmt.Errorf("read existing PGP public key")
+		}
+	} else if err != nil {
+		return err
+	}
+	return RecoverStagedPGPKeypair(configDir, db)
 }
 
 func RecordPGPSensitiveAction(db *store.DB, actor, action string, now time.Time, limit int, window time.Duration) error {
@@ -909,12 +1034,8 @@ func writePGPFile(configDir, name string, data []byte, mode os.FileMode) error {
 }
 
 func persistPGPMetadata(db *store.DB, metadata PGPKeypairMetadata) error {
-	return db.PutAppSecretsAtomic(map[string]string{
-		"pgp_fingerprint":     metadata.Fingerprint,
-		"pgp_created_at":      metadata.CreatedAt,
-		"pgp_expires_at":      metadata.ExpiresAt,
-		"pgp_last_rotated_at": metadata.LastRotatedAt,
-		"pgp_revoked":         fmt.Sprintf("%t", metadata.Revoked),
+	return db.Write(context.Background(), func(tx *sql.Tx) error {
+		return persistPGPMetadataTx(tx, db, metadata)
 	})
 }
 

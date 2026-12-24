@@ -82,6 +82,7 @@ func (t *Tasks) RegisterAllTasks(scheduler TaskRegistrar) error {
 		{"token_cleanup", "@every 15m", "local", t.CleanupTokens, false, true},
 		{"privacy_request_cleanup", "45 3 * * *", "global", t.CleanupPrivacyRequests, false, true},
 		{"privacy_request_worker", "@every 1m", "global", t.ProcessPrivacyRequests, false, true},
+		{"notification_queue", "@every 1m", "global", t.additionalHandlers["notification_queue"], false, true},
 		{"public_ip_refresh", "@every 12h", "global", t.additionalHandlers["public_ip_refresh"], true, true},
 		{"custom_domain_ssl_renewal", "0 4 * * *", "global", t.additionalHandlers["custom_domain_ssl_renewal"], true, t.additionalHandlers["custom_domain_ssl_renewal"] != nil},
 		{"custom_domain_verification", "*/15 * * * *", "global", t.additionalHandlers["custom_domain_verification"], true, t.additionalHandlers["custom_domain_verification"] != nil},

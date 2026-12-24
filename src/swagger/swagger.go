@@ -185,6 +185,7 @@ type Header struct {
 // Schema represents a JSON schema
 type Schema struct {
 	Type                 string            `json:"type,omitempty"`
+	Description          string            `json:"description,omitempty"`
 	Format               string            `json:"format,omitempty"`
 	Nullable             bool              `json:"nullable,omitempty"`
 	Enum                 []string          `json:"enum,omitempty"`

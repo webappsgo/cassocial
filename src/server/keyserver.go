@@ -15,6 +15,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/webappsgo/cassocial/src/server/store"
 )
 
 const (
@@ -185,6 +187,22 @@ func (p *KeyserverPublisher) PublishedKeyservers(fingerprint string) []string {
 	}
 	sort.Strings(hosts)
 	return hosts
+}
+
+// PublishedKeyserverRecords returns successful publication hosts and timestamps.
+func (p *KeyserverPublisher) PublishedKeyserverRecords(fingerprint string) []store.SecurityPGPPublishedKeyserver {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	fingerprint = strings.ToUpper(strings.TrimSpace(fingerprint))
+	var keyservers []store.SecurityPGPPublishedKeyserver
+	for _, entry := range p.state.Entries {
+		if entry.Fingerprint != fingerprint || entry.Status != "published" || entry.PublishedAt == nil {
+			continue
+		}
+		keyservers = append(keyservers, store.SecurityPGPPublishedKeyserver{Host: entry.Host, PublishedAt: entry.PublishedAt.UTC()})
+	}
+	sort.Slice(keyservers, func(i, j int) bool { return keyservers[i].Host < keyservers[j].Host })
+	return keyservers
 }
 
 func (p *KeyserverPublisher) submitLocked(ctx context.Context, entry *keyserverEntry) error {

@@ -645,6 +645,10 @@ func run(args []string) int {
 		log.Printf("Failed to recover installation secret rotation: %v", err)
 		return 1
 	}
+	if err := serverservice.AdoptPGPKeypairMetadata(cfg.ConfigDir, db, time.Now().UTC()); err != nil {
+		log.Printf("Failed to recover PGP key metadata: %v", err)
+		return 1
+	}
 	_, primaryAdminErr := db.GetPrimaryAdmin()
 	var setupTokenStore *server.SetupTokenStore
 	setupTokenToDisclose := ""

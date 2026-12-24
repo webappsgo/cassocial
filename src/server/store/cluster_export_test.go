@@ -269,7 +269,7 @@ func TestClusterExportInventoryMatchesTableOwnershipAndDestinations(t *testing.T
 		"partial_sessions", "recovery_keys", "recovery_acknowledgements", "passkeys",
 		"webauthn_users", "trusted_devices", "user_sessions", "custom_domains",
 		"custom_domain_audit", "invites", "admin_preferences", "user_preferences",
-		"user_consents", "privacy_requests", "privacy_subjects", "privacy_cleanup_outbox",
+		"user_consents", "privacy_requests", "privacy_subjects", "privacy_cleanup_outbox", "breach_notifications",
 		"user_activations",
 	} {
 		if !userTables[name] {

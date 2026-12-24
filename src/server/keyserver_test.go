@@ -60,6 +60,10 @@ func TestPublishPublicKeyVKSAndPersistedSkip(t *testing.T) {
 	if got := publisher.PublishedKeyservers("0123456789abcdef0123456789abcdef01234567"); len(got) != 1 || got[0] != "keys.openpgp.org" {
 		t.Fatalf("published hosts = %v", got)
 	}
+	records := publisher.PublishedKeyserverRecords("0123456789abcdef0123456789abcdef01234567")
+	if len(records) != 1 || records[0].Host != "keys.openpgp.org" || records[0].PublishedAt.IsZero() {
+		t.Fatalf("published keyserver records = %v", records)
+	}
 }
 
 func TestPublishPublicKeyHKPAndRetryDue(t *testing.T) {

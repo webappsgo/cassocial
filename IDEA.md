@@ -37,6 +37,8 @@ maintainer_email:    casjay@yahoo.com
 - Import/export of profile link data (JSON)
 - First-run setup wizard that creates the initial admin account and persists settings to the database
 - Admin panel: user management (create, list, suspend, delete), system settings, backup, aggregate stats, cache clearing under `cache`, and service catalog administration under `services`
+- Compliance breach management: incident reports, append-only timelines, forward-only lifecycle, aggregate-only impact summaries, user notices, admin alerts, and downloadable authority report drafts
+- PGP security key lifecycle: encrypted key generation/import, rotation/revocation metadata, and keyserver publication tracking
 - SMTP email for registration verification, password reset, and admin notifications
 - Maintenance mode (system-wide or per-profile) with a bypass token
 - 2FA (TOTP) for user accounts
@@ -103,6 +105,12 @@ System settings may contain SMTP credentials and other secrets. These values are
 
 **shortlinks** — short codes that redirect to a target URL. Target URL is validated the same as link URLs. Optional expiry.
 
+**compliance_breaches** — Server Admin incident records with severity, timestamps, affected data categories and count, compliance standards, deadline, lifecycle status, and internal investigation notes. **compliance_breach_events** is append-only. Admin pages and APIs expose aggregate impact only and never expose affected-user identities.
+
+**breach_notifications** — internal delivery bookkeeping linking a breach to queued, sent, or failed user notices. The notification worker alone reads recipient identities; account deletion removes that user's rows and account exports omit this incident-delivery bookkeeping.
+
+**security_pgp_key_metadata** — the active public-key fingerprint, creation/expiry/rotation times, keyserver publication hosts and timestamps, and revocation state. Private key material is encrypted on disk and never stored in this metadata table.
+
 **Project-owned table placement:** user-owned records live in `users.db` in
 SQLite and use the `usr_` prefix in a remote database. Server-owned records
 live in `server.db` and use the `srv_` prefix remotely. The schema names below
@@ -111,8 +119,8 @@ databases and use their `srv_` names.
 
 | SQLite database | Tables | Ownership |
 |-----------------|--------|-----------|
-| `users.db` | `admins`, `users`, `profiles`, `links`, `profile_themes`, `qr_code_settings`, `footer_items`, `profile_tags`, `profile_maintenance`, `profile_verification`, `featured_profiles`, `import_jobs`, `data_exports`, `user_consent`, `api_keys`, `api_webhooks`, `analytics`, `analytics_sessions`, `analytics_hourly`, `profile_views`, `link_clicks`, `shortlinks`, `user_preferences`, `tokens`, `two_factor_backup_codes`, `email_verifications` (canonical), `email_verification_tokens` (legacy migration compatibility), `password_resets` (canonical), `password_reset_tokens` (legacy migration compatibility), `password_history`, `user_activity`, `user_notifications`, `user_sessions`, `custom_domains`, `custom_domain_audit`, `server_admin_backup_codes`, `admin_preferences`, `admin_notifications`, `totp_secrets`, `passkeys`, `trusted_devices` | Regular User or Server Admin owned credentials, content, preferences, activity, or account records |
-| `server.db` | `services`, `themes`, `settings`, `audit_log`, `learned_origins`, `health_statistics`, `health_request_hours`, `update_check_state`, `app_secrets`, `captcha_challenges`, `security_reports`, `security_thanks`, `security_allowlist`, `blocked_patterns`, `reported_content`, `admin_sessions`, `rate_limits`, `scheduler_tasks`, `scheduler_history`, `backups`, `srv_config`, `srv_config_meta`, `app_secret_revocations` | Shared catalogs, server configuration, security, operational state, and system history |
+| `users.db` | `admins`, `users`, `profiles`, `links`, `profile_themes`, `qr_code_settings`, `footer_items`, `profile_tags`, `profile_maintenance`, `profile_verification`, `featured_profiles`, `import_jobs`, `data_exports`, `user_consent`, `api_keys`, `api_webhooks`, `analytics`, `analytics_sessions`, `analytics_hourly`, `profile_views`, `link_clicks`, `shortlinks`, `user_preferences`, `tokens`, `two_factor_backup_codes`, `email_verifications` (canonical), `email_verification_tokens` (legacy migration compatibility), `password_resets` (canonical), `password_reset_tokens` (legacy migration compatibility), `password_history`, `user_activity`, `user_notifications`, `user_sessions`, `breach_notifications`, `custom_domains`, `custom_domain_audit`, `server_admin_backup_codes`, `admin_preferences`, `admin_notifications`, `totp_secrets`, `passkeys`, `trusted_devices` | Regular User or Server Admin records, including per-user incident-delivery bookkeeping |
+| `server.db` | `services`, `themes`, `settings`, `audit_log`, `learned_origins`, `health_statistics`, `health_request_hours`, `update_check_state`, `app_secrets`, `captcha_challenges`, `security_reports`, `security_thanks`, `security_allowlist`, `blocked_patterns`, `reported_content`, `admin_sessions`, `rate_limits`, `scheduler_tasks`, `scheduler_history`, `backups`, `srv_config`, `srv_config_meta`, `app_secret_revocations`, `compliance_breaches`, `compliance_breach_events`, `security_pgp_key_metadata` | Shared catalogs, server configuration, security, operational state, and system history |
 
 The legacy SQLite schema uses `server_admins` and a mixed `sessions` table.
 Startup migration preserves all existing account and session data while
@@ -237,7 +245,7 @@ defined by AI.md are inventoried there.
 
 ### Trust boundaries & external services
 
-**SMTP (outbound only):** Purpose: deliver email verification, password reset, and Server Admin notifications. Data sent: recipient address, sender address, and message content; visitor IP addresses are not included. Policy URL: the operator supplies the selected relay's privacy-policy URL with its configuration. Failure mode: delivery failure is reported clearly without exposing credentials; unrelated service behavior continues.
+**SMTP (outbound only):** Purpose: deliver email verification, password reset, breach notices to affected users, and Server Admin notifications. Data sent: recipient address, sender address, and message content; visitor IP addresses are not included. Policy URL: the operator supplies the selected relay's privacy-policy URL with its configuration. Failure mode: delivery failure is reported clearly without exposing credentials; unrelated service behavior continues.
 
 **GeoIP data downloads:** Purpose: provide IP risk signals and profile analytics. Data sent: the server's egress address and requested database asset name to GitHub Releases; visitor addresses are never sent to the dataset host. Policy URL: [GitHub General Privacy Statement](https://docs.github.com/en/site-policy/privacy-policies/github-general-privacy-statement). Failure mode: retain the previous valid database or run with GeoIP unavailable, report only that database as degraded, and retry on schedule. The server downloads ASN, country, IPv4 city, and IPv6 city MMDB datasets from sapics/ip-location-db on first run and refreshes each weekly. It validates each MMDB's format, database type, metadata, and known-address lookup before installation. GeoIP processing is always active, with country allow/deny lists empty by default. Country filtering is a fail-open risk signal that never replaces authentication or authorization; private/internal and Tor client addresses are not looked up.
 

@@ -152,6 +152,53 @@ func TestProjectRouteDocumentsCurrentUserSettingsAlias(t *testing.T) {
 	}
 }
 
+func TestProjectRouteDocumentsComplianceBreachContracts(t *testing.T) {
+	spec := NewSourceHandlerWithServerURL("/api/v1").Spec()
+	base := "/server/{admin_path}/compliance/breaches"
+	create := spec.Paths[base].Post
+	if create == nil || create.OperationID != "createComplianceBreach" || create.RequestBody == nil {
+		t.Fatalf("breach create operation = %#v", create)
+	}
+	request := create.RequestBody.Content["application/json"].Schema
+	for _, field := range []string{"occurred_at", "discovered_at", "severity", "type", "summary", "description", "affected_data", "detection_method", "trigger"} {
+		if _, exists := request.Properties[field]; !exists {
+			t.Errorf("breach create request is missing %q", field)
+		}
+	}
+	trigger := request.Properties["trigger"]
+	if len(trigger.Enum) != 9 || trigger.Description == "" {
+		t.Fatalf("breach trigger contract = %#v", trigger)
+	}
+	if _, exists := create.Responses["201"]; !exists {
+		t.Fatal("breach create is missing its 201 response")
+	}
+	if _, exists := create.Responses["200"]; exists {
+		t.Fatal("breach create must not be documented as a 200 response")
+	}
+	update := spec.Paths[base+"/{breach_id}"].Patch
+	if update == nil || update.RequestBody == nil {
+		t.Fatalf("breach update operation = %#v", update)
+	}
+	status := update.RequestBody.Content["application/json"].Schema.Properties["status"]
+	if len(status.Enum) != 6 || status.Enum[0] != "detected" || status.Enum[5] != "resolved" {
+		t.Fatalf("breach status contract = %#v", status)
+	}
+	report := spec.Paths[base+"/{breach_id}/report"].Get
+	if report == nil {
+		t.Fatal("breach authority report route is absent")
+	}
+	parameters := map[string]bool{}
+	for _, parameter := range report.Parameters {
+		parameters[parameter.Name] = true
+	}
+	if !parameters["authority"] || !parameters["format"] {
+		t.Fatalf("breach authority report parameters = %#v", report.Parameters)
+	}
+	if _, exists := report.Responses["200"].Content["text/markdown"]; !exists {
+		t.Fatal("breach authority report is missing Markdown output")
+	}
+}
+
 func TestProjectRoutesDocumentClusterNodeIdentitySettings(t *testing.T) {
 	spec := NewSourceHandlerWithServerURL("/api/v1").Spec()
 	path := spec.Paths["/server/{admin_path}/nodes/settings"]

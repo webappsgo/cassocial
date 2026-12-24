@@ -2,6 +2,7 @@ package service
 
 import (
 	"bytes"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"os"
@@ -93,6 +94,64 @@ func TestGenerateExportImportAndDeletePGPKeypair(t *testing.T) {
 	imported, mismatch, err := ImportPGPPrivateKey(configDir, secret, private, "Cassocial Security", "security@example.test", false, db, now.Add(time.Minute))
 	if err != nil || mismatch || imported.Fingerprint != metadata.Fingerprint {
 		t.Fatalf("import matching key = %#v, mismatch %t, error %v", imported, mismatch, err)
+	}
+}
+
+func TestPGPMetadataUsesDedicatedTableAndMigratesLegacySecrets(t *testing.T) {
+	db := newPGPKeypairTestDB(t)
+	createdAt := time.Date(2026, 12, 24, 12, 0, 0, 0, time.UTC).Format(time.RFC3339)
+	expiresAt := time.Date(2028, 12, 24, 12, 0, 0, 0, time.UTC).Format(time.RFC3339)
+	if err := db.PutAppSecretsAtomic(map[string]string{
+		"pgp_fingerprint":     "0123456789ABCDEF0123456789ABCDEF01234567",
+		"pgp_created_at":      createdAt,
+		"pgp_expires_at":      expiresAt,
+		"pgp_last_rotated_at": "",
+		"pgp_revoked":         "false",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	metadata, err := LoadPGPKeypairMetadata(db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if metadata.Fingerprint != "0123456789ABCDEF0123456789ABCDEF01234567" || metadata.CreatedAt != createdAt || metadata.ExpiresAt != expiresAt {
+		t.Fatalf("migrated metadata = %+v", metadata)
+	}
+	var rowCount int
+	if err := db.QueryRowR(`SELECT COUNT(*) FROM security_pgp_key_metadata WHERE id = 1`).Scan(&rowCount); err != nil {
+		t.Fatal(err)
+	}
+	if rowCount != 1 {
+		t.Fatalf("dedicated metadata rows = %d, want 1", rowCount)
+	}
+	for _, name := range []string{"pgp_fingerprint", "pgp_created_at", "pgp_expires_at", "pgp_last_rotated_at", "pgp_revoked"} {
+		if _, err := db.GetAppSecret(name); !errors.Is(err, sql.ErrNoRows) {
+			t.Fatalf("legacy metadata %q remains in app_secrets: %v", name, err)
+		}
+	}
+}
+
+func TestAdoptPGPKeypairMetadataReadsExistingPublicKey(t *testing.T) {
+	configDir := t.TempDir()
+	db := newPGPKeypairTestDB(t)
+	secret := bytes.Repeat([]byte{0x49}, 32)
+	now := time.Date(2026, 12, 24, 12, 0, 0, 0, time.UTC)
+	want, err := GeneratePGPKeypair(configDir, "Cassocial", "security@example.test", secret, db, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.ExecR(`DELETE FROM security_pgp_key_metadata WHERE id = 1`); err != nil {
+		t.Fatal(err)
+	}
+	if err := AdoptPGPKeypairMetadata(configDir, db, now.Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	got, err := LoadPGPKeypairMetadata(db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Fingerprint != want.Fingerprint || got.CreatedAt != want.CreatedAt || got.ExpiresAt != want.ExpiresAt {
+		t.Fatalf("adopted metadata = %+v, want %+v", got, want)
 	}
 }
 

@@ -61,6 +61,9 @@ func TestUserDataRequestLifecycleAndCapability(t *testing.T) {
 	if err != nil || len(jobs) != 1 || jobs[0].Attempts != 1 || jobs[0].Status != UserDataRequestProcessing {
 		t.Fatalf("claim after cooling-off: jobs=%#v err=%v", jobs, err)
 	}
+	if _, err := db.ExecR(`INSERT INTO breach_notifications (breach_id, user_id, status, queued_at) VALUES (?, ?, 'queued', ?)`, "breach-delete-test", userID, now.Unix()); err != nil {
+		t.Fatalf("insert queued breach notification: %v", err)
+	}
 	if err := db.CompleteUserDataDeletion(context.Background(), created.Request.ID, "worker", func(tx *sql.Tx) error {
 		return db.DeleteUserOwnedRecordsTx(tx, userID, created.Request.ID)
 	}, now.Add(25*time.Hour)); err != nil {
@@ -72,6 +75,13 @@ func TestUserDataRequestLifecycleAndCapability(t *testing.T) {
 	}
 	if deletedOwnerID.Valid {
 		t.Fatal("completed deletion still identifies the account")
+	}
+	var notificationCount int
+	if err := db.QueryRowR(`SELECT COUNT(*) FROM breach_notifications WHERE breach_id = ? AND user_id = ?`, "breach-delete-test", userID).Scan(&notificationCount); err != nil {
+		t.Fatalf("count queued breach notifications after account deletion: %v", err)
+	}
+	if notificationCount != 0 {
+		t.Fatalf("queued breach notification remains after account deletion: %d", notificationCount)
 	}
 	if _, err := db.GetCustomDomainByID(domain.ID); !errors.Is(err, sql.ErrNoRows) {
 		t.Fatalf("custom domain remains after account deletion: %v", err)

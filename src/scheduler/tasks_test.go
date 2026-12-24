@@ -47,7 +47,7 @@ func newTestConfig() *config.Config {
 }
 
 func configureRequiredTaskHandlers(tasks *Tasks) {
-	for _, name := range []string{"keyserver_retry", "contact_webhook_retry", "cve_update", "update_check", "ip_block_cleanup", "public_ip_refresh", "log_rotation", "healthcheck_self", "health_probe"} {
+	for _, name := range []string{"keyserver_retry", "contact_webhook_retry", "cve_update", "update_check", "ip_block_cleanup", "public_ip_refresh", "log_rotation", "healthcheck_self", "health_probe", "notification_queue"} {
 		tasks.SetTaskHandler(name, func() error { return nil })
 	}
 }
@@ -84,9 +84,18 @@ func TestRegisterAllTasks_RegistersRequiredTasks(t *testing.T) {
 	}
 
 	listed := s.ListTasks()
-	if len(listed) != 18 {
-		t.Errorf("RegisterAllTasks() registered %d tasks, want 18", len(listed))
+	if len(listed) != 19 {
+		t.Errorf("RegisterAllTasks() registered %d tasks, want 19", len(listed))
 	}
+	for _, task := range listed {
+		if task.Name == "notification_queue" {
+			if task.Schedule != "@every 1m" || task.TaskType != "global" {
+				t.Fatalf("breach notification delivery task = %#v", task)
+			}
+			return
+		}
+	}
+	t.Fatal("notification queue task was not registered")
 }
 
 func TestRegisterAllTasksAddsClusterPruneAsGlobalTask(t *testing.T) {
@@ -155,6 +164,7 @@ func TestRegisterAllTasks_TaskNamesPresent(t *testing.T) {
 		"token_cleanup",
 		"privacy_request_cleanup",
 		"privacy_request_worker",
+		"notification_queue",
 		"healthcheck_self",
 		"health_probe",
 	}
@@ -653,8 +663,8 @@ func TestGetTaskStatistics_WithTasks(t *testing.T) {
 	if !ok {
 		t.Fatal("GetTaskStatistics() missing 'total_tasks' key")
 	}
-	if total.(int) != 18 {
-		t.Errorf("total_tasks = %v, want 18", total)
+	if total.(int) != 19 {
+		t.Errorf("total_tasks = %v, want 19", total)
 	}
 
 	taskList, ok := stats["tasks"]
@@ -665,8 +675,8 @@ func TestGetTaskStatistics_WithTasks(t *testing.T) {
 	if !ok {
 		t.Fatal("GetTaskStatistics() 'tasks' value is not []map[string]interface{}")
 	}
-	if len(taskSlice) != 18 {
-		t.Errorf("tasks slice length = %d, want 18", len(taskSlice))
+	if len(taskSlice) != 19 {
+		t.Errorf("tasks slice length = %d, want 19", len(taskSlice))
 	}
 
 	// Verify required fields are present in each task stat

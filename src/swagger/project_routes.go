@@ -14,6 +14,17 @@ type projectRoute struct {
 }
 
 var projectRoutes = []projectRoute{
+	{method: "GET", path: "/api/{api_version}/server/{admin_path}/compliance/breaches", summary: "List compliance breaches", operationID: "listComplianceBreaches", tag: "server-admin", authenticated: true, queryParameters: []string{"status", "limit", "offset"}},
+	{method: "POST", path: "/api/{api_version}/server/{admin_path}/compliance/breaches", summary: "Report a compliance breach", operationID: "createComplianceBreach", tag: "server-admin", authenticated: true},
+	{method: "GET", path: "/api/{api_version}/server/{admin_path}/compliance/breaches/{breach_id}", summary: "Get a compliance breach", operationID: "getComplianceBreach", tag: "server-admin", authenticated: true},
+	{method: "PATCH", path: "/api/{api_version}/server/{admin_path}/compliance/breaches/{breach_id}", summary: "Update a compliance breach", operationID: "updateComplianceBreach", tag: "server-admin", authenticated: true},
+	{method: "POST", path: "/api/{api_version}/server/{admin_path}/compliance/breaches/{breach_id}/investigate", summary: "Investigate a compliance breach", operationID: "investigateComplianceBreach", tag: "server-admin", authenticated: true},
+	{method: "POST", path: "/api/{api_version}/server/{admin_path}/compliance/breaches/{breach_id}/contain", summary: "Contain a compliance breach", operationID: "containComplianceBreach", tag: "server-admin", authenticated: true},
+	{method: "POST", path: "/api/{api_version}/server/{admin_path}/compliance/breaches/{breach_id}/notify", summary: "Notify users affected by a compliance breach", operationID: "notifyComplianceBreach", tag: "server-admin", authenticated: true},
+	{method: "POST", path: "/api/{api_version}/server/{admin_path}/compliance/breaches/{breach_id}/resolve", summary: "Resolve a compliance breach", operationID: "resolveComplianceBreach", tag: "server-admin", authenticated: true},
+	{method: "GET", path: "/api/{api_version}/server/{admin_path}/compliance/breaches/{breach_id}/affected", summary: "Get aggregate breach impact", operationID: "getComplianceBreachAffectedSummary", tag: "server-admin", authenticated: true},
+	{method: "GET", path: "/api/{api_version}/server/{admin_path}/compliance/breaches/{breach_id}/timeline", summary: "Get a breach timeline", operationID: "getComplianceBreachTimeline", tag: "server-admin", authenticated: true},
+	{method: "GET", path: "/api/{api_version}/server/{admin_path}/compliance/breaches/{breach_id}/report", summary: "Download an authority report draft", operationID: "getComplianceBreachAuthorityReport", tag: "server-admin", authenticated: true, queryParameters: []string{"authority", "format"}},
 	{method: "PATCH", path: "/api/{api_version}/users", summary: "Update the authenticated user's settings", operationID: "updateCurrentUserSettings", tag: "users", authenticated: true},
 	{method: "POST", path: "/api/{api_version}/server/auth/password/forgot", summary: "Request a one-time password reset link", operationID: "requestPasswordReset", tag: "auth"},
 	{method: "POST", path: "/api/{api_version}/server/auth/username/forgot", summary: "Request a username reminder for a verified email address", operationID: "requestUsernameReminder", tag: "auth"},
@@ -154,7 +165,42 @@ func projectRouteOperation(route projectRoute) *Operation {
 			"500": {Description: "Account settings could not be saved", Content: map[string]MediaType{"application/json": {Schema: apiErrorEnvelopeSchema()}}},
 		}
 	}
-	if (route.method == "POST" || route.method == "PUT" || route.method == "PATCH") && !moderationBodylessOperation(route.operationID) {
+	switch route.operationID {
+	case "listComplianceBreaches":
+		operation.Responses["200"] = Response{Description: "Compliance breach records", Content: map[string]MediaType{"application/json": {Schema: Schema{Type: "object", Properties: map[string]Schema{"data": {Type: "array", Items: ptrSchema(complianceBreachSchema())}}, Required: []string{"data"}}}}}
+	case "createComplianceBreach":
+		operation.RequestBody = &RequestBody{Required: true, Content: map[string]MediaType{"application/json": {Schema: complianceBreachCreateSchema()}}}
+		operation.Responses = map[string]Response{
+			"201": {Description: "Compliance breach created", Content: map[string]MediaType{"application/json": {Schema: complianceBreachEnvelopeSchema()}}},
+			"400": {Description: "Malformed request", Content: map[string]MediaType{"application/json": {Schema: apiErrorEnvelopeSchema()}}},
+			"401": {Description: "Server Admin authorization required", Content: map[string]MediaType{"application/json": {Schema: apiErrorEnvelopeSchema()}}},
+			"422": {Description: "Breach fields or detector trigger failed validation", Content: map[string]MediaType{"application/json": {Schema: apiErrorEnvelopeSchema()}}},
+			"500": {Description: "Breach could not be saved", Content: map[string]MediaType{"application/json": {Schema: apiErrorEnvelopeSchema()}}},
+		}
+	case "updateComplianceBreach":
+		operation.RequestBody = &RequestBody{Required: true, Content: map[string]MediaType{"application/json": {Schema: complianceBreachUpdateSchema()}}}
+		operation.Responses["200"] = Response{Description: "Updated compliance breach", Content: map[string]MediaType{"application/json": {Schema: complianceBreachEnvelopeSchema()}}}
+		operation.Responses["422"] = Response{Description: "Breach update or lifecycle transition failed validation", Content: map[string]MediaType{"application/json": {Schema: apiErrorEnvelopeSchema()}}}
+	case "resolveComplianceBreach":
+		operation.RequestBody = &RequestBody{Content: map[string]MediaType{"application/json": {Schema: complianceBreachUpdateSchema()}}}
+		operation.Responses["200"] = Response{Description: "Updated compliance breach", Content: map[string]MediaType{"application/json": {Schema: complianceBreachEnvelopeSchema()}}}
+	case "investigateComplianceBreach", "containComplianceBreach", "notifyComplianceBreach":
+		operation.Responses["200"] = Response{Description: "Updated compliance breach", Content: map[string]MediaType{"application/json": {Schema: complianceBreachEnvelopeSchema()}}}
+	case "getComplianceBreach":
+		operation.Responses["200"] = Response{Description: "Compliance breach", Content: map[string]MediaType{"application/json": {Schema: complianceBreachEnvelopeSchema()}}}
+	case "getComplianceBreachAffectedSummary":
+		operation.Responses["200"] = Response{Description: "Aggregate impact without user identities", Content: map[string]MediaType{"application/json": {Schema: complianceBreachAffectedEnvelopeSchema()}}}
+	case "getComplianceBreachTimeline":
+		operation.Responses["200"] = Response{Description: "Append-only breach timeline", Content: map[string]MediaType{"application/json": {Schema: complianceBreachTimelineEnvelopeSchema()}}}
+	case "getComplianceBreachAuthorityReport":
+		operation.Responses = map[string]Response{
+			"200": {Description: "Authority report draft; JSON by default or Markdown when format=md", Content: map[string]MediaType{"application/json": {Schema: Schema{Type: "object"}}, "text/markdown": {Schema: Schema{Type: "string"}}}},
+			"401": {Description: "Server Admin authorization required", Content: map[string]MediaType{"application/json": {Schema: apiErrorEnvelopeSchema()}}},
+			"404": {Description: "Breach not found", Content: map[string]MediaType{"application/json": {Schema: apiErrorEnvelopeSchema()}}},
+			"422": {Description: "Authority is not enabled or format is invalid", Content: map[string]MediaType{"application/json": {Schema: apiErrorEnvelopeSchema()}}},
+		}
+	}
+	if (route.method == "POST" || route.method == "PUT" || route.method == "PATCH") && !moderationBodylessOperation(route.operationID) && !strings.HasSuffix(route.operationID, "ComplianceBreach") {
 		operation.RequestBody = &RequestBody{
 			Required: route.method == "POST",
 			Content: map[string]MediaType{
@@ -268,6 +314,60 @@ func projectRouteOperation(route projectRoute) *Operation {
 		}
 	}
 	return operation
+}
+
+func ptrSchema(schema Schema) *Schema { return &schema }
+
+func complianceBreachCreateSchema() Schema {
+	stringSchema := Schema{Type: "string"}
+	return Schema{Type: "object", Properties: map[string]Schema{
+		"occurred_at": {Type: "string", Format: "date-time"}, "discovered_at": {Type: "string", Format: "date-time"},
+		"severity": {Type: "string", Enum: []string{"critical", "high", "medium", "low"}},
+		"type":     {Type: "string", MinLength: 1, MaxLength: 200}, "summary": {Type: "string", MinLength: 1, MaxLength: 1000},
+		"description":   {Type: "string", MinLength: 1, MaxLength: 20000},
+		"affected_data": {Type: "array", Items: &stringSchema}, "affected_count": {Type: "integer", Minimum: 0},
+		"detection_method": {Type: "string", Enum: []string{"automated", "manual", "external"}},
+		"trigger":          {Type: "string", Enum: []string{"brute_force", "credential_stuffing", "unusual_access", "mass_export", "privilege_escalation", "api_abuse", "session_anomaly", "database_anomaly", "file_access_anomaly"}, Description: "Required when detection_method is automated; omit for manual or external reports. Invalid config changes are log-only and cannot create an automated breach."},
+		"containment":      {Type: "string", MaxLength: 4000},
+	}, Required: []string{"occurred_at", "discovered_at", "severity", "type", "summary", "description", "affected_data", "detection_method"}}
+}
+
+func complianceBreachUpdateSchema() Schema {
+	return Schema{Type: "object", Properties: map[string]Schema{
+		"status":      {Type: "string", Enum: []string{"detected", "investigating", "contained", "notifying", "remediated", "resolved"}},
+		"containment": {Type: "string", MaxLength: 4000}, "root_cause": {Type: "string", MaxLength: 4000}, "remediation": {Type: "string", MaxLength: 4000},
+	}}
+}
+
+func complianceBreachEnvelopeSchema() Schema {
+	return Schema{Type: "object", Properties: map[string]Schema{"data": complianceBreachSchema()}, Required: []string{"data"}}
+}
+
+func complianceBreachSchema() Schema {
+	stringSchema := Schema{Type: "string"}
+	return Schema{Type: "object", Properties: map[string]Schema{
+		"id": stringSchema, "status": {Type: "string", Enum: []string{"detected", "investigating", "contained", "notifying", "remediated", "resolved"}},
+		"severity": {Type: "string", Enum: []string{"critical", "high", "medium", "low"}}, "type": stringSchema, "summary": stringSchema,
+		"description": stringSchema, "occurred_at": {Type: "string", Format: "date-time"}, "discovered_at": {Type: "string", Format: "date-time"},
+		"detected_by": stringSchema, "detection_method": stringSchema, "affected_data": {Type: "array", Items: &stringSchema},
+		"affected_count": {Type: "integer"}, "containment": stringSchema, "root_cause": stringSchema, "remediation": stringSchema,
+		"notify_deadline": {Type: "string", Format: "date-time"},
+	}}
+}
+
+func complianceBreachAffectedEnvelopeSchema() Schema {
+	return Schema{Type: "object", Properties: map[string]Schema{"data": {Type: "object", Properties: map[string]Schema{
+		"affected_count": {Type: "integer"}, "affected_data": {Type: "array", Items: &Schema{Type: "string"}},
+		"notifications": {Type: "object", Properties: map[string]Schema{"queued": {Type: "integer"}, "sent": {Type: "integer"}, "failed": {Type: "integer"}}},
+	}}}, Required: []string{"data"}}
+}
+
+func complianceBreachTimelineEnvelopeSchema() Schema {
+	event := Schema{Type: "object", Properties: map[string]Schema{
+		"id": {Type: "integer"}, "breach_id": {Type: "string"}, "at": {Type: "string", Format: "date-time"},
+		"event": {Type: "string"}, "actor": {Type: "string"}, "details": {Type: "object", AdditionalProperties: &Schema{}},
+	}}
+	return Schema{Type: "object", Properties: map[string]Schema{"data": {Type: "array", Items: &event}}, Required: []string{"data"}}
 }
 
 func userAccountSettingsRequestSchema() Schema {
