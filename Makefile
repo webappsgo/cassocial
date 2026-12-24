@@ -66,6 +66,10 @@ PROJECT_TMP_DIR ?= $(TMP_ROOT)/$(PROJECT_ORG)/$(INTERNAL_NAME)
 GO_CACHE  ?= $(PROJECT_TMP_DIR)/go/mod
 GO_BUILD  ?= $(PROJECT_TMP_DIR)/go/build
 GO_TMP    ?= $(PROJECT_TMP_DIR)/go/tmp
+# Size cap of the compile cache in MB (20 GB): a run that finds it at or over the cap empties it before building
+GO_BUILD_MAX_MB ?= 20480
+# Runs inside the toolchain container, in single-quoted `sh -c` scripts; a double-quoted script spells out the same test with `\$$`
+TRIM_GO_BUILD = { [ $$(du -sm $$GOCACHE | cut -f1) -lt $(GO_BUILD_MAX_MB) ] || go clean -cache; }
 
 # Build targets (space-separated — consumed by shell for-loops; all 8 platforms)
 PLATFORMS ?= linux/amd64 linux/arm64 darwin/amd64 darwin/arm64 windows/amd64 windows/arm64 freebsd/amd64 freebsd/arm64
@@ -118,6 +122,7 @@ build: clean
 	# Tidy, download, local build and every platform in ONE container (one sh -c loop, never a container per platform)
 	@$(GO_DOCKER_RUN) -e BUILD_LDFLAGS="$(DEBUG_LDFLAGS)" -e BUILD_GCFLAGS="$(DEBUG_GCFLAGS)" casjaysdev/go:latest sh -c ' \
 		set -e; \
+		$(TRIM_GO_BUILD); \
 		go mod tidy; \
 		go mod download; \
 		mkdir -p "$(PROJECT_TMP_DIR)/runs"; \
@@ -162,6 +167,7 @@ release:
 	# Tidy, download and every platform in ONE container
 	@$(GO_DOCKER_RUN) -e BUILD_LDFLAGS="$(LDFLAGS)" casjaysdev/go:latest sh -c ' \
 		set -e; \
+		$(TRIM_GO_BUILD); \
 		go mod tidy; \
 		go mod download; \
 		mkdir -p "$(PROJECT_TMP_DIR)/runs"; \
@@ -241,6 +247,7 @@ test: test-sqlserver
 		mkdir -p \"\$${TMPDIR:-$(HOME)/.local/tmp}/$(PROJECT_ORG)/$(INTERNAL_NAME)/runs\" && \
 		COVDIR=\$$(mktemp -d \"\$${TMPDIR:-$(HOME)/.local/tmp}/$(PROJECT_ORG)/$(INTERNAL_NAME)/runs/$(INTERNAL_NAME)-XXXXXX\") && \
 		trap 'rm -r -- \"\$$COVDIR\"' EXIT INT TERM && \
+		{ [ \$$(du -sm \$$GOCACHE | cut -f1) -lt $(GO_BUILD_MAX_MB) ] || go clean -cache; } && \
 		go mod download && \
 		mkdir -p \$$COVDIR/generated-api && \
 		go run ./src/cmd/graphql-schema \$$COVDIR/generated-api/schema.graphql && \
