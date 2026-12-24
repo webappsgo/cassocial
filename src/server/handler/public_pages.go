@@ -164,6 +164,11 @@ var automaticPrivacyServices = []config.PrivacyServiceConfig{{
 	Purpose:   "Provide IP risk signals and profile analytics using locally processed datasets; unavailable datasets leave GeoIP degraded and country filtering fails open.",
 	DataSent:  "The server's egress IP address and requested database asset names; visitor addresses are processed locally and are not sent to GitHub.",
 	PolicyURL: "https://docs.github.com/en/site-policy/privacy-policies/github-general-privacy-statement",
+}, {
+	Name:      "FireHOL Level 1 IP blocklist (GitHub)",
+	Purpose:   "Protect public requests against known abusive IP addresses using the built-in network blocklist; failures retain the last-good list and leave enforcement fail-open and degraded.",
+	DataSent:  "The server's egress IP address and requested feed URL; visitor addresses are checked locally and are not sent to GitHub.",
+	PolicyURL: "https://docs.github.com/en/site-policy/privacy-policies/github-general-privacy-statement",
 }}
 
 func (rt *Router) serveTermsPage(w http.ResponseWriter, r *http.Request) {
