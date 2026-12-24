@@ -33,6 +33,7 @@ type AuthHandlers struct {
 	registrationMode    string
 	partialSessionTTL   time.Duration
 	logger              *server.Logger
+	recordFailedLogin   func(*http.Request, string)
 	templateData        func(*http.Request) BaseTemplateData
 	publicURL           func(*http.Request, string) string
 	customEmailTemplate func(string) (string, error)
@@ -271,6 +272,9 @@ func (h *AuthHandlers) Login(w http.ResponseWriter, r *http.Request) {
 	// Verify the account without creating a JWT for this transport.
 	user, isAdmin, err := h.auth.AuthenticatePassword(req.Username, req.Password)
 	if err != nil {
+		if err == server.ErrInvalidCredentials && h.recordFailedLogin != nil {
+			h.recordFailedLogin(r, req.Username)
+		}
 		if !isJSONRequest(r) {
 			if err == server.Err2FARequired && user != nil {
 				partialToken, tokenErr := h.newPartialLoginToken(user, isAdmin)

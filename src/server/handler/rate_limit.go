@@ -133,6 +133,10 @@ func (rt *Router) recordAuthFailure(clientIP string) {
 	rt.allowRate("auth_failures", clientIP, limits.AuthFailures.Requests, time.Duration(limits.AuthFailures.Window)*time.Second)
 }
 
+func isLoginSubmission(method, path string) bool {
+	return method == http.MethodPost && (strings.HasSuffix(strings.TrimRight(path, "/"), "/auth/login") || strings.HasSuffix(strings.TrimRight(path, "/"), "/login"))
+}
+
 func (rt *Router) authFailureLockedOut(clientIP string) (bool, time.Time) {
 	limits := rt.rateLimitConfig()
 	window := time.Duration(limits.AuthFailures.Window) * time.Second

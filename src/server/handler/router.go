@@ -72,6 +72,10 @@ type Router struct {
 	torService              *server.TorService
 	limitersMu              sync.Mutex
 	limiters                map[string]*server.RateLimiter
+	loginDetectionMu        sync.Mutex
+	loginFailures           map[string][]time.Time
+	loginDetections         map[string]time.Time
+	loginDetectionSweptAt   time.Time
 	cacheMu                 sync.RWMutex
 	cache                   server.Cache
 	cacheFallbackWarned     atomic.Bool
@@ -567,13 +571,16 @@ func (rt *Router) registerRoute(declaration Route) {
 			rateLimits := rt.rateLimitConfig()
 			if !server.IsAllowlisted(r.Context()) {
 				if lockedOut, resetAt := rt.authFailureLockedOut(clientIP); lockedOut {
+					if isLoginSubmission(method, path) {
+						rt.recordFailedLogin(r, "")
+					}
 					writeRateLimitResponse(w, resetAt)
 					return
 				}
 			}
 			if !server.IsAllowlisted(r.Context()) {
 				if allowed, resetAt := rt.allowRequestWithConfigUntil(rateLimits, method, path, rateIdentity, ownerIdentity); !allowed {
-					rt.applyAutomaticIPBlock(r, clientIP, "rate_limit")
+					_ = rt.applyAutomaticIPBlock(r, clientIP, "rate_limit")
 					writeRateLimitResponse(w, resetAt)
 					return
 				}
@@ -770,6 +777,7 @@ func NewRouterWithSetupToken(db *store.DB, authService *Auth, cfg *config.Config
 	rt.authHandlers.publicURL = func(r *http.Request, route string) string { return rt.buildURL(r, route) }
 	rt.authHandlers.samlHostAllowed = func(r *http.Request) bool { return samlRequestHostAllowed(r, rt.authHandlers.siteURL) }
 	rt.authHandlers.logger = logger
+	rt.authHandlers.recordFailedLogin = rt.recordFailedLogin
 	if !cfg.SecretsUnreadable {
 		if rt.authHandlers.ConfigureSAML(cfg.Server.Auth.SAML) {
 			if err := cfg.SaveAccountsArea(); err != nil {

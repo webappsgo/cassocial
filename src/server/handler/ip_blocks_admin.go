@@ -403,19 +403,19 @@ func (rt *Router) logIPBlockEvent(action, cidr, reason, duration, actor string) 
 	rt.logger.LogAudit(actor, action, cidr, details)
 }
 
-func (rt *Router) applyAutomaticIPBlock(r *http.Request, address, reason string) {
+func (rt *Router) applyAutomaticIPBlock(r *http.Request, address, reason string) error {
 	if rt.ipBlocks == nil {
-		return
+		return fmt.Errorf("IP block manager is unavailable")
 	}
 	block, alertAdmins, err := rt.ipBlocks.BlockAutomatically(context.Background(), address, reason)
 	if err != nil {
 		if rt.logger != nil {
 			rt.logger.LogError("security", "automatically block abusive IP", err)
 		}
-		return
+		return err
 	}
 	if block == nil {
-		return
+		return nil
 	}
 	target := ipBlockTarget(*block)
 	duration := "permanent"
@@ -428,14 +428,14 @@ func (rt *Router) applyAutomaticIPBlock(r *http.Request, address, reason string)
 		rt.logger.LogSecurity("security.threat_blocked", "Automatically blocked abusive source", target, details)
 	}
 	if !alertAdmins {
-		return
+		return nil
 	}
 	admins, err := rt.db.ListServerAdmins()
 	if err != nil {
 		if rt.logger != nil {
 			rt.logger.LogError("security", "load admins for repeated-offender alert", err)
 		}
-		return
+		return err
 	}
 	language := rt.i18n.DetectLanguage(r)
 	for _, admin := range admins {
@@ -444,4 +444,5 @@ func (rt *Router) applyAutomaticIPBlock(r *http.Request, address, reason string)
 			rt.logger.LogError("security", "write repeated-offender admin alert", err)
 		}
 	}
+	return nil
 }
