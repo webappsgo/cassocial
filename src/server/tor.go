@@ -1116,9 +1116,6 @@ func (t *TorService) waitForOnionAddressContext(ctx context.Context) error {
 
 	// Poll up to 60 times using torOnionWaitInterval between attempts.
 	for i := 0; i < 60; i++ {
-		if err := ctx.Err(); err != nil {
-			return err
-		}
 		if data, err := os.ReadFile(hostnameFile); err == nil {
 			hostname := filepath.Base(strings.TrimSpace(string(data)))
 			if strings.HasSuffix(hostname, ".onion") {
@@ -1131,6 +1128,9 @@ func (t *TorService) waitForOnionAddressContext(ctx context.Context) error {
 				return fmt.Errorf("tor hostname file contains an invalid address")
 			}
 			return nil
+		}
+		if err := ctx.Err(); err != nil {
+			return err
 		}
 		t.mu.RLock()
 		done := t.done
