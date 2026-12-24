@@ -1073,8 +1073,15 @@ func runMaintenanceSetupToken(cfg *config.Config) int {
 		return 1
 	}
 	if complete {
-		fmt.Fprintln(os.Stderr, "setup is already complete")
-		return 2
+		store, storeErr := server.OpenSetupTokenStore(cfg.ConfigDir)
+		if storeErr != nil {
+			fmt.Fprintln(os.Stderr, "setup is already complete")
+			return 2
+		}
+		if _, _, _, recoveryPending := store.RecoveryState(); !recoveryPending {
+			fmt.Fprintln(os.Stderr, "setup is already complete")
+			return 2
+		}
 	}
 	tokenStore, err := server.OpenSetupTokenStore(cfg.ConfigDir)
 	if err != nil {

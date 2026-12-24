@@ -1,8 +1,11 @@
 package server
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -88,5 +91,80 @@ func TestSetupTokenStoreRotateAtomicallyReplacesPendingToken(t *testing.T) {
 	}
 	if _, err := store.Rotate(); err == nil {
 		t.Fatal("rotation succeeded after setup token invalidation")
+	}
+}
+
+func TestSetupTokenStoreRotatePreservesRecoveryState(t *testing.T) {
+	for _, test := range []struct {
+		name         string
+		marker       string
+		wantScope    string
+		wantReplaces bool
+	}{
+		{name: "restore", marker: "recovery:restore:", wantScope: "restore"},
+		{name: "legacy restore", marker: "recovery:", wantScope: "restore"},
+		{name: "credentials", marker: "recovery:credentials:", wantScope: "credentials"},
+		{name: "credentials replaces restore", marker: "recovery:credentials:", wantScope: "credentials", wantReplaces: true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			configDir := t.TempDir()
+			store, token, err := EnsureSetupToken(configDir)
+			if err != nil {
+				t.Fatalf("EnsureSetupToken: %v", err)
+			}
+			path := filepath.Join(configDir, setupTokenFilename)
+			originalHash := sha256.Sum256([]byte(token))
+			contents := test.marker + hex.EncodeToString(originalHash[:])
+			if test.wantReplaces {
+				contents += "\nreplaces:restore"
+			}
+			if err := os.WriteFile(path, []byte(contents+"\n"), 0600); err != nil {
+				t.Fatalf("write recovery marker: %v", err)
+			}
+			if err := store.validateFile(); err != nil {
+				t.Fatalf("validate recovery marker: %v", err)
+			}
+			if !store.Validate(token) {
+				t.Fatal("recovery marker rejected its token")
+			}
+			scope, replaces, ref, ok := store.RecoveryState()
+			if !ok || scope != test.wantScope || replaces != test.wantReplaces || ref != hex.EncodeToString(originalHash[:])[:12] {
+				t.Fatalf("RecoveryState() = %q, %t, %q, %t", scope, replaces, ref, ok)
+			}
+			replacement, err := store.Rotate()
+			if err != nil {
+				t.Fatalf("Rotate: %v", err)
+			}
+			if !store.Validate(replacement) || store.Validate(token) {
+				t.Fatal("rotated token validation did not replace the old token")
+			}
+			rotated, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatalf("read rotated marker: %v", err)
+			}
+			if !strings.HasPrefix(string(rotated), "recovery:"+test.wantScope+":") || test.wantReplaces != strings.Contains(string(rotated), "replaces:restore") {
+				t.Fatalf("rotation lost recovery state: %q", rotated)
+			}
+		})
+	}
+}
+
+func TestSetupTokenStoreRejectsMalformedRecoveryMarkers(t *testing.T) {
+	for _, contents := range []string{
+		"recovery:unknown:" + strings.Repeat("a", 64) + "\n",
+		"recovery:restore:" + strings.Repeat("a", 64) + "\nreplaces:restore\n",
+		"recovery:credentials:" + strings.Repeat("a", 64) + "\nreplaces:restore\nextra\n",
+		"recovery:credentials:" + strings.Repeat("A", 64) + "\n",
+	} {
+		t.Run(contents, func(t *testing.T) {
+			configDir := t.TempDir()
+			path := filepath.Join(configDir, setupTokenFilename)
+			if err := os.WriteFile(path, []byte(contents), 0600); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := OpenSetupTokenStore(configDir); err == nil {
+				t.Fatalf("accepted malformed marker %q", contents)
+			}
+		})
 	}
 }

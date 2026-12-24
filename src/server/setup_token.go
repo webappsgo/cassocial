@@ -8,10 +8,19 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 )
 
 const setupTokenFilename = "setup_token.txt"
+
+var setupTokenHashPattern = regexp.MustCompile(`^[0-9a-f]{64}$`)
+
+type setupTokenState struct {
+	hash            []byte
+	scope           string
+	replacesRestore bool
+}
 
 // SetupTokenStore persists only the hash of the one-time first-run token.
 type SetupTokenStore struct {
@@ -53,7 +62,7 @@ func EnsureSetupToken(configDir string) (*SetupTokenStore, string, error) {
 		}
 		return nil, "", fmt.Errorf("create setup token file: %w", err)
 	}
-	if _, err := file.WriteString(hex.EncodeToString(hash[:]) + "\n"); err != nil {
+	if _, err := file.WriteString(encodeSetupTokenState(setupTokenState{hash: hash[:]})); err != nil {
 		_ = file.Close()
 		_ = os.Remove(store.path)
 		return nil, "", fmt.Errorf("write setup token hash: %w", err)
@@ -90,6 +99,10 @@ func (store *SetupTokenStore) Rotate() (string, error) {
 	if err := store.validateFile(); err != nil {
 		return "", fmt.Errorf("no pending setup token: %w", err)
 	}
+	state, err := store.readState()
+	if err != nil {
+		return "", fmt.Errorf("read pending setup token state: %w", err)
+	}
 	info, err := os.Stat(store.path)
 	if err != nil {
 		return "", fmt.Errorf("inspect pending setup token ownership: %w", err)
@@ -111,7 +124,8 @@ func (store *SetupTokenStore) Rotate() (string, error) {
 		_ = file.Close()
 		return "", fmt.Errorf("secure replacement setup token file: %w", err)
 	}
-	if _, err := file.WriteString(hex.EncodeToString(hash[:]) + "\n"); err != nil {
+	state.hash = hash[:]
+	if _, err := file.WriteString(encodeSetupTokenState(state)); err != nil {
 		_ = file.Close()
 		return "", fmt.Errorf("write replacement setup token hash: %w", err)
 	}
@@ -153,12 +167,24 @@ func (store *SetupTokenStore) Validate(token string) bool {
 	if err != nil {
 		return false
 	}
-	want, err := hex.DecodeString(strings.TrimSpace(string(data)))
-	if err != nil || len(want) != sha256.Size {
+	state, err := parseSetupTokenState(data)
+	if err != nil {
 		return false
 	}
 	got := sha256.Sum256([]byte(token))
-	return subtle.ConstantTimeCompare(got[:], want) == 1
+	return subtle.ConstantTimeCompare(got[:], state.hash) == 1
+}
+
+// RecoveryState returns the active recovery scope and its stable audit reference.
+func (store *SetupTokenStore) RecoveryState() (scope string, replacesRestore bool, recoveryRef string, ok bool) {
+	if store == nil {
+		return "", false, "", false
+	}
+	state, err := store.readState()
+	if err != nil || state.scope == "" {
+		return "", false, "", false
+	}
+	return state.scope, state.replacesRestore, hex.EncodeToString(state.hash)[:12], true
 }
 
 // Invalidate removes the token after setup completes.
@@ -180,13 +206,66 @@ func (store *SetupTokenStore) validateFile() error {
 	if info.Mode().Perm()&0077 != 0 {
 		return fmt.Errorf("setup token file permissions must be 0600")
 	}
+	_, err = store.readState()
+	return err
+}
+
+func (store *SetupTokenStore) readState() (setupTokenState, error) {
 	data, err := os.ReadFile(store.path)
 	if err != nil {
-		return fmt.Errorf("read setup token hash: %w", err)
+		return setupTokenState{}, fmt.Errorf("read setup token state: %w", err)
 	}
-	hash, err := hex.DecodeString(strings.TrimSpace(string(data)))
+	state, err := parseSetupTokenState(data)
+	if err != nil {
+		return setupTokenState{}, fmt.Errorf("setup token file contains an invalid state: %w", err)
+	}
+	return state, nil
+}
+
+func parseSetupTokenState(data []byte) (setupTokenState, error) {
+	lines := strings.Split(strings.TrimSuffix(string(data), "\n"), "\n")
+	if len(lines) == 0 || len(lines) > 2 {
+		return setupTokenState{}, fmt.Errorf("unexpected setup token state lines")
+	}
+	first := lines[0]
+	state := setupTokenState{}
+	hashText := first
+	if strings.HasPrefix(first, "recovery:") {
+		parts := strings.SplitN(first, ":", 3)
+		if len(parts) == 2 {
+			state.scope = "restore"
+			hashText = parts[1]
+		} else if len(parts) == 3 && (parts[1] == "restore" || parts[1] == "credentials") {
+			state.scope = parts[1]
+			hashText = parts[2]
+		} else {
+			return setupTokenState{}, fmt.Errorf("invalid recovery marker")
+		}
+	}
+	if !setupTokenHashPattern.MatchString(hashText) {
+		return setupTokenState{}, fmt.Errorf("invalid setup token hash")
+	}
+	hash, err := hex.DecodeString(hashText)
 	if err != nil || len(hash) != sha256.Size {
-		return fmt.Errorf("setup token file contains an invalid hash")
+		return setupTokenState{}, fmt.Errorf("invalid setup token hash")
 	}
-	return nil
+	state.hash = hash
+	if len(lines) == 2 {
+		if state.scope != "credentials" || lines[1] != "replaces:restore" {
+			return setupTokenState{}, fmt.Errorf("invalid recovery replacement marker")
+		}
+		state.replacesRestore = true
+	}
+	return state, nil
+}
+
+func encodeSetupTokenState(state setupTokenState) string {
+	hash := hex.EncodeToString(state.hash)
+	if state.scope != "" {
+		hash = "recovery:" + state.scope + ":" + hash
+	}
+	if state.replacesRestore {
+		hash += "\nreplaces:restore"
+	}
+	return hash + "\n"
 }
