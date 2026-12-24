@@ -165,10 +165,11 @@ func TestPrivacyAPIUsesLocalizedCookieDescriptionsAndOfferFlags(t *testing.T) {
 	if cookies["analytics"].Description != rt.i18n.Translate("privacy.cookies.analytics", "fr")+" "+rt.i18n.Translate("privacy.cookies.analytics_suffix_sold", "fr") {
 		t.Fatalf("sold analytics description = %q", cookies["analytics"].Description)
 	}
-	if len(envelope.Data.ThirdParty.Services) != len(automaticPrivacyServices) {
+	generated := enabledAutomaticPrivacyServices(rt.cfg.Data.Trivy.Enabled)
+	if len(envelope.Data.ThirdParty.Services) != len(generated) {
 		t.Fatalf("privacy API third-party services = %#v, want generated disclosures", envelope.Data.ThirdParty.Services)
 	}
-	for index, expected := range automaticPrivacyServices {
+	for index, expected := range generated {
 		service := envelope.Data.ThirdParty.Services[index]
 		if service.Name != expected.Name || service.Purpose != expected.Purpose || service.DataSent != expected.DataSent || service.PolicyURL != expected.PolicyURL {
 			t.Errorf("privacy API disclosure[%d] = %#v, want %#v", index, service, expected)
@@ -184,10 +185,34 @@ func TestPrivacyPageDisplaysAutomaticallyDisclosedServices(t *testing.T) {
 	if response.Code != http.StatusOK {
 		t.Fatalf("privacy page status = %d body=%s", response.Code, response.Body.String())
 	}
-	for _, service := range automaticPrivacyServices {
+	for _, service := range enabledAutomaticPrivacyServices(rt.cfg.Data.Trivy.Enabled) {
 		if !strings.Contains(response.Body.String(), service.Name) || !strings.Contains(response.Body.String(), service.PolicyURL) {
 			t.Errorf("privacy page does not disclose %q: body=%s", service.Name, response.Body.String())
 		}
+	}
+}
+
+func TestPrivacyDisclosureIncludesTrivyOnlyWhenEnabled(t *testing.T) {
+	rt := newTestRouter(t)
+	rt.cfg.Server.Privacy.ThirdParty.Services = nil
+	if rt.cfg.Data.Trivy.Enabled {
+		t.Fatal("Trivy database must be disabled by default")
+	}
+	response := httptest.NewRecorder()
+	rt.privacyAPI(response, httptest.NewRequest(http.MethodGet, "/api/v1/server/privacy", nil))
+	if strings.Contains(response.Body.String(), trivyPrivacyService.Name) {
+		t.Fatalf("disabled Trivy database was disclosed: %s", response.Body.String())
+	}
+	rt.cfg.Data.Trivy.Enabled = true
+	response = httptest.NewRecorder()
+	rt.privacyAPI(response, httptest.NewRequest(http.MethodGet, "/api/v1/server/privacy", nil))
+	if response.Code != http.StatusOK || strings.Count(response.Body.String(), trivyPrivacyService.Name) != 1 || !strings.Contains(response.Body.String(), trivyPrivacyService.PolicyURL) {
+		t.Fatalf("enabled Trivy database disclosure = %d %s", response.Code, response.Body.String())
+	}
+	page := httptest.NewRecorder()
+	rt.servePrivacyPage(page, httptest.NewRequest(http.MethodGet, "/server/privacy", nil))
+	if page.Code != http.StatusOK || !strings.Contains(page.Body.String(), trivyPrivacyService.Name) {
+		t.Fatalf("privacy page omitted enabled Trivy database: %d %s", page.Code, page.Body.String())
 	}
 }
 

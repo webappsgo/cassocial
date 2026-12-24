@@ -120,17 +120,18 @@ func (rt *Router) servePrivacyPage(w http.ResponseWriter, r *http.Request) {
 }
 
 func (rt *Router) effectivePrivacyConfig() config.PrivacyConfig {
-	return withAutomaticPrivacyServices(rt.cfg.Server.Privacy)
+	return withAutomaticPrivacyServices(rt.cfg.Server.Privacy, rt.cfg.Data.Trivy.Enabled)
 }
 
-func withAutomaticPrivacyServices(privacy config.PrivacyConfig) config.PrivacyConfig {
-	services := make([]config.PrivacyServiceConfig, 0, len(privacy.ThirdParty.Services)+len(automaticPrivacyServices))
+func withAutomaticPrivacyServices(privacy config.PrivacyConfig, trivyEnabled bool) config.PrivacyConfig {
+	generated := enabledAutomaticPrivacyServices(trivyEnabled)
+	services := make([]config.PrivacyServiceConfig, 0, len(privacy.ThirdParty.Services)+len(generated))
 	for _, service := range privacy.ThirdParty.Services {
 		if !isAutomaticPrivacyService(service.Name) {
 			services = append(services, service)
 		}
 	}
-	privacy.ThirdParty.Services = append(services, automaticPrivacyServices...)
+	privacy.ThirdParty.Services = append(services, generated...)
 	return privacy
 }
 
@@ -151,7 +152,15 @@ func isAutomaticPrivacyService(name string) bool {
 			return true
 		}
 	}
-	return false
+	return name == trivyPrivacyService.Name
+}
+
+func enabledAutomaticPrivacyServices(trivyEnabled bool) []config.PrivacyServiceConfig {
+	services := append([]config.PrivacyServiceConfig(nil), automaticPrivacyServices...)
+	if trivyEnabled {
+		services = append(services, trivyPrivacyService)
+	}
+	return services
 }
 
 var automaticPrivacyServices = []config.PrivacyServiceConfig{{
@@ -170,6 +179,13 @@ var automaticPrivacyServices = []config.PrivacyServiceConfig{{
 	DataSent:  "The server's egress IP address and requested feed URL; visitor addresses are checked locally and are not sent to GitHub.",
 	PolicyURL: "https://docs.github.com/en/site-policy/privacy-policies/github-general-privacy-statement",
 }}
+
+var trivyPrivacyService = config.PrivacyServiceConfig{
+	Name:      "Aqua Trivy vulnerability database (GitHub Container Registry)",
+	Purpose:   "Enrich security checks with container vulnerability data; failures retain the last-good database and only degrade Trivy health.",
+	DataSent:  "The server's egress IP address and requested OCI registry manifest and layer; no user or visitor data.",
+	PolicyURL: "https://docs.github.com/en/site-policy/privacy-policies/github-general-privacy-statement",
+}
 
 func (rt *Router) serveTermsPage(w http.ResponseWriter, r *http.Request) {
 	if content := rt.operatorHTML(r, "terms"); content != "" {
