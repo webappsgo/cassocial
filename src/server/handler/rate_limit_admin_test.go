@@ -23,7 +23,7 @@ func TestServeAdminRateLimitRendersConfiguredRules(t *testing.T) {
 	if response.Code != http.StatusOK {
 		t.Fatalf("status = %d", response.Code)
 	}
-	for _, expected := range []string{"Rate Limiting", "global_burst", "strict_requests", "auth_failures_requests", "password_reset_requests", "registration_window_unit"} {
+	for _, expected := range []string{"Rate Limiting", "global_burst", "strict_requests", "auth_failures_requests", "auth_failures_prefix_requests", "auth_failures_global_requests", "file_upload_window_unit"} {
 		if !strings.Contains(response.Body.String(), expected) {
 			t.Errorf("page is missing %q", expected)
 		}
@@ -43,9 +43,8 @@ func TestSaveAdminRateLimitPersistsAllConfiguredRules(t *testing.T) {
 		"health_requests": {"121"}, "health_window": {"63"}, "health_window_unit": {"seconds"},
 		"strict_requests": {"12"}, "strict_window": {"20"}, "strict_window_unit": {"minutes"},
 		"auth_failures_requests": {"6"}, "auth_failures_window": {"20"}, "auth_failures_window_unit": {"minutes"},
-		"login_requests": {"6"}, "login_window": {"15"}, "login_window_unit": {"minutes"},
-		"password_reset_requests": {"4"}, "password_reset_window": {"1"}, "password_reset_window_unit": {"hours"},
-		"registration_requests": {"6"}, "registration_window": {"60"}, "registration_window_unit": {"minutes"},
+		"auth_failures_prefix_requests": {"21"}, "auth_failures_global_requests": {"1001"},
+		"file_upload_requests": {"10"}, "file_upload_window": {"60"}, "file_upload_window_unit": {"minutes"},
 	}
 	request := httptest.NewRequest(http.MethodPost, "/server/admin/security/ratelimit", strings.NewReader(form.Encode()))
 	request.Header.Set("Content-Type", "application/x-www-form-urlencoded")
@@ -55,7 +54,7 @@ func TestSaveAdminRateLimitPersistsAllConfiguredRules(t *testing.T) {
 		t.Fatalf("status = %d body=%s", response.Code, response.Body.String())
 	}
 	limits := router.cfg.RateLimit
-	if limits.GlobalBurst != 500 || limits.Read.Requests != 101 || limits.Read.Window != 61 || limits.Write.Requests != 11 || limits.Health.Window != 63 || limits.Strict.Requests != 12 || limits.Strict.Window != 1200 || limits.AuthFailures.Requests != 6 || limits.AuthFailures.Window != 1200 || limits.Auth.Login.Requests != 6 || limits.Auth.PasswordReset.Window != 3600 || limits.Auth.Registration.Requests != 6 {
+	if limits.GlobalBurst != 500 || limits.Read.Requests != 101 || limits.Read.Window != 61 || limits.Write.Requests != 11 || limits.Health.Window != 63 || limits.Strict.Requests != 12 || limits.Strict.Window != 1200 || limits.AuthFailures.Requests != 6 || limits.AuthFailures.Window != 1200 || limits.AuthFailures.PrefixRequests != 21 || limits.AuthFailures.GlobalRequests != 1001 || limits.FileUpload.Requests != 10 || limits.FileUpload.Window != 3600 {
 		t.Fatalf("saved rate limits = %#v", limits)
 	}
 	info, err := os.Stat(filepath.Join(router.cfg.ConfigDir, "server.yml"))
@@ -103,9 +102,8 @@ func TestSaveAdminRateLimitAppliesUpdatedRulesImmediately(t *testing.T) {
 		"health_requests": {"120"}, "health_window": {"60"}, "health_window_unit": {"seconds"},
 		"strict_requests": {"10"}, "strict_window": {"15"}, "strict_window_unit": {"minutes"},
 		"auth_failures_requests": {"5"}, "auth_failures_window": {"15"}, "auth_failures_window_unit": {"minutes"},
-		"login_requests": {"5"}, "login_window": {"15"}, "login_window_unit": {"minutes"},
-		"password_reset_requests": {"3"}, "password_reset_window": {"1"}, "password_reset_window_unit": {"hours"},
-		"registration_requests": {"5"}, "registration_window": {"1"}, "registration_window_unit": {"hours"},
+		"auth_failures_prefix_requests": {"20"}, "auth_failures_global_requests": {"1000"},
+		"file_upload_requests": {"10"}, "file_upload_window": {"1"}, "file_upload_window_unit": {"hours"},
 	}
 	request := httptest.NewRequest(http.MethodPost, "/server/admin/security/ratelimit", strings.NewReader(form.Encode()))
 	request.Header.Set("Content-Type", "application/x-www-form-urlencoded")
@@ -147,6 +145,13 @@ func TestRateLimitDurationConversion(t *testing.T) {
 func TestAdminRateLimitAPIReadsAndUpdatesValidatedSettings(t *testing.T) {
 	router := newTestRouter(t)
 	router.cfg.ConfigDir = t.TempDir()
+	router.cfg.RateLimit = config.RateLimitConfig{
+		Read: config.RateLimitRule{Requests: 120, Window: 60}, Write: config.RateLimitRule{Requests: 10, Window: 60},
+		Health: config.RateLimitRule{Requests: 120, Window: 60}, Strict: config.RateLimitRule{Requests: 10, Window: 900},
+		AuthFailures: config.RateLimitRule{Requests: 5, Window: 900, PrefixRequests: 20, GlobalRequests: 1000},
+		FileUpload:   config.RateLimitRule{Requests: 10, Window: 3600}, GlobalBurst: 240,
+		Auth: config.RateLimitAuthConfig{Login: config.RateLimitRule{Requests: 5, Window: 900}, PasswordReset: config.RateLimitRule{Requests: 3, Window: 3600}, Registration: config.RateLimitRule{Requests: 5, Window: 3600}},
+	}
 	admin := &store.ServerAdmin{ID: "rate-api-admin", Username: "rateapi", Email: "rateapi@cassocial.invalid", PasswordHash: "hash", IsPrimary: true}
 	if err := router.db.CreateServerAdmin(admin); err != nil {
 		t.Fatal(err)
@@ -169,16 +174,19 @@ func TestAdminRateLimitAPIReadsAndUpdatesValidatedSettings(t *testing.T) {
 	getRequest.Header.Set("Authorization", "Bearer "+token)
 	getResponse := httptest.NewRecorder()
 	router.Handler().ServeHTTP(getResponse, getRequest)
-	if getResponse.Code != http.StatusOK || !strings.Contains(getResponse.Body.String(), `"global_burst"`) || strings.Contains(getResponse.Body.String(), `"enabled"`) {
+	if getResponse.Code != http.StatusOK || !strings.Contains(getResponse.Body.String(), `"limit"`) || !strings.Contains(getResponse.Body.String(), `"file_upload"`) {
 		t.Fatalf("GET rate-limit settings = %d %s", getResponse.Code, getResponse.Body.String())
 	}
 	updated := config.RateLimitConfig{
 		Read: config.RateLimitRule{Requests: 80, Window: 60}, Write: config.RateLimitRule{Requests: 20, Window: 60},
 		Health: config.RateLimitRule{Requests: 90, Window: 60}, Strict: config.RateLimitRule{Requests: 12, Window: 900},
-		AuthFailures: config.RateLimitRule{Requests: 6, Window: 900}, GlobalBurst: 300,
+		AuthFailures: config.RateLimitRule{Requests: 6, Window: 900, PrefixRequests: 20, GlobalRequests: 1000}, FileUpload: config.RateLimitRule{Requests: 10, Window: 3600}, GlobalBurst: 300,
 		Auth: config.RateLimitAuthConfig{Login: config.RateLimitRule{Requests: 8, Window: 900}, PasswordReset: config.RateLimitRule{Requests: 4, Window: 3600}, Registration: config.RateLimitRule{Requests: 7, Window: 3600}},
 	}
-	body, err := json.Marshal(updated)
+	body, err := json.Marshal(map[string]any{"limit": map[string]any{
+		"read": updated.Read, "write": updated.Write, "health": updated.Health, "strict": updated.Strict,
+		"auth_failures": updated.AuthFailures, "file_upload": updated.FileUpload, "global_burst": updated.GlobalBurst,
+	}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -187,7 +195,7 @@ func TestAdminRateLimitAPIReadsAndUpdatesValidatedSettings(t *testing.T) {
 	patchRequest.Header.Set("Authorization", "Bearer "+token)
 	patchResponse := httptest.NewRecorder()
 	router.Handler().ServeHTTP(patchResponse, patchRequest)
-	if patchResponse.Code != http.StatusOK || router.rateLimitConfig() != updated {
+	if patchResponse.Code != http.StatusOK || router.rateLimitConfig().Read != updated.Read || router.rateLimitConfig().AuthFailures != updated.AuthFailures || router.rateLimitConfig().FileUpload != updated.FileUpload {
 		t.Fatalf("PATCH rate-limit settings = %d %s; config=%+v", patchResponse.Code, patchResponse.Body.String(), router.rateLimitConfig())
 	}
 }

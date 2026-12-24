@@ -63,11 +63,37 @@ func TestStrictRateLimitUsesTokenOwnerIdentity(t *testing.T) {
 	}}, limiters: make(map[string]*server.RateLimiter)}
 	limits := router.rateLimitConfig()
 	path := "/api/v1/server/administration/security/tokens/123/rotate"
-	if allowed, _ := router.allowRequestWithConfigUntil(limits, "POST", path, "token:1", "owner:admin:one"); !allowed {
+	if allowed, _ := router.allowRequestWithConfigUntil(limits, "POST", path, "token:1", "192.0.2.10", "owner:admin:one"); !allowed {
 		t.Fatal("first owner token action was rejected")
 	}
-	if allowed, _ := router.allowRequestWithConfigUntil(limits, "POST", path, "token:2", "owner:admin:one"); allowed {
+	if allowed, _ := router.allowRequestWithConfigUntil(limits, "POST", path, "token:2", "192.0.2.11", "owner:admin:one"); allowed {
 		t.Fatal("second token for the same owner bypassed strict action limit")
+	}
+}
+
+func TestFileUploadRateLimitUsesPrincipalAndClientIP(t *testing.T) {
+	router := &Router{
+		cfg: &config.Config{RateLimit: config.RateLimitConfig{
+			GlobalBurst: 100,
+			FileUpload:  config.RateLimitRule{Requests: 1, Window: 3600},
+			Read:        config.RateLimitRule{Requests: 100, Window: 60},
+			Write:       config.RateLimitRule{Requests: 100, Window: 60},
+		}},
+		limiters: make(map[string]*server.RateLimiter),
+	}
+	limits := router.rateLimitConfig()
+	path := "/api/v1/server/uploads/upload"
+	if allowed, _ := router.allowRequestWithConfigUntil(limits, "POST", path, "token:1", "192.0.2.10", "owner:user:1"); !allowed {
+		t.Fatal("first principal upload was rejected")
+	}
+	if allowed, _ := router.allowRequestWithConfigUntil(limits, "POST", path, "token:1", "192.0.2.10", "owner:user:1"); allowed {
+		t.Fatal("same principal and client IP exceeded the upload limit")
+	}
+	if allowed, _ := router.allowRequestWithConfigUntil(limits, "POST", path, "token:1", "192.0.2.11", "owner:user:1"); !allowed {
+		t.Fatal("a different client IP shared the upload bucket")
+	}
+	if allowed, _ := router.allowRequestWithConfigUntil(limits, "POST", path, "token:2", "192.0.2.10", "owner:user:2"); !allowed {
+		t.Fatal("a different principal shared the upload bucket")
 	}
 }
 

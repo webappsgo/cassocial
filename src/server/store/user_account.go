@@ -1441,6 +1441,13 @@ func (db *DB) LookupAPIToken(tokenHash string) (*UserAPIToken, error) {
 	return &token, nil
 }
 
+// HasAPITokenPrefix reports whether a stored token uses the supplied public prefix.
+func (db *DB) HasAPITokenPrefix(prefix string) (bool, error) {
+	var exists bool
+	err := db.QueryRowR(`SELECT CASE WHEN EXISTS (SELECT 1 FROM tokens WHERE token_prefix = ?) THEN 1 ELSE 0 END`, prefix).Scan(&exists)
+	return exists, err
+}
+
 // MarkAPITokenUsed records the last successful use of a token.
 func (db *DB) MarkAPITokenUsed(id int64) error {
 	_, err := db.ExecR(`UPDATE tokens SET last_used_at = CURRENT_TIMESTAMP WHERE id = ?`, id)

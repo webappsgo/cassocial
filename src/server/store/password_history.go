@@ -67,7 +67,7 @@ func (db *DB) UpdateAccountPasswordWithHistory(accountKind, accountID, expectedH
 		if current.String != expectedHash {
 			return ErrPasswordHistoryConflict
 		}
-		query = fmt.Sprintf(`UPDATE %s SET %s = ?, password_changed_at = ?, updated_at = ? WHERE id = ? AND %s = ?`, accountTable, passwordColumn, passwordColumn)
+		query = fmt.Sprintf(`UPDATE %s SET %s = ?, password_changed_at = ?, updated_at = ?, failed_attempts = 0, locked_until = NULL WHERE id = ? AND %s = ?`, accountTable, passwordColumn, passwordColumn)
 		result, err := tx.Exec(db.Rebind(query), newHash, db.BindTime(changedAt), db.BindTime(changedAt), storedID, expectedHash)
 		if err != nil {
 			return err
@@ -77,6 +77,9 @@ func (db *DB) UpdateAccountPasswordWithHistory(accountKind, accountID, expectedH
 				return err
 			}
 			return ErrPasswordHistoryConflict
+		}
+		if _, err := tx.Exec(db.Rebind(fmt.Sprintf(`DELETE FROM %s WHERE account_kind = ? AND account_id = ?`, db.tableName("account_login_failures"))), accountKind, ownerID); err != nil {
+			return err
 		}
 		return db.storePasswordHistoryTx(tx, historyTable, accountKind, ownerID, current, historyCount, changedAt)
 	})
@@ -110,7 +113,7 @@ func (db *DB) UpdateAdminPasswordWithHistoryAndSessions(adminID, expectedHash, n
 		if current.String != expectedHash {
 			return ErrPasswordHistoryConflict
 		}
-		result, err := tx.Exec(db.Rebind(fmt.Sprintf(`UPDATE %s SET password_hash = ?, password_changed_at = ?, updated_at = ? WHERE id = ? AND password_hash = ?`, admins)), newHash, db.BindTime(changedAt), db.BindTime(changedAt), accountID, expectedHash)
+		result, err := tx.Exec(db.Rebind(fmt.Sprintf(`UPDATE %s SET password_hash = ?, password_changed_at = ?, updated_at = ?, failed_attempts = 0, locked_until = NULL WHERE id = ? AND password_hash = ?`, admins)), newHash, db.BindTime(changedAt), db.BindTime(changedAt), accountID, expectedHash)
 		if err != nil {
 			return err
 		}
@@ -121,6 +124,9 @@ func (db *DB) UpdateAdminPasswordWithHistoryAndSessions(adminID, expectedHash, n
 			return ErrPasswordHistoryConflict
 		}
 		if err := db.storePasswordHistoryTx(tx, history, "admin", ownerID, current, historyCount, changedAt); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(db.Rebind(fmt.Sprintf(`DELETE FROM %s WHERE account_kind = 'admin' AND account_id = ?`, db.tableName("account_login_failures"))), ownerID); err != nil {
 			return err
 		}
 		if keepSessionID != "" {
@@ -175,7 +181,7 @@ func (db *DB) UpdateUserPasswordFromReset(userID, token, expectedHash, newHash s
 			}
 			return ErrPasswordHistoryConflict
 		}
-		query = fmt.Sprintf(`UPDATE %s SET password_hash = ?, password_reset_token = NULL, password_reset_expires = NULL, password_changed_at = ?, updated_at = ? WHERE id = ? AND password_hash = ?`, users)
+		query = fmt.Sprintf(`UPDATE %s SET password_hash = ?, password_reset_token = NULL, password_reset_expires = NULL, password_changed_at = ?, updated_at = ?, failed_attempts = 0, locked_until = NULL WHERE id = ? AND password_hash = ?`, users)
 		result, err = tx.Exec(db.Rebind(query), newHash, db.BindTime(changedAt), db.BindTime(changedAt), accountID, expectedHash)
 		if err != nil {
 			return err
@@ -188,6 +194,9 @@ func (db *DB) UpdateUserPasswordFromReset(userID, token, expectedHash, newHash s
 		}
 		if _, err := tx.Exec(db.Rebind(fmt.Sprintf(`DELETE FROM %s WHERE user_id = ?`, db.tableName("user_sessions"))), accountID); err != nil {
 			return fmt.Errorf("invalidate user sessions after password reset: %w", err)
+		}
+		if _, err := tx.Exec(db.Rebind(fmt.Sprintf(`DELETE FROM %s WHERE account_kind = 'user' AND account_id = ?`, db.tableName("account_login_failures"))), ownerID); err != nil {
+			return fmt.Errorf("clear account lockout history after password reset: %w", err)
 		}
 		return db.storePasswordHistoryTx(tx, history, "user", ownerID, sql.NullString{String: expectedHash, Valid: expectedHash != ""}, historyCount, changedAt)
 	})

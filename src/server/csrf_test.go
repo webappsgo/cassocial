@@ -303,6 +303,31 @@ func TestCSRFTokenRotatesAfterAdminUserChange(t *testing.T) {
 	}
 }
 
+func TestCSRFTokenRotatesAfterAdminPathChange(t *testing.T) {
+	protection := newTestCSRFProtection(t)
+	protection.SetAdminPath("secure-center")
+	request := httptest.NewRequest(http.MethodPost, "https://cassocial.invalid/server/secure-center/security/password", nil)
+	request.AddCookie(&http.Cookie{Name: "admin_session", Value: "admin-session"})
+	oldToken := protection.tokenForRequest(request)
+	request.AddCookie(&http.Cookie{Name: "csrf_token", Value: oldToken})
+	request.Header.Set("Origin", "https://cassocial.invalid")
+	handler := protection.Middleware(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		http.Redirect(w, request, "/server/secure-center", http.StatusSeeOther)
+	}))
+	response := httptest.NewRecorder()
+	handler.ServeHTTP(response, request)
+
+	var newToken string
+	for _, cookie := range response.Result().Cookies() {
+		if cookie.Name == "csrf_token" {
+			newToken = cookie.Value
+		}
+	}
+	if newToken == "" || newToken == oldToken || !protection.validToken(newToken, "admin_session:admin-session") {
+		t.Fatalf("admin privilege-change response did not rotate CSRF token after admin path change: %q", newToken)
+	}
+}
+
 func TestCSRFTokenDoesNotRotateAfterFailedPrivilegeChange(t *testing.T) {
 	protection := newTestCSRFProtection(t)
 	request := httptest.NewRequest(http.MethodPost, "https://cassocial.invalid/users/security", nil)

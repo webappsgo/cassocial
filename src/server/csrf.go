@@ -269,7 +269,7 @@ func (p *csrfProtection) Middleware(next http.Handler) http.Handler {
 				r = r.WithContext(contextWithCSRFToken(r, token))
 			}
 		}
-		if isAuthTokenRotationRequest(r) || isPrivilegeChangeRequest(r, p.adminPath) {
+		if isAuthTokenRotationRequest(r) || isPrivilegeChangeRequest(r, p.currentAdminPath()) {
 			next.ServeHTTP(&csrfRotationWriter{ResponseWriter: w, protection: p, request: r}, r)
 			return
 		}
@@ -286,11 +286,11 @@ func contextWithCSRFToken(r *http.Request, token string) context.Context {
 }
 
 func (p *csrfProtection) requiresSession(path string) bool {
-	return pathWithin(path, "/users") || pathWithin(path, "/server/"+p.adminPath) || path == "/server/auth/logout"
+	return pathWithin(path, "/users") || pathWithin(path, "/server/"+p.currentAdminPath()) || path == "/server/auth/logout"
 }
 
 func (p *csrfProtection) isExempt(path string) bool {
-	if path == "/server/"+p.adminPath+"/setup" {
+	if path == "/server/"+p.currentAdminPath()+"/setup" {
 		return true
 	}
 	for _, pattern := range p.config.ExemptPaths {
@@ -305,6 +305,18 @@ func (p *csrfProtection) isExempt(path string) bool {
 		}
 	}
 	return false
+}
+
+func (p *csrfProtection) currentAdminPath() string {
+	p.mu.RLock()
+	defer p.mu.RUnlock()
+	return p.adminPath
+}
+
+func (p *csrfProtection) SetAdminPath(path string) {
+	p.mu.Lock()
+	p.adminPath = path
+	p.mu.Unlock()
 }
 
 func (p *csrfProtection) validateRequest(r *http.Request) error {

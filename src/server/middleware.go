@@ -7,9 +7,11 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
+	"github.com/webappsgo/cassocial/src/config"
 	"github.com/webappsgo/cassocial/src/server/store"
 )
 
@@ -42,20 +44,27 @@ func IsI2PRequest(ctx context.Context) bool {
 
 // Middleware provides authentication middleware functionality
 type Middleware struct {
-	auth                *Auth
-	sessions            *SessionManager
-	logger              *Logger
-	authFailureRecorder func(string)
-	adminMFARequired    func() bool
-	adminMFAMethods     func() []string
-	adminMFASettingsURL func(string) string
-	userMFARequired     func() bool
-	userMFAMethods      func() []string
+	auth                 *Auth
+	sessions             *SessionManager
+	logger               *Logger
+	authFailureRecorder  func(string)
+	tokenFailureRecorder func(string) (bool, time.Time)
+	adminMFARequired     func() bool
+	adminMFAMethods      func() []string
+	adminMFASettingsURL  func(string) string
+	userMFARequired      func() bool
+	userMFAMethods       func() []string
+	securityHeaderConfig func() config.WebConfig
 }
 
 // SetAuthFailureRecorder records invalid, expired, and revoked bearer-token attempts.
 func (m *Middleware) SetAuthFailureRecorder(record func(string)) {
 	m.authFailureRecorder = record
+}
+
+// SetTokenFailureRecorder supplies prefix and global failed-token budgets.
+func (m *Middleware) SetTokenFailureRecorder(record func(string) (bool, time.Time)) {
+	m.tokenFailureRecorder = record
 }
 
 // SetLogger supplies the application audit logger to auth middleware.
@@ -66,6 +75,13 @@ func (m *Middleware) SetLogger(logger *Logger) {
 // NewMiddleware creates a new Middleware instance
 func NewMiddleware(auth *Auth) *Middleware {
 	return &Middleware{auth: auth}
+}
+
+// SetSecurityHeaderConfig supplies live security-header settings.
+func (m *Middleware) SetSecurityHeaderConfig(configure func() config.WebConfig) {
+	if m != nil {
+		m.securityHeaderConfig = configure
+	}
 }
 
 // SetSessionManager supplies the persistent browser-session store before the
@@ -367,7 +383,9 @@ func (m *Middleware) RequirePasswordChangeAuth(next http.Handler) http.Handler {
 			var err error
 			claims, err = m.auth.ValidateToken(token)
 			if err != nil {
-				m.recordAuthFailure(r)
+				if m.recordTokenAuthFailure(w, r, token) {
+					return
+				}
 				m.unauthorizedResponse(w, "invalid or expired token")
 				return
 			}
@@ -483,7 +501,9 @@ func (m *Middleware) RequireAuth(next http.Handler) http.Handler {
 		// Validate a legacy login credential.
 		claims, err := m.auth.ValidateToken(token)
 		if err != nil {
-			m.recordAuthFailure(r)
+			if m.recordTokenAuthFailure(w, r, token) {
+				return
+			}
 			m.unauthorizedResponse(w, "invalid or expired token")
 			return
 		}
@@ -583,7 +603,9 @@ func (m *Middleware) RequireAdmin(next http.Handler) http.Handler {
 		}
 		claims, err := m.auth.ValidateToken(token)
 		if err != nil {
-			m.recordAuthFailure(r)
+			if m.recordTokenAuthFailure(w, r, token) {
+				return
+			}
 			m.unauthorizedResponse(w, "invalid or expired token")
 			return
 		}
@@ -731,7 +753,9 @@ func (m *Middleware) validateAPIToken(raw, ownerType string) (*JWTClaims, string
 }
 
 func (m *Middleware) apiTokenUnauthorizedResponse(w http.ResponseWriter, r *http.Request, token string, err error) {
-	m.recordAuthFailure(r)
+	if m.recordTokenAuthFailure(w, r, token) {
+		return
+	}
 	if errors.Is(err, store.ErrAPITokenRevoked) {
 		if m.logger != nil && strings.HasPrefix(r.UserAgent(), "cassocial-cli/") {
 			prefix := token
@@ -762,6 +786,26 @@ func (m *Middleware) recordAuthFailure(r *http.Request) {
 	if m.authFailureRecorder != nil {
 		m.authFailureRecorder(ClientIP(r))
 	}
+}
+
+func (m *Middleware) recordTokenAuthFailure(w http.ResponseWriter, r *http.Request, token string) bool {
+	m.recordAuthFailure(r)
+	if m.tokenFailureRecorder == nil {
+		return false
+	}
+	blocked, resetAt := m.tokenFailureRecorder(token)
+	if !blocked {
+		return false
+	}
+	seconds := int(time.Until(resetAt).Seconds()) + 1
+	if seconds < 1 {
+		seconds = 1
+	}
+	w.Header().Set("Retry-After", strconv.Itoa(seconds))
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusTooManyRequests)
+	_, _ = w.Write([]byte(`{"ok":false,"error":"RATE_LIMITED","message":"Too many requests"}`))
+	return true
 }
 
 func tokenScopeAllows(scope string, r *http.Request) bool {
@@ -858,15 +902,25 @@ func (m *Middleware) SecurityHeadersWithPolicy(next http.Handler, contentSecurit
 		w.Header().Set("X-Frame-Options", "DENY")
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		w.Header().Set("X-XSS-Protection", "1; mode=block")
-		w.Header().Set("Strict-Transport-Security", "max-age=31536000")
+		webConfig := config.WebConfig{CSP: config.WebCSPConfig{Enabled: true}, HSTS: config.WebHSTSConfig{Enabled: true, MaxAgeSeconds: 31536000}}
+		if m.securityHeaderConfig != nil {
+			webConfig = m.securityHeaderConfig()
+		}
+		if webConfig.HSTS.Enabled && webConfig.HSTS.MaxAgeSeconds > 0 {
+			w.Header().Set("Strict-Transport-Security", fmt.Sprintf("max-age=%d", webConfig.HSTS.MaxAgeSeconds))
+		}
 		w.Header().Set("Referrer-Policy", "strict-origin-when-cross-origin")
 		policy := "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https:; font-src 'self' data:;"
-		if contentSecurityPolicy != nil {
+		if !webConfig.CSP.Enabled {
+			policy = ""
+		} else if contentSecurityPolicy != nil {
 			if dynamicPolicy := contentSecurityPolicy(r); dynamicPolicy != "" {
 				policy = dynamicPolicy
 			}
 		}
-		w.Header().Set("Content-Security-Policy", policy)
+		if policy != "" {
+			w.Header().Set("Content-Security-Policy", policy)
+		}
 
 		next.ServeHTTP(w, r)
 	})

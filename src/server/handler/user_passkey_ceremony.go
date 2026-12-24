@@ -695,6 +695,10 @@ func (rt *Router) finishUserPasskeyLogin(w http.ResponseWriter, r *http.Request)
 		respondError(w, http.StatusUnauthorized, "invalid passkey assertion")
 		return
 	}
+	if err := rt.authHandlers.auth.ResetAccountLoginLockout(user, isAdmin); err != nil {
+		respondError(w, http.StatusServiceUnavailable, "account security status is unavailable")
+		return
+	}
 	if !isJSONRequest(r) {
 		session, sessionErr := rt.authHandlers.createBrowserSessionWithAuthMethod(r, user.ID, user.Username, user.Role, isAdmin, "passkey")
 		if sessionErr != nil {

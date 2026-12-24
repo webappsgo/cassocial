@@ -57,7 +57,9 @@ type Router struct {
 	routeMatcherOnce        sync.Once
 	routeMatcher            *chi.Mux
 	configured              bool
+	registeredAdminPath     string
 	csrfMiddleware          func(http.Handler) http.Handler
+	setCSRFAdminPath        func(string)
 	rotateCSRFSecret        func() error
 	submissionReplay        *submissionReplayStore
 	publicContact           *PublicContact
@@ -579,7 +581,7 @@ func (rt *Router) registerRoute(declaration Route) {
 				}
 			}
 			if !server.IsAllowlisted(r.Context()) {
-				if allowed, resetAt := rt.allowRequestWithConfigUntil(rateLimits, method, path, rateIdentity, ownerIdentity); !allowed {
+				if allowed, resetAt := rt.allowRequestWithConfigUntil(rateLimits, method, path, rateIdentity, clientIP, ownerIdentity); !allowed {
 					_ = rt.applyAutomaticIPBlock(r, clientIP, "rate_limit")
 					writeRateLimitResponse(w, resetAt)
 					return
@@ -622,6 +624,11 @@ func (rt *Router) SetBackupAppVersion(version string) {
 // NewRouterWithSetupToken wires the first-run setup token into the API and
 // server-rendered setup flow.
 func NewRouterWithSetupToken(db *store.DB, authService *Auth, cfg *config.Config, lang string, setupToken *server.SetupTokenStore) *Router {
+	if authService != nil {
+		if err := cfg.Server.Security.AccountLockout.Normalize(); err == nil {
+			authService.ConfigureAccountLockout(cfg.Server.Security.AccountLockout)
+		}
+	}
 	if scheme, err := db.LatestLearnedOriginScheme(); err == nil {
 		config.SetRememberedProxyScheme(scheme)
 	} else if scheme, err := db.GetSetting("trusted_proxy_scheme"); err == nil {
@@ -665,6 +672,7 @@ func NewRouterWithSetupToken(db *store.DB, authService *Auth, cfg *config.Config
 	}
 	mux := chi.NewRouter()
 	middleware := server.NewMiddleware(authService)
+	middleware.SetSecurityHeaderConfig(func() config.WebConfig { return cfg.Web })
 	middleware.SetAdminMFAPolicy(
 		func() bool { return cfg.Server.Security.MFA.Enabled },
 		func() []string {
@@ -748,6 +756,7 @@ func NewRouterWithSetupToken(db *store.DB, authService *Auth, cfg *config.Config
 		healthStats:          healthStats,
 		limiters:             make(map[string]*server.RateLimiter),
 		csrfMiddleware:       csrf.Middleware,
+		setCSRFAdminPath:     csrf.SetAdminPath,
 		rotateCSRFSecret:     csrf.RotateSecret,
 		submissionReplay:     newSubmissionReplayStore(),
 		tokenReveals:         make(map[string]userTokenReveal),
@@ -778,6 +787,7 @@ func NewRouterWithSetupToken(db *store.DB, authService *Auth, cfg *config.Config
 	rt.authHandlers.samlHostAllowed = func(r *http.Request) bool { return samlRequestHostAllowed(r, rt.authHandlers.siteURL) }
 	rt.authHandlers.logger = logger
 	rt.authHandlers.recordFailedLogin = rt.recordFailedLogin
+	rt.authHandlers.isIPAllowlisted = rt.isIPAllowlisted
 	if !cfg.SecretsUnreadable {
 		if rt.authHandlers.ConfigureSAML(cfg.Server.Auth.SAML) {
 			if err := cfg.SaveAccountsArea(); err != nil {
@@ -787,11 +797,16 @@ func NewRouterWithSetupToken(db *store.DB, authService *Auth, cfg *config.Config
 		}
 	}
 	middleware.SetAuthFailureRecorder(rt.recordAuthFailure)
+	middleware.SetTokenFailureRecorder(rt.recordTokenAuthFailure)
 	rt.allowlist = server.NewAllowlistLookup()
 	if err := rt.loadAllowlist(); err != nil {
 		panic("initialize IP allowlist: " + err.Error())
 	}
-	rt.SetIPBlockManager(server.NewIPBlockManager(db))
+	ipBlockManager := server.NewIPBlockManager(db)
+	firstBlockDuration, _ := time.ParseDuration(cfg.Server.Security.IPBlock.FirstDuration)
+	maximumBlockDuration, _ := time.ParseDuration(cfg.Server.Security.IPBlock.MaxDuration)
+	ipBlockManager.Configure(cfg.Server.Security.IPBlock.Enabled, cfg.Server.Security.IPBlock.Escalation, firstBlockDuration, maximumBlockDuration)
+	rt.SetIPBlockManager(ipBlockManager)
 	rt.authHandlers.adminBase = "/server/" + routeSegment(cfg.Server.AdminPath, "administration")
 	if err := rt.blocklists.LoadExisting(); err != nil {
 		log.Printf("Warning: could not load stored blocklists: %v", err)
@@ -979,6 +994,8 @@ func (rt *Router) SetupRoutes() http.Handler {
 			rt.contentSecurityPolicy,
 		))))))
 	}
+	rt.registeredAdminPath = routeSegment(rt.cfg.Server.AdminPath, "administration")
+	rt.mux.Use(rt.adminPathRewriteMiddleware)
 	if rt.cfg.Server.Debug {
 		rt.mux.Use(rt.debugAuthMiddleware)
 	}
@@ -1613,12 +1630,16 @@ func (rt *Router) SetupRoutes() http.Handler {
 		rt.h("PUT "+prefix+"/security/policy", rt.middleware.RequireAdmin(http.HandlerFunc(rt.updateAdminSecurityPolicyAPI)))
 		rt.h("DELETE "+prefix+"/security/policy", rt.middleware.RequireAdmin(http.HandlerFunc(rt.resetAdminSecurityPolicyAPI)))
 		rt.h("GET "+prefix+"/security/blocked-ips", rt.middleware.RequireAdmin(http.HandlerFunc(rt.listBlockedIPs)))
+		rt.h("GET "+prefix+"/security/locked-accounts", rt.middleware.RequireAdmin(http.HandlerFunc(rt.listLockedAccounts)))
+		rt.h("DELETE "+prefix+"/security/locked-accounts/{kind}/{id}", rt.middleware.RequireAdmin(http.HandlerFunc(rt.unlockAccount)))
 		rt.h("POST "+prefix+"/security/blocked-ips", rt.middleware.RequireAdmin(http.HandlerFunc(rt.createBlockedIP)))
 		rt.h("DELETE "+prefix+"/security/blocked-ips/expired", rt.middleware.RequireAdmin(http.HandlerFunc(rt.purgeExpiredIPBlocks)))
 		rt.h("GET "+prefix+"/security/blocked-ips/{ip}", rt.middleware.RequireAdmin(http.HandlerFunc(rt.getBlockedIP)))
 		rt.h("DELETE "+prefix+"/security/blocked-ips/{ip}", rt.middleware.RequireAdmin(http.HandlerFunc(rt.deleteBlockedIP)))
 		rt.h("GET "+prefix+"/security/ratelimit", rt.middleware.RequireAdmin(http.HandlerFunc(rt.getAdminRateLimitAPI)))
 		rt.h("PATCH "+prefix+"/security/ratelimit", rt.middleware.RequireAdmin(http.HandlerFunc(rt.patchAdminRateLimitAPI)))
+		rt.h("GET "+prefix+"/security/settings", rt.middleware.RequireAdmin(http.HandlerFunc(rt.getAdminSecuritySettingsAPI)))
+		rt.h("PATCH "+prefix+"/security/settings", rt.middleware.RequireAdmin(http.HandlerFunc(rt.patchAdminSecuritySettingsAPI)))
 		rt.h("GET "+prefix+"/security/tokens", rt.middleware.RequireAdmin(http.HandlerFunc(rt.listAdminTokensAPI)))
 		rt.h("DELETE "+prefix+"/security/tokens/{id}", rt.middleware.RequireAdmin(http.HandlerFunc(rt.revokeAdminTokenAPI)))
 		rt.h("POST "+prefix+"/security/tokens/{id}/rotate", rt.middleware.RequireAdmin(http.HandlerFunc(rt.rotateAdminTokenAPI)))
@@ -1727,6 +1748,8 @@ func (rt *Router) SetupRoutes() http.Handler {
 	rt.h("POST "+adminWeb+"/security/allowlist", rt.middleware.RequireAdminSession(http.HandlerFunc(rt.addAdminIPAllowlist)))
 	rt.h("POST "+adminWeb+"/security/allowlist/{id}/delete", rt.middleware.RequireAdminSession(http.HandlerFunc(rt.deleteAdminIPAllowlist)))
 	rt.h("GET "+adminWeb+"/security/blocked-ips", rt.middleware.RequireAdminSession(http.HandlerFunc(rt.serveAdminIPBlocks)))
+	rt.h("GET "+adminWeb+"/security/locked-accounts", rt.middleware.RequireAdminSession(http.HandlerFunc(rt.serveAdminLockedAccounts)))
+	rt.h("POST "+adminWeb+"/security/locked-accounts/{kind}/{id}/unlock", rt.middleware.RequireAdminSession(http.HandlerFunc(rt.unlockAdminAccount)))
 	rt.h("GET "+adminWeb+"/security/blocked-ips/export", rt.middleware.RequireAdminSession(http.HandlerFunc(rt.exportAdminIPBlocks)))
 	rt.h("GET "+adminWeb+"/security/blocked-ips/{ip}", rt.middleware.RequireAdminSession(http.HandlerFunc(rt.serveAdminIPBlocks)))
 	rt.h("POST "+adminWeb+"/security/blocked-ips", rt.middleware.RequireAdminSession(http.HandlerFunc(rt.addAdminIPBlock)))
@@ -1736,6 +1759,8 @@ func (rt *Router) SetupRoutes() http.Handler {
 	rt.h("POST "+adminWeb+"/security/blocked-ips/{ip}/unblock", rt.middleware.RequireAdminSession(http.HandlerFunc(rt.unblockAdminIP)))
 	rt.h("GET "+adminWeb+"/security/ratelimit", rt.middleware.RequireAdminSession(http.HandlerFunc(rt.serveAdminRateLimit)))
 	rt.h("POST "+adminWeb+"/security/ratelimit", rt.middleware.RequireAdminSession(http.HandlerFunc(rt.saveAdminRateLimit)))
+	rt.h("GET "+adminWeb+"/security/settings", rt.middleware.RequireAdminSession(http.HandlerFunc(rt.serveAdminSecuritySettings)))
+	rt.h("POST "+adminWeb+"/security/settings", rt.middleware.RequireAdminSession(http.HandlerFunc(rt.saveAdminSecuritySettings)))
 	authAdminWeb := adminWeb + "/security/auth"
 	rt.h("GET "+authAdminWeb, rt.middleware.RequireAdminSession(http.HandlerFunc(rt.serveAdminAuthProviders)))
 	rt.h("GET "+authAdminWeb+"/{family}", rt.middleware.RequireAdminSession(http.HandlerFunc(rt.serveAdminAuthProviders)))
@@ -2210,6 +2235,48 @@ func routeSegment(value, fallback string) string {
 // Handler returns the configured http.Handler (calls SetupRoutes).
 func (rt *Router) Handler() http.Handler {
 	return rt.SetupRoutes()
+}
+
+func (rt *Router) adminPathRewriteMiddleware(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		path, allowed := rt.resolveAdminRoutePath(r.URL.Path)
+		if !allowed {
+			rt.renderHTTPError(w, r, http.StatusNotFound)
+			return
+		}
+		if path == r.URL.Path {
+			next.ServeHTTP(w, r)
+			return
+		}
+		cloned := r.Clone(r.Context())
+		cloned.URL = new(url.URL)
+		*cloned.URL = *r.URL
+		cloned.URL.Path = path
+		cloned.URL.RawPath = ""
+		next.ServeHTTP(w, cloned)
+	})
+}
+
+func (rt *Router) resolveAdminRoutePath(path string) (string, bool) {
+	active := routeSegment(rt.cfg.Server.AdminPath, "administration")
+	registered := rt.registeredAdminPath
+	if active == registered {
+		return path, true
+	}
+	apiVersion := routeSegment(rt.cfg.Server.APIVersion, "v1")
+	oldPrefixes := []string{"/server/" + registered, "/api/" + apiVersion + "/server/" + registered}
+	newPrefixes := []string{"/server/" + active, "/api/" + apiVersion + "/server/" + active}
+	for _, prefix := range oldPrefixes {
+		if path == prefix || strings.HasPrefix(path, prefix+"/") {
+			return "", false
+		}
+	}
+	for index, prefix := range newPrefixes {
+		if path == prefix || strings.HasPrefix(path, prefix+"/") {
+			return oldPrefixes[index] + strings.TrimPrefix(path, prefix), true
+		}
+	}
+	return path, true
 }
 
 // ServeHTTP implements http.Handler.

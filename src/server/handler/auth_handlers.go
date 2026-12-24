@@ -8,6 +8,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -34,6 +35,7 @@ type AuthHandlers struct {
 	partialSessionTTL   time.Duration
 	logger              *server.Logger
 	recordFailedLogin   func(*http.Request, string)
+	isIPAllowlisted     func(string) bool
 	templateData        func(*http.Request) BaseTemplateData
 	publicURL           func(*http.Request, string) string
 	customEmailTemplate func(string) (string, error)
@@ -270,12 +272,21 @@ func (h *AuthHandlers) Login(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Verify the account without creating a JWT for this transport.
-	user, isAdmin, err := h.auth.AuthenticatePassword(req.Username, req.Password)
+	allowlisted := h.isIPAllowlisted != nil && h.isIPAllowlisted(server.ClientIP(r))
+	user, isAdmin, err := h.auth.AuthenticatePasswordWithLockoutBypass(req.Username, req.Password, allowlisted)
 	if err != nil {
-		if err == server.ErrInvalidCredentials && h.recordFailedLogin != nil {
+		var lockedErr *server.AccountLockedError
+		if (err == server.ErrInvalidCredentials || errors.As(err, &lockedErr)) && h.recordFailedLogin != nil && !allowlisted {
 			h.recordFailedLogin(r, req.Username)
 		}
 		if !isJSONRequest(r) {
+			if message, retryAfter, locked := h.accountLockoutMessage(r, err); locked {
+				if retryAfter > 0 {
+					w.Header().Set("Retry-After", strconv.FormatInt(int64(retryAfter.Seconds()), 10))
+				}
+				h.renderAuthFormError(w, r, "login", http.StatusTooManyRequests, message)
+				return
+			}
 			if err == server.Err2FARequired && user != nil {
 				partialToken, tokenErr := h.newPartialLoginToken(user, isAdmin)
 				if tokenErr != nil {
@@ -293,14 +304,20 @@ func (h *AuthHandlers) Login(w http.ResponseWriter, r *http.Request) {
 			h.renderAuthFormError(w, r, "login", status, "Invalid username or password")
 			return
 		}
-		switch err {
-		case server.ErrInvalidCredentials:
+		switch {
+		case errors.Is(err, server.ErrAccountLocked):
+			message, retryAfter, _ := h.accountLockoutMessage(r, err)
+			if retryAfter > 0 {
+				w.Header().Set("Retry-After", strconv.FormatInt(int64(retryAfter.Seconds()), 10))
+			}
+			respondAPIError(w, http.StatusTooManyRequests, "ACCOUNT_LOCKED", message)
+		case err == server.ErrInvalidCredentials:
 			respondAPIError(w, http.StatusUnauthorized, "INVALID_CREDENTIALS", "Invalid username or password")
-		case server.ErrUserNotActive:
+		case err == server.ErrUserNotActive:
 			respondError(w, http.StatusForbidden, "user account is not active")
-		case server.ErrEmailNotVerified:
+		case err == server.ErrEmailNotVerified:
 			respondError(w, http.StatusForbidden, "email not verified")
-		case server.Err2FARequired:
+		case err == server.Err2FARequired:
 			partialToken, tokenErr := h.newPartialLoginToken(user, isAdmin)
 			if tokenErr != nil {
 				respondError(w, http.StatusInternalServerError, "login failed")
@@ -315,6 +332,10 @@ func (h *AuthHandlers) Login(w http.ResponseWriter, r *http.Request) {
 	mustChangePassword, err := h.mustChangePassword(user)
 	if err != nil {
 		respondError(w, http.StatusServiceUnavailable, "password status is unavailable")
+		return
+	}
+	if err := h.auth.ResetAccountLoginLockout(user, isAdmin); err != nil {
+		respondError(w, http.StatusServiceUnavailable, "account security status is unavailable")
 		return
 	}
 	if !isJSONRequest(r) {
@@ -440,8 +461,20 @@ func (h *AuthHandlers) LoginWith2FA(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Verify 2FA and login
-	user, isAdmin, err := h.auth.Verify2FAForAccount(partialSession.UserType, partialSession.UserID, req.Code)
+	allowlisted := h.isIPAllowlisted != nil && h.isIPAllowlisted(server.ClientIP(r))
+	user, isAdmin, err := h.auth.Verify2FAForAccountWithLockoutBypass(partialSession.UserType, partialSession.UserID, req.Code, allowlisted)
 	if err != nil {
+		if message, retryAfter, locked := h.accountLockoutMessage(r, err); locked {
+			if retryAfter > 0 {
+				w.Header().Set("Retry-After", strconv.FormatInt(int64(retryAfter.Seconds()), 10))
+			}
+			if !isJSONRequest(r) {
+				h.renderAuth2FAFormStatus(w, r, req.PartialToken, http.StatusTooManyRequests, message)
+				return
+			}
+			respondAPIError(w, http.StatusTooManyRequests, "ACCOUNT_LOCKED", message)
+			return
+		}
 		if !isJSONRequest(r) {
 			h.renderAuth2FAForm(w, r, req.PartialToken, "Invalid authentication code")
 			return
@@ -485,6 +518,10 @@ func (h *AuthHandlers) LoginWith2FA(w http.ResponseWriter, r *http.Request) {
 	mustChangePassword, err := h.mustChangePassword(user)
 	if err != nil {
 		respondError(w, http.StatusServiceUnavailable, "password status is unavailable")
+		return
+	}
+	if err := h.auth.ResetAccountLoginLockout(user, isAdmin); err != nil {
+		respondError(w, http.StatusServiceUnavailable, "account security status is unavailable")
 		return
 	}
 	if !isJSONRequest(r) {
@@ -666,6 +703,10 @@ func (h *AuthHandlers) TwoFactorPage(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *AuthHandlers) renderAuth2FAForm(w http.ResponseWriter, r *http.Request, partialToken string, message ...string) {
+	h.renderAuth2FAFormStatus(w, r, partialToken, http.StatusOK, message...)
+}
+
+func (h *AuthHandlers) renderAuth2FAFormStatus(w http.ResponseWriter, r *http.Request, partialToken string, status int, message ...string) {
 	w.Header().Set("Cache-Control", "no-store")
 	base := BaseTemplateData{SiteName: "Cassocial", AppVersion: appVersionString, CurrentYear: time.Now().Year(),
 		MetaTitle: "Two-Factor Authentication", TwoFactorRequired: true, TwoFactorPartialToken: partialToken,
@@ -677,7 +718,7 @@ func (h *AuthHandlers) renderAuth2FAForm(w http.ResponseWriter, r *http.Request,
 	if name, err := h.db.GetSetting("site_name"); err == nil && name != "" {
 		base.SiteName = name
 	}
-	renderTemplate(w, "login", base)
+	renderTemplateStatus(w, "login", base, status)
 }
 
 func (h *AuthHandlers) setPartialSessionCookie(w http.ResponseWriter, r *http.Request, token string, ttl time.Duration) {
@@ -866,6 +907,22 @@ func (h *AuthHandlers) authBase() string {
 }
 
 func (h *AuthHandlers) userBase() string { return "/users" }
+
+func (h *AuthHandlers) accountLockoutMessage(r *http.Request, err error) (string, time.Duration, bool) {
+	var lockedErr *server.AccountLockedError
+	if !errors.As(err, &lockedErr) {
+		return "", 0, false
+	}
+	if lockedErr.Permanent || lockedErr.LockedUntil == nil {
+		return h.translateAuthText(r, "auth.account_locked_permanent", "This account is locked. Reset the password or contact an administrator."), 0, true
+	}
+	remaining := time.Until(*lockedErr.LockedUntil).Round(time.Second)
+	if remaining < time.Second {
+		remaining = time.Second
+	}
+	message := fmt.Sprintf(h.translateAuthText(r, "auth.account_locked_retry", "Too many attempts, try again in %s"), remaining)
+	return message, remaining, true
+}
 
 func (h *AuthHandlers) renderAuthFormError(w http.ResponseWriter, r *http.Request, page string, status int, message string) {
 	siteName := "Cassocial"

@@ -19,7 +19,7 @@ func (rt *Router) rateLimitIdentity(r *http.Request, clientIP, method, path stri
 		return identity, identity
 	}
 	strictIdentity := clientIP
-	if isStrictRateLimitRequest(method, path) && rt.middleware != nil && rt.db != nil {
+	if (isStrictRateLimitRequest(method, path) || isFileUploadRequest(path)) && rt.middleware != nil && rt.db != nil {
 		strictIdentity = rt.strictOwnerIdentity(r, clientIP)
 	}
 	parts := strings.Fields(r.Header.Get("Authorization"))
@@ -76,13 +76,13 @@ func (rt *Router) allowRequest(method, path, clientIP string) bool {
 }
 
 func (rt *Router) allowRequestWithConfig(limits config.RateLimitConfig, method, path, clientIP string) bool {
-	allowed, _ := rt.allowRequestWithConfigUntil(limits, method, path, clientIP, clientIP)
+	allowed, _ := rt.allowRequestWithConfigUntil(limits, method, path, clientIP, clientIP, clientIP)
 	return allowed
 }
 
-func (rt *Router) allowRequestWithConfigUntil(limits config.RateLimitConfig, method, path, clientIP, ownerIdentity string) (bool, time.Time) {
+func (rt *Router) allowRequestWithConfigUntil(limits config.RateLimitConfig, method, path, rateIdentity, clientIP, ownerIdentity string) (bool, time.Time) {
 	if limits.GlobalBurst > 0 {
-		allowed, resetAt := rt.allowRate("global", clientIP, limits.GlobalBurst, time.Minute)
+		allowed, resetAt := rt.allowRate("global", rateIdentity, limits.GlobalBurst, time.Minute)
 		if !allowed {
 			return false, resetAt
 		}
@@ -103,20 +103,32 @@ func (rt *Router) allowRequestWithConfigUntil(limits config.RateLimitConfig, met
 		rule = limits.Health
 		group = "health"
 	}
+	if isFileUploadRequest(path) {
+		rule = limits.FileUpload
+		group = "file_upload"
+	}
 	if authRule := authRateLimitRule(path, limits.Auth); authRule != nil {
 		rule = *authRule
 		group := "auth:" + path
-		allowed, resetAt := rt.allowRate(group, clientIP, rule.Requests, time.Duration(rule.Window)*time.Second)
+		allowed, resetAt := rt.allowRate(group, rateIdentity, rule.Requests, time.Duration(rule.Window)*time.Second)
 		if !allowed {
 			return false, resetAt
 		}
 		return true, time.Time{}
 	}
-	allowed, resetAt := rt.allowRate(group, clientIP, rule.Requests, time.Duration(rule.Window)*time.Second)
+	identity := rateIdentity
+	if group == "file_upload" {
+		identity = ownerIdentity + "\x00" + clientIP
+	}
+	allowed, resetAt := rt.allowRate(group, identity, rule.Requests, time.Duration(rule.Window)*time.Second)
 	if !allowed {
 		return false, resetAt
 	}
 	return true, time.Time{}
+}
+
+func isFileUploadRequest(path string) bool {
+	return strings.HasSuffix(strings.TrimRight(path, "/"), "/upload")
 }
 
 func writeRateLimitResponse(w http.ResponseWriter, resetAt time.Time) {
@@ -131,6 +143,28 @@ func writeRateLimitResponse(w http.ResponseWriter, resetAt time.Time) {
 func (rt *Router) recordAuthFailure(clientIP string) {
 	limits := rt.rateLimitConfig()
 	rt.allowRate("auth_failures", clientIP, limits.AuthFailures.Requests, time.Duration(limits.AuthFailures.Window)*time.Second)
+}
+
+func (rt *Router) recordTokenAuthFailure(token string) (bool, time.Time) {
+	limits := rt.rateLimitConfig().AuthFailures
+	window := time.Duration(limits.Window) * time.Second
+	globalAllowed, globalReset := rt.allowRate("auth_failures_global", "server", limits.GlobalRequests, window)
+	if len(token) != 36 || (token[:4] != "adm_" && token[:4] != "usr_") {
+		return !globalAllowed, globalReset
+	}
+	prefix := token[:8]
+	if rt.db == nil {
+		return !globalAllowed, globalReset
+	}
+	exists, err := rt.db.HasAPITokenPrefix(prefix)
+	if err != nil || !exists {
+		return !globalAllowed, globalReset
+	}
+	prefixAllowed, prefixReset := rt.allowRate("auth_failures_prefix", prefix, limits.PrefixRequests, window)
+	if !globalAllowed {
+		return true, globalReset
+	}
+	return !prefixAllowed, prefixReset
 }
 
 func isLoginSubmission(method, path string) bool {
@@ -218,6 +252,8 @@ func configuredRateLimit(group string, limits config.RateLimitConfig) (int, time
 		rule = limits.Strict
 	case "auth_failures":
 		rule = limits.AuthFailures
+	case "file_upload":
+		rule = limits.FileUpload
 	default:
 		if strings.HasPrefix(group, "auth:") {
 			authRule := authRateLimitRule(strings.TrimPrefix(group, "auth:"), limits.Auth)

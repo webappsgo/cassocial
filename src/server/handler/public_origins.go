@@ -79,7 +79,8 @@ func (rt *Router) corsMiddleware(next http.Handler) http.Handler {
 			respondError(w, http.StatusMethodNotAllowed, "Method not allowed")
 			return
 		}
-		if r.Method == http.MethodOptions && !rt.routePathExists(r.URL.Path) {
+		routePath, routeAllowed := rt.resolveAdminRoutePath(r.URL.Path)
+		if r.Method == http.MethodOptions && (!routeAllowed || !rt.routePathExists(routePath)) {
 			http.NotFound(w, r)
 			return
 		}

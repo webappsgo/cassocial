@@ -130,8 +130,10 @@
             <li><a href="{{.AdminBase}}/network/geoip" class="nav-link"{{if eq .ActiveNav "geoip"}} aria-current="page"{{end}}>{{t "admin.geoip.title"}}</a></li>
             <li><a href="{{.AdminBase}}/network/blocklists" class="nav-link"{{if eq .ActiveNav "blocklists"}} aria-current="page"{{end}}>{{t "admin.blocklists.title"}}</a></li>
             <li><a href="{{.AdminBase}}/security/allowlist" class="nav-link"{{if eq .ActiveNav "allowlist"}} aria-current="page"{{end}}>{{t "admin.allowlist.title"}}</a></li>
+            <li><a href="{{.AdminBase}}/security/locked-accounts" class="nav-link"{{if eq .ActiveNav "security/locked-accounts"}} aria-current="page"{{end}}>{{t "admin.locked_accounts.title"}}</a></li>
             <li><a href="{{.AdminBase}}/security/encryption" class="nav-link"{{if eq .ActiveNav "security/encryption"}} aria-current="page"{{end}}>{{t "admin.encryption.nav"}}</a></li>
             <li><a href="{{.AdminBase}}/security/ratelimit" class="nav-link"{{if eq .ActiveNav "security/ratelimit"}} aria-current="page"{{end}}>{{t "admin.rate_limit.nav"}}</a></li>
+            <li><a href="{{.AdminBase}}/security/settings" class="nav-link"{{if eq .ActiveNav "security/settings"}} aria-current="page"{{end}}>{{t "admin.security_settings.nav"}}</a></li>
             <li><a href="{{.AdminBase}}/security/tokens" class="nav-link"{{if eq .ActiveNav "security/tokens"}} aria-current="page"{{end}}>{{t "admin.tokens.nav"}}</a></li>
             <li><a href="{{.AdminBase}}/scheduler" class="nav-link"{{if eq .ActiveNav "scheduler"}} aria-current="page"{{end}}>{{t "admin.scheduler.title"}}</a></li>
             <li><a href="{{.AdminBase}}/logs" class="nav-link"{{if eq .ActiveNav "logs"}} aria-current="page"{{end}}>{{t "admin.logs.nav"}}</a></li>

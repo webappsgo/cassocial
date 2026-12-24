@@ -4,6 +4,7 @@ import (
 	"encoding/base32"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -28,6 +29,33 @@ func newTestAuth(t *testing.T) *Auth {
 	return auth
 }
 
+func TestAccountLockoutPolicyCanUpdateDuringLoginReads(t *testing.T) {
+	auth := NewAuth(nil, "test-jwt-secret-12345678")
+	policies := []config.AccountLockoutConfig{
+		{SoftLockAttempts: 5, SoftLockWindow: "15m", SoftLockDuration: "15m", HardLockAttempts: 10, HardLockWindow: "1h", HardLockDuration: "1h", PermanentLockAttempts: 15, PermanentLockWindow: "24h"},
+		{SoftLockAttempts: 6, SoftLockWindow: "20m", SoftLockDuration: "10m", HardLockAttempts: 12, HardLockWindow: "2h", HardLockDuration: "30m", PermanentLockAttempts: 18, PermanentLockWindow: "48h"},
+	}
+	var workers sync.WaitGroup
+	workers.Add(2)
+	go func() {
+		defer workers.Done()
+		for index := 0; index < 1000; index++ {
+			auth.ConfigureAccountLockout(policies[index%len(policies)])
+		}
+	}()
+	go func() {
+		defer workers.Done()
+		for index := 0; index < 1000; index++ {
+			policy := auth.accountLockoutPolicySnapshot()
+			if policy.SoftAttempts != 5 && policy.SoftAttempts != 6 {
+				t.Errorf("unexpected account lockout policy snapshot: %+v", policy)
+				return
+			}
+		}
+	}()
+	workers.Wait()
+}
+
 // registerTestUser is a helper that registers a user and fails on error.
 func registerTestUser(t *testing.T, a *Auth, username, email, password string) *model.User {
 	t.Helper()
@@ -42,6 +70,26 @@ func storeActiveTestTOTP(t *testing.T, a *Auth, userID, secret string) {
 	t.Helper()
 	if _, err := a.db.StoreTOTPSecret("user", userID, secret, "active", nil, a.encryptionKey, time.Now().UTC()); err != nil {
 		t.Fatalf("store active TOTP credential: %v", err)
+	}
+}
+
+func TestInvalidSecondFactorCountsTowardAccountLockout(t *testing.T) {
+	a := newTestAuth(t)
+	user := registerTestUser(t, a, "lockout-two-factor", "lockout-two-factor@example.invalid", "StrongPass123!")
+	storeActiveTestTOTP(t, a, user.ID, "JBSWY3DPEHPK3PXP")
+	if _, _, err := a.Verify2FAForAccount("user", user.ID, "000000"); err != ErrInvalidCredentials {
+		t.Fatalf("invalid second factor error = %v, want invalid credentials", err)
+	}
+	state, err := a.db.AccountLoginLockout("user", user.ID, a.accountLockoutPolicy.PermanentAttempts)
+	if err != nil || state.FailedAttempts != 1 {
+		t.Fatalf("lockout after invalid second factor = %#v, err=%v", state, err)
+	}
+	if _, _, err := a.Verify2FAForAccountWithLockoutBypass("user", user.ID, "000000", true); err != ErrInvalidCredentials {
+		t.Fatalf("allowlisted invalid second factor error = %v, want invalid credentials", err)
+	}
+	state, err = a.db.AccountLoginLockout("user", user.ID, a.accountLockoutPolicy.PermanentAttempts)
+	if err != nil || state.FailedAttempts != 1 {
+		t.Fatalf("allowlisted second factor changed lockout = %#v, err=%v", state, err)
 	}
 }
 

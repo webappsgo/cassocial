@@ -53,7 +53,7 @@ type Config struct {
 	Features  FeaturesConfig  `yaml:"features"`
 
 	// RateLimit controls per-IP request throttling
-	RateLimit RateLimitConfig `yaml:"rate_limit"`
+	RateLimit RateLimitConfig `yaml:"-"`
 
 	// Web is the frontend configuration (theme, CORS)
 	Web WebConfig `yaml:"web"`
@@ -89,11 +89,28 @@ func (cfg *Config) SetSharedSettingWriter(writer SharedSettingWriter) {
 
 // LimitConfig controls request-body size, concurrency, and HTTP timeouts.
 type LimitConfig struct {
-	MaxBodySize       string `yaml:"max_body_size"`
-	MaxActiveRequests *int   `yaml:"max_active_requests,omitempty"`
-	ReadTimeout       string `yaml:"read_timeout"`
-	WriteTimeout      string `yaml:"write_timeout"`
-	IdleTimeout       string `yaml:"idle_timeout"`
+	MaxBodySize       string        `yaml:"max_body_size"`
+	MaxActiveRequests *int          `yaml:"max_active_requests,omitempty"`
+	ReadTimeout       string        `yaml:"read_timeout"`
+	WriteTimeout      string        `yaml:"write_timeout"`
+	IdleTimeout       string        `yaml:"idle_timeout"`
+	Read              RateLimitRule `yaml:"read"`
+	Write             RateLimitRule `yaml:"write"`
+	Health            RateLimitRule `yaml:"health"`
+	Strict            RateLimitRule `yaml:"strict"`
+	AuthFailures      RateLimitRule `yaml:"auth_failures"`
+	FileUpload        RateLimitRule `yaml:"file_upload"`
+	GlobalBurst       int           `yaml:"global_burst"`
+}
+
+func (cfg LimitConfig) RateLimitSettings() RateLimitConfig {
+	return RateLimitConfig{Read: cfg.Read, Write: cfg.Write, Health: cfg.Health, Strict: cfg.Strict,
+		AuthFailures: cfg.AuthFailures, FileUpload: cfg.FileUpload, GlobalBurst: cfg.GlobalBurst}
+}
+
+func (cfg *LimitConfig) SetRateLimitSettings(settings RateLimitConfig) {
+	cfg.Read, cfg.Write, cfg.Health, cfg.Strict = settings.Read, settings.Write, settings.Health, settings.Strict
+	cfg.AuthFailures, cfg.FileUpload, cfg.GlobalBurst = settings.AuthFailures, settings.FileUpload, settings.GlobalBurst
 }
 
 // Clone returns an independent request-limit snapshot.
@@ -108,7 +125,7 @@ func (cfg LimitConfig) Clone() LimitConfig {
 
 func (cfg *LimitConfig) UnmarshalYAML(node *yaml.Node) error {
 	type limitAlias LimitConfig
-	var decoded limitAlias
+	decoded := limitAlias(*cfg)
 	copyNode := *node
 	copyNode.Content = make([]*yaml.Node, 0, len(node.Content))
 	var activeNode *yaml.Node
@@ -250,6 +267,8 @@ func (cfg *Config) UnmarshalYAML(node *yaml.Node) error {
 	}
 	var legacyDatabase *yaml.Node
 	var canonicalDatabase *yaml.Node
+	var legacyRateLimit *yaml.Node
+	var canonicalLimit *yaml.Node
 	root := node
 	if root.Kind == yaml.DocumentNode && len(root.Content) > 0 {
 		root = root.Content[0]
@@ -259,6 +278,12 @@ func (cfg *Config) UnmarshalYAML(node *yaml.Node) error {
 			key, value := root.Content[index], root.Content[index+1]
 			if key.Value == "database" {
 				legacyDatabase = value
+			}
+			if key.Value == "rate_limit" {
+				legacyRateLimit = value
+			}
+			if key.Value == "limit" {
+				canonicalLimit = value
 			}
 			if key.Value == "server" && value.Kind == yaml.MappingNode {
 				for serverIndex := 0; serverIndex+1 < len(value.Content); serverIndex += 2 {
@@ -280,6 +305,31 @@ func (cfg *Config) UnmarshalYAML(node *yaml.Node) error {
 	default:
 		decoded.Server.Database = decoded.Database
 	}
+	canonicalRateLimit := false
+	if canonicalLimit != nil && canonicalLimit.Kind == yaml.MappingNode {
+		for index := 0; index+1 < len(canonicalLimit.Content); index += 2 {
+			switch canonicalLimit.Content[index].Value {
+			case "read", "write", "health", "strict", "auth_failures", "file_upload", "global_burst":
+				canonicalRateLimit = true
+			}
+		}
+	}
+	if canonicalRateLimit {
+		canonical := cfg.RateLimit
+		if err := canonicalLimit.Decode(&canonical); err != nil {
+			return err
+		}
+		decoded.RateLimit = canonical
+		decoded.Limit.SetRateLimitSettings(canonical)
+	} else if legacyRateLimit != nil {
+		legacy := cfg.RateLimit
+		if err := legacyRateLimit.Decode(&legacy); err != nil {
+			return err
+		}
+		legacy.Auth = cfg.RateLimit.Auth
+		decoded.RateLimit = legacy
+		decoded.Limit.SetRateLimitSettings(legacy)
+	}
 	*cfg = Config(decoded)
 	return nil
 }
@@ -288,6 +338,7 @@ func (cfg Config) MarshalYAML() (any, error) {
 	type configAlias Config
 	encoded := configAlias(cfg)
 	encoded.Server.Database = cfg.Database
+	encoded.Limit.SetRateLimitSettings(cfg.RateLimit)
 	return encoded, nil
 }
 
@@ -1110,9 +1161,94 @@ type SecurityConfig struct {
 	EncryptionKeyVersion int                   `yaml:"encryption_key_version"`
 	Password             PasswordPolicyConfig  `yaml:"password"`
 	MFA                  MFAConfig             `yaml:"mfa"`
+	AccountLockout       AccountLockoutConfig  `yaml:"account_lockout"`
+	IPBlock              IPBlockConfig         `yaml:"ip_block"`
 	Reports              SecurityReportsConfig `yaml:"reports"`
 	Allowlist            []IPAllowlistEntry    `yaml:"allowlist"`
 	Blocklists           BlocklistConfig       `yaml:"blocklists"`
+}
+
+// IPBlockConfig controls automatic network blocking and escalation.
+type IPBlockConfig struct {
+	Enabled       bool   `yaml:"enabled"`
+	Escalation    bool   `yaml:"escalation"`
+	FirstDuration string `yaml:"first_duration"`
+	MaxDuration   string `yaml:"max_duration"`
+}
+
+func (settings *IPBlockConfig) Normalize() error {
+	if settings.FirstDuration == "" {
+		settings.FirstDuration = "1h"
+	}
+	if settings.MaxDuration == "" {
+		settings.MaxDuration = "168h"
+	}
+	first, firstErr := time.ParseDuration(settings.FirstDuration)
+	maximum, maximumErr := time.ParseDuration(settings.MaxDuration)
+	if firstErr != nil || first <= 0 {
+		return fmt.Errorf("security.ip_block.first_duration must be a positive duration")
+	}
+	if maximumErr != nil || maximum <= 0 || maximum < first {
+		return fmt.Errorf("security.ip_block.max_duration must be a positive duration at least as long as first_duration")
+	}
+	return nil
+}
+
+type AccountLockoutConfig struct {
+	SoftLockAttempts      int    `yaml:"soft_lock_attempts"`
+	SoftLockWindow        string `yaml:"soft_lock_window"`
+	SoftLockDuration      string `yaml:"soft_lock_duration"`
+	HardLockAttempts      int    `yaml:"hard_lock_attempts"`
+	HardLockWindow        string `yaml:"hard_lock_window"`
+	HardLockDuration      string `yaml:"hard_lock_duration"`
+	PermanentLockAttempts int    `yaml:"permanent_lock_attempts"`
+	PermanentLockWindow   string `yaml:"permanent_lock_window"`
+}
+
+func (settings *AccountLockoutConfig) Normalize() error {
+	defaults := AccountLockoutConfig{
+		SoftLockAttempts: 5, SoftLockWindow: "15m", SoftLockDuration: "15m",
+		HardLockAttempts: 10, HardLockWindow: "1h", HardLockDuration: "1h",
+		PermanentLockAttempts: 15, PermanentLockWindow: "24h",
+	}
+	if settings.SoftLockAttempts == 0 {
+		settings.SoftLockAttempts = defaults.SoftLockAttempts
+	}
+	if settings.SoftLockWindow == "" {
+		settings.SoftLockWindow = defaults.SoftLockWindow
+	}
+	if settings.SoftLockDuration == "" {
+		settings.SoftLockDuration = defaults.SoftLockDuration
+	}
+	if settings.HardLockAttempts == 0 {
+		settings.HardLockAttempts = defaults.HardLockAttempts
+	}
+	if settings.HardLockWindow == "" {
+		settings.HardLockWindow = defaults.HardLockWindow
+	}
+	if settings.HardLockDuration == "" {
+		settings.HardLockDuration = defaults.HardLockDuration
+	}
+	if settings.PermanentLockAttempts == 0 {
+		settings.PermanentLockAttempts = defaults.PermanentLockAttempts
+	}
+	if settings.PermanentLockWindow == "" {
+		settings.PermanentLockWindow = defaults.PermanentLockWindow
+	}
+	if settings.SoftLockAttempts < 1 || settings.HardLockAttempts <= settings.SoftLockAttempts || settings.PermanentLockAttempts <= settings.HardLockAttempts {
+		return fmt.Errorf("security.account_lockout attempt thresholds must be positive and strictly increasing")
+	}
+	for key, value := range map[string]string{
+		"soft_lock_window": settings.SoftLockWindow, "soft_lock_duration": settings.SoftLockDuration,
+		"hard_lock_window": settings.HardLockWindow, "hard_lock_duration": settings.HardLockDuration,
+		"permanent_lock_window": settings.PermanentLockWindow,
+	} {
+		duration, err := time.ParseDuration(value)
+		if err != nil || duration <= 0 {
+			return fmt.Errorf("security.account_lockout.%s must be a positive duration", key)
+		}
+	}
+	return nil
 }
 
 // MFAConfig defines the MFA methods allowed for account enrollment.
@@ -1523,6 +1659,7 @@ type RateLimitConfig struct {
 	Health       RateLimitRule `yaml:"health" json:"health"`
 	Strict       RateLimitRule `yaml:"strict" json:"strict"`
 	AuthFailures RateLimitRule `yaml:"auth_failures" json:"auth_failures"`
+	FileUpload   RateLimitRule `yaml:"file_upload" json:"file_upload"`
 	// GlobalBurst is the absolute per-client ceiling across all endpoint types (per minute).
 	GlobalBurst int                 `yaml:"global_burst" json:"global_burst"`
 	Auth        RateLimitAuthConfig `yaml:"auth" json:"auth"`
@@ -1530,23 +1667,28 @@ type RateLimitConfig struct {
 
 // RateLimitRule is a requests-per-window throttle.
 type RateLimitRule struct {
-	Requests int `yaml:"requests" json:"requests"`
+	Requests       int `yaml:"requests" json:"requests"`
+	PrefixRequests int `yaml:"prefix_requests,omitempty" json:"prefix_requests,omitempty"`
+	GlobalRequests int `yaml:"global_requests,omitempty" json:"global_requests,omitempty"`
 	// Window is measured in seconds.
 	Window int `yaml:"window" json:"window"`
 }
 
 func (limits RateLimitConfig) Validate() error {
 	if limits.GlobalBurst < 1 || limits.GlobalBurst > 1000000 {
-		return fmt.Errorf("rate_limit.global_burst must be between 1 and 1000000")
+		return fmt.Errorf("limit.global_burst must be between 1 and 1000000")
 	}
 	for name, rule := range map[string]RateLimitRule{
 		"read": limits.Read, "write": limits.Write, "health": limits.Health,
 		"strict": limits.Strict, "auth_failures": limits.AuthFailures,
-		"auth.login": limits.Auth.Login, "auth.password_reset": limits.Auth.PasswordReset, "auth.registration": limits.Auth.Registration,
+		"file_upload": limits.FileUpload,
 	} {
-		if rule.Requests < 1 || rule.Requests > 1000000 || rule.Window < 1 || rule.Window > 31536000 {
-			return fmt.Errorf("rate_limit.%s requests and window must be within supported positive limits", name)
+		if rule.Requests < 1 || rule.Requests > 1000000 || rule.Window < 1 || rule.Window > 86400 {
+			return fmt.Errorf("limit.%s requests and window must be within supported positive limits", name)
 		}
+	}
+	if limits.AuthFailures.PrefixRequests < 1 || limits.AuthFailures.PrefixRequests > 1000000 || limits.AuthFailures.GlobalRequests < 1 || limits.AuthFailures.GlobalRequests > 1000000 {
+		return fmt.Errorf("limit.auth_failures prefix_requests and global_requests must be between 1 and 1000000")
 	}
 	return nil
 }
@@ -1568,6 +1710,7 @@ type WebConfig struct {
 	Security      WebSecurityConfig  `yaml:"security"`
 	Reports       WebReportsConfig   `yaml:"reports"`
 	CSP           WebCSPConfig       `yaml:"csp"`
+	HSTS          WebHSTSConfig      `yaml:"hsts"`
 	Headers       WebHeadersConfig   `yaml:"headers"`
 	Announcements AnnouncementConfig `yaml:"announcements" json:"announcements"`
 }
@@ -1591,8 +1734,14 @@ type WebReportsConfig struct {
 }
 
 type WebCSPConfig struct {
+	Enabled           bool    `yaml:"enabled"`
 	ReportsEnabled    bool    `yaml:"reports_enabled"`
 	ReportsSampleRate float64 `yaml:"reports_sample_rate"`
+}
+
+type WebHSTSConfig struct {
+	Enabled       bool `yaml:"enabled"`
+	MaxAgeSeconds int  `yaml:"max_age_seconds"`
 }
 
 type WebHeadersConfig struct {
@@ -2603,7 +2752,7 @@ func LoadWithDirectories(configDir, dataDir, cacheDir, logDir, backupDir string)
 
 	// Validate configuration
 	if err := cfg.Validate(); err != nil {
-		log.Printf("WARN: configuration contains an invalid value; using runtime defaults")
+		log.Printf("WARN: configuration contains an invalid value (%v); using runtime defaults", err)
 		if resetErr := resetConfigDefaults(cfg); resetErr != nil {
 			return nil, fmt.Errorf("restore default configuration: %w", resetErr)
 		}
@@ -3784,6 +3933,12 @@ func (cfg *Config) Validate() error {
 	if err := cfg.Server.Security.MFA.Normalize(); err != nil {
 		return err
 	}
+	if err := cfg.Server.Security.AccountLockout.Normalize(); err != nil {
+		return err
+	}
+	if err := cfg.Server.Security.IPBlock.Normalize(); err != nil {
+		return err
+	}
 	if cfg.Server.Auth.Require2FA && !cfg.Server.Auth.Allow2FA {
 		return fmt.Errorf("user.auth.allow_2fa must be true when user.auth.require_2fa is enabled")
 	}
@@ -3825,6 +3980,9 @@ func (cfg *Config) Validate() error {
 	}
 	if cfg.Web.CSP.ReportsSampleRate < 0 || cfg.Web.CSP.ReportsSampleRate > 1 {
 		return fmt.Errorf("web.csp.reports_sample_rate must be between 0.0 and 1.0")
+	}
+	if cfg.Web.HSTS.MaxAgeSeconds < 0 {
+		return fmt.Errorf("web.hsts.max_age_seconds must be zero or greater")
 	}
 	if cfg.Web.Headers.NEL.SampleRate < 0 || cfg.Web.Headers.NEL.SampleRate > 1 {
 		return fmt.Errorf("web.headers.nel.sample_rate must be between 0.0 and 1.0")
@@ -4452,6 +4610,12 @@ func (cfg *Config) setDefaults() error {
 	cfg.Server.I2P = DefaultI2PConfig()
 	cfg.Server.I2P.Enabled = isApplicationContainer()
 	cfg.Server.Security.Blocklists = BlocklistConfig{Enabled: true, AutoUpdate: true, ExtraSources: []BlocklistSourceConfig{}, Action: "reject", LogBlocked: true}
+	cfg.Server.Security.IPBlock = IPBlockConfig{Enabled: true, Escalation: true, FirstDuration: "1h", MaxDuration: "168h"}
+	cfg.Server.Security.AccountLockout = AccountLockoutConfig{
+		SoftLockAttempts: 5, SoftLockWindow: "15m", SoftLockDuration: "15m",
+		HardLockAttempts: 10, HardLockWindow: "1h", HardLockDuration: "1h",
+		PermanentLockAttempts: 15, PermanentLockWindow: "24h",
+	}
 	if cfg.Server.Security.Password.MinLength == 0 {
 		cfg.Server.Security.Password.MinLength = 8
 	}
@@ -4577,18 +4741,23 @@ func (cfg *Config) setDefaults() error {
 	cfg.RateLimit.Health = RateLimitRule{Requests: 120, Window: 60}
 	cfg.RateLimit.Strict = RateLimitRule{Requests: 10, Window: 900}
 	cfg.RateLimit.AuthFailures = RateLimitRule{Requests: 5, Window: 900}
+	cfg.RateLimit.AuthFailures.PrefixRequests = 20
+	cfg.RateLimit.AuthFailures.GlobalRequests = 1000
+	cfg.RateLimit.FileUpload = RateLimitRule{Requests: 10, Window: 3600}
 	cfg.RateLimit.GlobalBurst = 240
 	cfg.RateLimit.Auth = RateLimitAuthConfig{
 		Login:         RateLimitRule{Requests: 5, Window: 900},
 		PasswordReset: RateLimitRule{Requests: 3, Window: 3600},
 		Registration:  RateLimitRule{Requests: 5, Window: 3600},
 	}
+	cfg.Limit.SetRateLimitSettings(cfg.RateLimit)
 
 	cfg.Web.UI.Theme = "dark"
 	cfg.Web.CORS = "*"
 	cfg.Web.Announcements.Enabled = true
 	cfg.Web.Reports = WebReportsConfig{RateLimitPerMinute: 60, RateLimitPerIPBurst: 10}
-	cfg.Web.CSP = WebCSPConfig{ReportsEnabled: true, ReportsSampleRate: 1}
+	cfg.Web.CSP = WebCSPConfig{Enabled: true, ReportsEnabled: true, ReportsSampleRate: 1}
+	cfg.Web.HSTS = WebHSTSConfig{Enabled: true, MaxAgeSeconds: 63072000}
 	cfg.Web.Headers.NEL.SampleRate = 1
 	cfg.Web.Security = WebSecurityConfig{
 		ReportURL:  "https://github.com/webappsgo/cassocial/security/advisories/new",

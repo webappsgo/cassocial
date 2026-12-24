@@ -1172,10 +1172,17 @@ func TestValidate_ValidConfig(t *testing.T) {
 	if cfg.Server.Security.Reports.RetentionDays != 365 {
 		t.Errorf("security report retention default = %d, want 365", cfg.Server.Security.Reports.RetentionDays)
 	}
+	if got := cfg.Server.Security.AccountLockout; got != (AccountLockoutConfig{
+		SoftLockAttempts: 5, SoftLockWindow: "15m", SoftLockDuration: "15m",
+		HardLockAttempts: 10, HardLockWindow: "1h", HardLockDuration: "1h",
+		PermanentLockAttempts: 15, PermanentLockWindow: "24h",
+	}) {
+		t.Errorf("account lockout defaults = %#v", got)
+	}
 	if cfg.Web.Reports != (WebReportsConfig{RateLimitPerMinute: 60, RateLimitPerIPBurst: 10}) {
 		t.Errorf("browser report defaults = %+v", cfg.Web.Reports)
 	}
-	if cfg.Web.CSP != (WebCSPConfig{ReportsEnabled: true, ReportsSampleRate: 1}) {
+	if cfg.Web.CSP != (WebCSPConfig{Enabled: true, ReportsEnabled: true, ReportsSampleRate: 1}) {
 		t.Errorf("CSP report defaults = %+v", cfg.Web.CSP)
 	}
 	if cfg.Web.Headers.NEL.SampleRate != 1 {
@@ -1183,6 +1190,55 @@ func TestValidate_ValidConfig(t *testing.T) {
 	}
 	if cfg.Server.Notifications.WebUI != (WebUINotificationsConfig{Position: "top-right", Duration: 3, WarningDuration: 5}) {
 		t.Errorf("WebUI notification defaults = %+v", cfg.Server.Notifications.WebUI)
+	}
+}
+
+func TestAccountLockoutConfigValidationAndPartialDefaults(t *testing.T) {
+	settings := AccountLockoutConfig{SoftLockAttempts: 4}
+	if err := settings.Normalize(); err != nil {
+		t.Fatalf("Normalize partial account lockout settings: %v", err)
+	}
+	if settings.SoftLockAttempts != 4 || settings.SoftLockWindow != "15m" || settings.HardLockAttempts != 10 || settings.PermanentLockAttempts != 15 {
+		t.Fatalf("partial account lockout settings = %#v", settings)
+	}
+	settings.HardLockAttempts = settings.SoftLockAttempts
+	if err := settings.Normalize(); err == nil {
+		t.Fatal("Normalize accepted non-increasing lockout thresholds")
+	}
+	settings.HardLockAttempts = 10
+	settings.PermanentLockWindow = "0s"
+	if err := settings.Normalize(); err == nil {
+		t.Fatal("Normalize accepted a non-positive lockout window")
+	}
+}
+
+func TestIPBlockConfigDefaultsValidationAndYAML(t *testing.T) {
+	cfg := &Config{ConfigDir: t.TempDir(), DataDir: t.TempDir()}
+	if err := cfg.setDefaults(); err != nil {
+		t.Fatal(err)
+	}
+	if got := cfg.Server.Security.IPBlock; got != (IPBlockConfig{Enabled: true, Escalation: true, FirstDuration: "1h", MaxDuration: "168h"}) {
+		t.Fatalf("IP block defaults = %+v", got)
+	}
+	if got := cfg.Web.HSTS; got != (WebHSTSConfig{Enabled: true, MaxAgeSeconds: 63072000}) {
+		t.Fatalf("HSTS defaults = %+v", got)
+	}
+	if !cfg.Web.CSP.Enabled {
+		t.Fatal("CSP must default to enabled")
+	}
+	data, err := cfg.MarshalCommented()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, expected := range []string{"ip_block:", "first_duration: 1h", "max_duration: 168h", "hsts:", "max_age_seconds: 63072000", "csp:", "enabled: true"} {
+		if !strings.Contains(string(data), expected) {
+			t.Errorf("configuration YAML missing %q", expected)
+		}
+	}
+
+	invalid := IPBlockConfig{Enabled: true, Escalation: true, FirstDuration: "2h", MaxDuration: "1h"}
+	if err := invalid.Normalize(); err == nil {
+		t.Fatal("maximum IP block duration below first duration was accepted")
 	}
 }
 
@@ -2808,6 +2864,66 @@ func TestCanonicalTorConfigWinsLegacyServerTorPath(t *testing.T) {
 	}
 	if !cfg.Tor.Enabled || !cfg.Tor.Expose || !cfg.Tor.UseNetwork {
 		t.Fatalf("canonical Tor settings were not retained: %+v", cfg.Tor)
+	}
+}
+
+func TestMoveLegacyRateLimitIntoCanonicalLimitPath(t *testing.T) {
+	input := []byte("limit:\n  max_body_size: 10M\n  read:\n    requests: 240\nrate_limit:\n  read:\n    requests: 120\n    window: 60\n  write:\n    requests: 10\n    window: 60\n  auth_failures:\n    requests: 5\n    window: 900\n    prefix_requests: 20\n    global_requests: 1000\n  file_upload:\n    requests: 10\n    window: 3600\n  global_burst: 240\n  auth:\n    login:\n      requests: 7\n")
+	migrated, changed, err := moveLegacyCanonicalPaths(input)
+	if err != nil {
+		t.Fatalf("migrate legacy rate limit: %v", err)
+	}
+	if !changed {
+		t.Fatal("legacy rate_limit section was not migrated")
+	}
+	var root map[string]any
+	if err := yaml.Unmarshal(migrated, &root); err != nil {
+		t.Fatal(err)
+	}
+	if _, exists := root["rate_limit"]; exists {
+		t.Fatal("legacy rate_limit path remains after migration")
+	}
+	limit := root["limit"].(map[string]any)
+	read := limit["read"].(map[string]any)
+	if read["requests"] != 240 || read["window"] != 60 {
+		t.Fatalf("canonical rate limit values = %#v", read)
+	}
+	if _, exists := limit["file_upload"]; !exists {
+		t.Fatal("file upload rate limit was not moved")
+	}
+	if _, exists := limit["auth"]; exists {
+		t.Fatal("legacy configurable auth-specific rate limit remained")
+	}
+}
+
+func TestConfigUsesCanonicalLimitAndKeepsPartialRateDefaults(t *testing.T) {
+	cfg := &Config{}
+	if err := cfg.setDefaults(); err != nil {
+		t.Fatal(err)
+	}
+	if err := yaml.Unmarshal([]byte("limit:\n  read:\n    requests: 240\n"), cfg); err != nil {
+		t.Fatal(err)
+	}
+	if cfg.RateLimit.Read.Requests != 240 || cfg.RateLimit.Read.Window != 60 || cfg.RateLimit.FileUpload.Requests != 10 || cfg.RateLimit.AuthFailures.PrefixRequests != 20 {
+		t.Fatalf("partially configured limit values = %+v", cfg.RateLimit)
+	}
+	data, err := cfg.MarshalCommented()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(data), "limit:\n") || !strings.Contains(string(data), "requests: 240") || strings.Contains(string(data), "rate_limit:\n") {
+		t.Fatalf("canonical limit YAML = %s", data)
+	}
+
+	legacy := &Config{}
+	if err := legacy.setDefaults(); err != nil {
+		t.Fatal(err)
+	}
+	if err := yaml.Unmarshal([]byte("rate_limit:\n  read:\n    requests: 180\n    window: 90\n"), legacy); err != nil {
+		t.Fatal(err)
+	}
+	if legacy.RateLimit.Read.Requests != 180 || legacy.RateLimit.Read.Window != 90 || legacy.RateLimit.FileUpload.Window != 3600 {
+		t.Fatalf("legacy rate_limit migration values = %+v", legacy.RateLimit)
 	}
 }
 

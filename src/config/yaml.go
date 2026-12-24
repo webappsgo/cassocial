@@ -23,6 +23,10 @@ func (cfg *Config) MarshalCommented() ([]byte, error) {
 	if cfg.Server.PortPair && cfg.Server.HTTPSPort > 0 {
 		portValue = fmt.Sprintf("%d,%d", cfg.Server.Port, cfg.Server.HTTPSPort)
 	}
+	limits := cfg.Limit.Clone()
+	limits.SetRateLimitSettings(cfg.RateLimit)
+	limitSettings := limitNode(limits)
+	limitSettings.Content = append(limitSettings.Content, rateLimitNode(cfg.RateLimit).Content...)
 	root := mapping(
 		field("server", "Server configuration",
 			mapping(
@@ -97,6 +101,22 @@ func (cfg *Config) MarshalCommented() ([]byte, error) {
 						field("mfa", "Administrator multi-factor authentication requirements", mapping(
 							field("enabled", "Require an enrolled MFA factor for administrator sessions and API tokens", cfg.Server.Security.MFA.Enabled),
 							field("methods", "Allowed administrator MFA enrollment methods", cfg.Server.Security.MFA.Methods),
+						)),
+						field("account_lockout", "Soft, hard, and permanent per-account login lockout thresholds", mapping(
+							field("soft_lock_attempts", "Failures before a temporary 15-minute lock", cfg.Server.Security.AccountLockout.SoftLockAttempts),
+							field("soft_lock_window", "Rolling window for the soft lock", cfg.Server.Security.AccountLockout.SoftLockWindow),
+							field("soft_lock_duration", "Soft lock duration", cfg.Server.Security.AccountLockout.SoftLockDuration),
+							field("hard_lock_attempts", "Failures before a temporary one-hour lock", cfg.Server.Security.AccountLockout.HardLockAttempts),
+							field("hard_lock_window", "Rolling window for the hard lock", cfg.Server.Security.AccountLockout.HardLockWindow),
+							field("hard_lock_duration", "Hard lock duration", cfg.Server.Security.AccountLockout.HardLockDuration),
+							field("permanent_lock_attempts", "Failures before a permanent account lock", cfg.Server.Security.AccountLockout.PermanentLockAttempts),
+							field("permanent_lock_window", "Rolling window for the permanent lock", cfg.Server.Security.AccountLockout.PermanentLockWindow),
+						)),
+						field("ip_block", "Automatic IP blocking and escalation policy", mapping(
+							field("enabled", "Enable automatic IP blocking", cfg.Server.Security.IPBlock.Enabled),
+							field("escalation", "Increase block duration for repeat offenders", cfg.Server.Security.IPBlock.Escalation),
+							field("first_duration", "Duration of the first automatic block", cfg.Server.Security.IPBlock.FirstDuration),
+							field("max_duration", "Maximum automatic block duration", cfg.Server.Security.IPBlock.MaxDuration),
 						)),
 						field("password", "Password strength, expiry, and reuse policy", mapping(
 							field("min_length", "Minimum password length", cfg.Server.Security.Password.MinLength),
@@ -191,7 +211,7 @@ func (cfg *Config) MarshalCommented() ([]byte, error) {
 				field("source", "OCI registry/repository:tag reference", cfg.Data.Trivy.Source),
 			)),
 		)),
-		field("rate_limit", "Per-IP request throttling", rateLimitNode(cfg.RateLimit)),
+		field("limit", "HTTP request limits and rate limiting", limitSettings),
 		field("features", "Enabled product feature limits and policies", mapping(
 			field("custom_domains", "Custom domain validation and ownership limits", mapping(
 				field("max_domains_per_user", "Maximum domains per user; zero means unlimited", cfg.Features.CustomDomains.MaxDomainsPerUser),
@@ -273,6 +293,19 @@ func (cfg *Config) MarshalCommented() ([]byte, error) {
 		return nil, err
 	}
 	return buf.Bytes(), nil
+}
+
+func limitNode(limits LimitConfig) *yaml.Node {
+	node := mapping(
+		field("max_body_size", "Maximum request body size", limits.MaxBodySize),
+		field("read_timeout", "HTTP read timeout", limits.ReadTimeout),
+		field("write_timeout", "HTTP write timeout", limits.WriteTimeout),
+		field("idle_timeout", "HTTP keep-alive idle timeout", limits.IdleTimeout),
+	)
+	if limits.MaxActiveRequests != nil {
+		node.Content = append(node.Content, field("max_active_requests", "Maximum concurrent HTTP requests", *limits.MaxActiveRequests)...)
+	}
+	return node
 }
 
 // ClusterSharedSettings returns every merged configuration value that is
@@ -466,8 +499,13 @@ func (cfg *Config) MarshalWebCommented() ([]byte, error) {
 			field("rate_limit_per_ip_burst", "Shared per-IP token bucket capacity", cfg.Web.Reports.RateLimitPerIPBurst),
 		)),
 		field("csp", "Content Security Policy reporting", mapping(
+			field("enabled", "Enable the Content Security Policy response header", cfg.Web.CSP.Enabled),
 			field("reports_enabled", "Enable CSP report directives", cfg.Web.CSP.ReportsEnabled),
 			field("reports_sample_rate", "Fraction of CSP reports logged", cfg.Web.CSP.ReportsSampleRate),
+		)),
+		field("hsts", "HTTP Strict Transport Security", mapping(
+			field("enabled", "Enable the Strict-Transport-Security response header", cfg.Web.HSTS.Enabled),
+			field("max_age_seconds", "HSTS max-age in seconds; zero disables the policy", cfg.Web.HSTS.MaxAgeSeconds),
 		)),
 		field("headers", "Browser reporting headers", mapping(
 			field("nel", "Network Error Logging", mapping(
@@ -803,7 +841,7 @@ func schedulerNode(s SchedulerConfig) *yaml.Node {
 	)
 }
 
-// rateLimitNode builds the rate_limit mapping node.
+// rateLimitNode builds the rate classes under limit.
 func rateLimitNode(rl RateLimitConfig) *yaml.Node {
 	rule := func(r RateLimitRule) *yaml.Node {
 		return mapping(
@@ -816,14 +854,14 @@ func rateLimitNode(rl RateLimitConfig) *yaml.Node {
 		field("write", "Write (POST/PUT/DELETE) endpoints", rule(rl.Write)),
 		field("health", "Health/status endpoints", rule(rl.Health)),
 		field("strict", "Sensitive credential and restore actions", rule(rl.Strict)),
-		field("auth_failures", "Failed bearer authentication lockout per IP", rule(rl.AuthFailures)),
+		field("auth_failures", "Failed bearer authentication limits", mapping(
+			field("requests", "Failed authentications per IP", rl.AuthFailures.Requests),
+			field("window", "Failure count window in seconds", rl.AuthFailures.Window),
+			field("prefix_requests", "Failed comparisons against one stored token prefix", rl.AuthFailures.PrefixRequests),
+			field("global_requests", "Failed authentication attempts server-wide", rl.AuthFailures.GlobalRequests),
+		)),
+		field("file_upload", "Authenticated file uploads per principal and client IP", rule(rl.FileUpload)),
 		field("global_burst", "Absolute per-client ceiling across all endpoint types, per minute", rl.GlobalBurst),
-		field("auth", "Auth endpoints - stricter limits, applied independently of the general limits above",
-			mapping(
-				field("login", "", rule(rl.Auth.Login)),
-				field("password_reset", "", rule(rl.Auth.PasswordReset)),
-				field("registration", "", rule(rl.Auth.Registration)),
-			)),
 	)
 }
 

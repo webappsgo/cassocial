@@ -67,3 +67,27 @@ func TestIPBlockManagerEscalationAndExpiry(t *testing.T) {
 		t.Errorf("allowlisted source was blocked: block=%v created=%t err=%v", block, created, err)
 	}
 }
+
+func TestIPBlockManagerHonorsAutomaticPolicy(t *testing.T) {
+	db, err := store.Connect("sqlite", ":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	if err := db.EnsureSchema(); err != nil {
+		t.Fatal(err)
+	}
+	manager := NewIPBlockManager(db)
+	manager.Configure(false, true, time.Minute, time.Hour)
+	if block, created, err := manager.BlockAutomatically(context.Background(), "192.0.2.10", "brute_force"); err != nil || created || block != nil {
+		t.Fatalf("disabled automatic policy created block=%v created=%t err=%v", block, created, err)
+	}
+	manager.Configure(true, false, 2*time.Minute, 3*time.Minute)
+	block, _, err := manager.BlockAutomatically(context.Background(), "192.0.2.10", "brute_force")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := block.ExpiresAt.Sub(block.BlockedAt); got != 2*time.Minute {
+		t.Fatalf("first block duration = %s, want 2m", got)
+	}
+}

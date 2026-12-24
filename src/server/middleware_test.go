@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/webappsgo/cassocial/src/config"
 	"github.com/webappsgo/cassocial/src/server/model"
 	"github.com/webappsgo/cassocial/src/server/store"
 )
@@ -692,6 +693,29 @@ func TestSecurityHeaders(t *testing.T) {
 		if got := rr.Header().Get(name); got != want {
 			t.Errorf("SecurityHeaders %s = %q, want %q", name, got, want)
 		}
+	}
+}
+
+func TestSecurityHeadersUseConfiguredHSTSAndCSPSettings(t *testing.T) {
+	m := newTestMiddleware(t)
+	m.SetSecurityHeaderConfig(func() config.WebConfig {
+		return config.WebConfig{HSTS: config.WebHSTSConfig{Enabled: true, MaxAgeSeconds: 1800}}
+	})
+	next := http.HandlerFunc(func(http.ResponseWriter, *http.Request) {})
+	response := httptest.NewRecorder()
+	m.SecurityHeaders(next).ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/", nil))
+	if got := response.Header().Get("Strict-Transport-Security"); got != "max-age=1800" {
+		t.Fatalf("HSTS header = %q, want max-age=1800", got)
+	}
+	if got := response.Header().Get("Content-Security-Policy"); got != "" {
+		t.Fatalf("disabled CSP header = %q, want empty", got)
+	}
+
+	m.SetSecurityHeaderConfig(func() config.WebConfig { return config.WebConfig{} })
+	response = httptest.NewRecorder()
+	m.SecurityHeaders(next).ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/", nil))
+	if got := response.Header().Get("Strict-Transport-Security"); got != "" {
+		t.Fatalf("disabled HSTS header = %q, want empty", got)
 	}
 }
 

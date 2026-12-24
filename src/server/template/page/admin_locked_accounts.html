@@ -1,0 +1,16 @@
+{{template "admin" .}}
+
+{{define "content"}}
+<header class="page-header">
+  <h1 class="page-title">{{t "admin.locked_accounts.title"}}</h1>
+  <p class="text-muted">{{t "admin.locked_accounts.description"}}</p>
+</header>
+<section class="section-card" aria-labelledby="locked-accounts-title">
+  <h2 id="locked-accounts-title">{{t "admin.locked_accounts.title"}}</h2>
+  {{if .Accounts}}
+  <div class="table-wrapper"><table class="data-table"><caption>{{t "admin.locked_accounts.title"}}</caption><thead><tr><th scope="col">{{t "admin.locked_accounts.kind"}}</th><th scope="col">{{t "admin.locked_accounts.id"}}</th><th scope="col">{{t "admin.locked_accounts.locked_until"}}</th><th scope="col">{{t "admin.locked_accounts.actions"}}</th></tr></thead><tbody>
+    {{range .Accounts}}<tr><td>{{.Kind}}</td><td>{{.ID}}</td><td>{{if .LockedUntil}}{{formatTime .LockedUntil}}{{else}}{{t "admin.locked_accounts.permanent"}}{{end}}</td><td><form method="post" action="{{$.AdminBase}}/security/locked-accounts/{{.Kind}}/{{.ID}}/unlock"><input type="hidden" name="csrf_token" value="{{$.CSRFToken}}"><button class="btn btn-danger" type="submit">{{t "admin.locked_accounts.unlock"}}</button></form></td></tr>{{end}}
+  </tbody></table></div>
+  {{else}}<p>{{t "admin.locked_accounts.empty"}}</p>{{end}}
+</section>
+{{end}}

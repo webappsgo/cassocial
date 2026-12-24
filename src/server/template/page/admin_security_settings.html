@@ -1,0 +1,79 @@
+{{template "admin" .}}
+
+{{define "content"}}
+<div class="page-header"><h1 class="page-title">{{t "admin.security_settings.title"}}</h1><p class="text-muted">{{t "admin.security_settings.description"}}</p></div>
+{{if .FlashError}}<div class="alert alert-error" role="alert">{{.FlashError}}</div>{{end}}
+{{if .FlashSuccess}}<div class="alert alert-success" role="status">{{.FlashSuccess}}</div>{{end}}
+<form method="post" action="{{.AdminBase}}/security/settings">
+  <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+  <fieldset class="stack"><legend>{{t "admin.security_settings.server_section"}}</legend>
+    <div class="form-group"><label for="server-admin-path">{{t "admin.security_settings.admin_path"}}</label><input class="input" id="server-admin-path" name="server.admin_path" type="text" minlength="2" maxlength="32" pattern="[a-z0-9]([a-z0-9-]{0,30}[a-z0-9])?" required value="{{.AdminPath}}"><small>{{t "admin.security_settings.admin_path_help"}}</small></div>
+  </fieldset>
+
+  <fieldset class="stack"><legend>{{t "admin.security_settings.rate_limit_section"}}</legend>
+    <div class="form-group"><label for="limit-global-burst">{{t "admin.security_settings.global_burst"}}</label><input class="input" id="limit-global-burst" name="limit.global_burst" type="number" min="1" max="1000000" required value="{{.Limits.GlobalBurst}}"></div>
+    <div class="grid">
+      <div class="form-group"><label for="limit-read-requests">{{t "admin.security_settings.read_requests"}}</label><input class="input" id="limit-read-requests" name="limit.read.requests" type="number" min="1" max="1000000" required value="{{.Limits.Read.Requests}}"></div>
+      <div class="form-group"><label for="limit-read-window">{{t "admin.security_settings.read_window"}}</label><input class="input" id="limit-read-window" name="limit.read.window" type="number" min="1" max="86400" step="1" required value="{{.Limits.Read.Window}}"><small>{{t "admin.security_settings.seconds"}}</small></div>
+    </div>
+    <div class="grid">
+      <div class="form-group"><label for="limit-write-requests">{{t "admin.security_settings.write_requests"}}</label><input class="input" id="limit-write-requests" name="limit.write.requests" type="number" min="1" max="1000000" required value="{{.Limits.Write.Requests}}"></div>
+      <div class="form-group"><label for="limit-write-window">{{t "admin.security_settings.write_window"}}</label><input class="input" id="limit-write-window" name="limit.write.window" type="number" min="1" max="86400" step="1" required value="{{.Limits.Write.Window}}"><small>{{t "admin.security_settings.seconds"}}</small></div>
+    </div>
+    <div class="grid">
+      <div class="form-group"><label for="limit-health-requests">{{t "admin.security_settings.health_requests"}}</label><input class="input" id="limit-health-requests" name="limit.health.requests" type="number" min="1" max="1000000" required value="{{.Limits.Health.Requests}}"></div>
+      <div class="form-group"><label for="limit-health-window">{{t "admin.security_settings.health_window"}}</label><input class="input" id="limit-health-window" name="limit.health.window" type="number" min="1" max="86400" step="1" required value="{{.Limits.Health.Window}}"><small>{{t "admin.security_settings.seconds"}}</small></div>
+    </div>
+    <div class="grid">
+      <div class="form-group"><label for="limit-strict-requests">{{t "admin.security_settings.strict_requests"}}</label><input class="input" id="limit-strict-requests" name="limit.strict.requests" type="number" min="1" max="1000000" required value="{{.Limits.Strict.Requests}}"></div>
+      <div class="form-group"><label for="limit-strict-window">{{t "admin.security_settings.strict_window"}}</label><input class="input" id="limit-strict-window" name="limit.strict.window" type="number" min="1" max="86400" step="1" required value="{{.Limits.Strict.Window}}"><small>{{t "admin.security_settings.seconds"}}</small></div>
+    </div>
+    <div class="grid">
+      <div class="form-group"><label for="limit-auth-failures-requests">{{t "admin.security_settings.auth_failures_requests"}}</label><input class="input" id="limit-auth-failures-requests" name="limit.auth_failures.requests" type="number" min="1" max="1000000" required value="{{.Limits.AuthFailures.Requests}}"></div>
+      <div class="form-group"><label for="limit-auth-failures-window">{{t "admin.security_settings.auth_failures_window"}}</label><input class="input" id="limit-auth-failures-window" name="limit.auth_failures.window" type="number" min="1" max="86400" step="1" required value="{{.Limits.AuthFailures.Window}}"><small>{{t "admin.security_settings.seconds"}}</small></div>
+    </div>
+    <div class="grid">
+      <div class="form-group"><label for="limit-auth-prefix-requests">{{t "admin.security_settings.auth_failures_prefix_requests"}}</label><input class="input" id="limit-auth-prefix-requests" name="limit.auth_failures.prefix_requests" type="number" min="1" max="1000000" required value="{{.Limits.AuthFailures.PrefixRequests}}"></div>
+      <div class="form-group"><label for="limit-auth-global-requests">{{t "admin.security_settings.auth_failures_global_requests"}}</label><input class="input" id="limit-auth-global-requests" name="limit.auth_failures.global_requests" type="number" min="1" max="1000000" required value="{{.Limits.AuthFailures.GlobalRequests}}"></div>
+    </div>
+    <div class="grid">
+      <div class="form-group"><label for="limit-file-requests">{{t "admin.security_settings.file_upload_requests"}}</label><input class="input" id="limit-file-requests" name="limit.file_upload.requests" type="number" min="1" max="1000000" required value="{{.Limits.FileUpload.Requests}}"></div>
+      <div class="form-group"><label for="limit-file-window">{{t "admin.security_settings.file_upload_window"}}</label><input class="input" id="limit-file-window" name="limit.file_upload.window" type="number" min="1" max="86400" step="1" required value="{{.Limits.FileUpload.Window}}"><small>{{t "admin.security_settings.seconds"}}</small></div>
+    </div>
+  </fieldset>
+
+  <fieldset class="stack"><legend>{{t "admin.security_settings.web_section"}}</legend>
+    <div class="form-group"><label for="web-cors">{{t "admin.security_settings.cors"}}</label><input class="input" id="web-cors" name="web.cors" type="text" value="{{.CORS}}"><small>{{t "admin.security_settings.cors_help"}}</small></div>
+    <div class="form-group"><label for="web-csp-enabled">{{t "admin.security_settings.csp_enabled"}}</label><select class="input" id="web-csp-enabled" name="web.csp.enabled"><option value="true"{{if .CSP}} selected{{end}}>{{t "admin.security_settings.enabled"}}</option><option value="false"{{if not .CSP}} selected{{end}}>{{t "admin.security_settings.disabled"}}</option></select></div>
+    <div class="form-group"><label for="web-hsts-enabled">{{t "admin.security_settings.hsts_enabled"}}</label><select class="input" id="web-hsts-enabled" name="web.hsts.enabled"><option value="true"{{if .HSTS}} selected{{end}}>{{t "admin.security_settings.enabled"}}</option><option value="false"{{if not .HSTS}} selected{{end}}>{{t "admin.security_settings.disabled"}}</option></select></div>
+    <div class="form-group"><label for="web-hsts-max-age">{{t "admin.security_settings.hsts_max_age"}}</label><input class="input" id="web-hsts-max-age" name="web.hsts.max_age_seconds" type="number" min="0" step="1" required value="{{.HSTSMax}}"><small>{{t "admin.security_settings.hsts_max_age_help"}}</small></div>
+  </fieldset>
+
+  <fieldset class="stack"><legend>{{t "admin.security_settings.account_lockout_section"}}</legend>
+    <div class="grid">
+      <div class="form-group"><label for="lockout-soft-attempts">{{t "admin.security_settings.soft_attempts"}}</label><input class="input" id="lockout-soft-attempts" name="security.account_lockout.soft_lock_attempts" type="number" min="1" max="1000000" required value="{{.Lockout.SoftLockAttempts}}"></div>
+      <div class="form-group"><label for="lockout-soft-window">{{t "admin.security_settings.soft_window"}}</label><input class="input" id="lockout-soft-window" name="security.account_lockout.soft_lock_window" type="number" min="1" step="1" required value="{{.SoftWindow}}"><small>{{t "admin.security_settings.seconds"}}</small></div>
+      <div class="form-group"><label for="lockout-soft-duration">{{t "admin.security_settings.soft_duration"}}</label><input class="input" id="lockout-soft-duration" name="security.account_lockout.soft_lock_duration" type="number" min="1" step="1" required value="{{.SoftDuration}}"><small>{{t "admin.security_settings.seconds"}}</small></div>
+    </div>
+    <div class="grid">
+      <div class="form-group"><label for="lockout-hard-attempts">{{t "admin.security_settings.hard_attempts"}}</label><input class="input" id="lockout-hard-attempts" name="security.account_lockout.hard_lock_attempts" type="number" min="2" max="1000000" required value="{{.Lockout.HardLockAttempts}}"></div>
+      <div class="form-group"><label for="lockout-hard-window">{{t "admin.security_settings.hard_window"}}</label><input class="input" id="lockout-hard-window" name="security.account_lockout.hard_lock_window" type="number" min="1" step="1" required value="{{.HardWindow}}"><small>{{t "admin.security_settings.seconds"}}</small></div>
+      <div class="form-group"><label for="lockout-hard-duration">{{t "admin.security_settings.hard_duration"}}</label><input class="input" id="lockout-hard-duration" name="security.account_lockout.hard_lock_duration" type="number" min="1" step="1" required value="{{.HardDuration}}"><small>{{t "admin.security_settings.seconds"}}</small></div>
+    </div>
+    <div class="grid">
+      <div class="form-group"><label for="lockout-permanent-attempts">{{t "admin.security_settings.permanent_attempts"}}</label><input class="input" id="lockout-permanent-attempts" name="security.account_lockout.permanent_lock_attempts" type="number" min="3" max="1000000" required value="{{.Lockout.PermanentLockAttempts}}"></div>
+      <div class="form-group"><label for="lockout-permanent-window">{{t "admin.security_settings.permanent_window"}}</label><input class="input" id="lockout-permanent-window" name="security.account_lockout.permanent_lock_window" type="number" min="1" step="1" required value="{{.PermanentWindow}}"><small>{{t "admin.security_settings.seconds"}}</small></div>
+    </div>
+  </fieldset>
+
+  <fieldset class="stack"><legend>{{t "admin.security_settings.ip_block_section"}}</legend>
+    <div class="form-group"><label for="ip-block-enabled">{{t "admin.security_settings.ip_block_enabled"}}</label><select class="input" id="ip-block-enabled" name="security.ip_block.enabled"><option value="true"{{if .IPBlock.Enabled}} selected{{end}}>{{t "admin.security_settings.enabled"}}</option><option value="false"{{if not .IPBlock.Enabled}} selected{{end}}>{{t "admin.security_settings.disabled"}}</option></select></div>
+    <div class="form-group"><label for="ip-block-escalation">{{t "admin.security_settings.ip_block_escalation"}}</label><select class="input" id="ip-block-escalation" name="security.ip_block.escalation"><option value="true"{{if .IPBlock.Escalation}} selected{{end}}>{{t "admin.security_settings.enabled"}}</option><option value="false"{{if not .IPBlock.Escalation}} selected{{end}}>{{t "admin.security_settings.disabled"}}</option></select></div>
+    <div class="grid">
+      <div class="form-group"><label for="ip-block-first-duration">{{t "admin.security_settings.ip_block_first_duration"}}</label><input class="input" id="ip-block-first-duration" name="security.ip_block.first_duration" type="number" min="1" step="1" required value="{{.IPFirstDuration}}"><small>{{t "admin.security_settings.seconds"}}</small></div>
+      <div class="form-group"><label for="ip-block-max-duration">{{t "admin.security_settings.ip_block_max_duration"}}</label><input class="input" id="ip-block-max-duration" name="security.ip_block.max_duration" type="number" min="1" step="1" required value="{{.IPMaxDuration}}"><small>{{t "admin.security_settings.seconds"}}</small></div>
+    </div>
+  </fieldset>
+  <button class="btn btn-primary" type="submit">{{t "admin.security_settings.save"}}</button>
+</form>
+{{end}}

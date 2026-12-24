@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/netip"
 	"sort"
+	"sync"
 	"time"
 
 	"github.com/webappsgo/cassocial/src/server/store"
@@ -36,15 +37,32 @@ var ErrInvalidIPBlockAddress = errors.New("invalid IP address or CIDR")
 // IPBlockManager persists active blocks and block history. Allowlisted should
 // use the same trusted-source check as rate limiting and GeoIP enforcement.
 type IPBlockManager struct {
+	policyMu          sync.RWMutex
 	Store             *store.DB
 	TemporaryDuration time.Duration
+	MaximumDuration   time.Duration
+	EscalationEnabled bool
+	Enabled           bool
 	Allowlisted       func(netip.Addr) bool
 	Now               func() time.Time
 	Warnf             func(string, ...any)
 }
 
 func NewIPBlockManager(db *store.DB) *IPBlockManager {
-	return &IPBlockManager{Store: db, TemporaryDuration: time.Hour, Now: time.Now}
+	return &IPBlockManager{Store: db, TemporaryDuration: time.Hour, MaximumDuration: 7 * 24 * time.Hour, Enabled: true, EscalationEnabled: true, Now: time.Now}
+}
+
+// Configure applies the validated automatic blocking policy.
+func (m *IPBlockManager) Configure(enabled, escalation bool, first, maximum time.Duration) {
+	if m == nil || first <= 0 || maximum < first {
+		return
+	}
+	m.policyMu.Lock()
+	defer m.policyMu.Unlock()
+	m.Enabled = enabled
+	m.EscalationEnabled = escalation
+	m.TemporaryDuration = first
+	m.MaximumDuration = maximum
 }
 
 func (m *IPBlockManager) now() time.Time {
@@ -102,8 +120,11 @@ func (m *IPBlockManager) makeRecord(input string, blockType BlockType, reason, b
 // BlockManually creates a manual temporary, extended, or permanent block.
 func (m *IPBlockManager) BlockManually(ctx context.Context, input, blockType, reason, adminID string, duration time.Duration) (*IPBlock, error) {
 	t := BlockType(blockType)
+	m.policyMu.RLock()
+	temporaryDuration := m.TemporaryDuration
+	m.policyMu.RUnlock()
 	if t == BlockTypeTemporary && duration <= 0 {
-		duration = m.TemporaryDuration
+		duration = temporaryDuration
 	}
 	if t == BlockTypeExtended && duration <= 0 {
 		duration = 24 * time.Hour
@@ -120,6 +141,12 @@ func (m *IPBlockManager) BlockManually(ctx context.Context, input, blockType, re
 
 // BlockAutomatically applies repeat-offender escalation using retained history.
 func (m *IPBlockManager) BlockAutomatically(ctx context.Context, input, reason string) (*IPBlock, bool, error) {
+	m.policyMu.RLock()
+	enabled, escalation, firstDuration, maximumDuration := m.Enabled, m.EscalationEnabled, m.TemporaryDuration, m.MaximumDuration
+	m.policyMu.RUnlock()
+	if !enabled {
+		return nil, false, nil
+	}
 	ip, cidr, prefix, err := canonicalBlockTarget(input)
 	if err != nil {
 		return nil, false, err
@@ -137,17 +164,22 @@ func (m *IPBlockManager) BlockAutomatically(ctx context.Context, input, reason s
 		return nil, false, err
 	}
 	offense := withinWeek + 1
-	duration, t := m.TemporaryDuration, BlockTypeTemporary
+	duration, t := firstDuration, BlockTypeTemporary
 	if duration <= 0 {
 		duration = time.Hour
 	}
-	switch {
-	case withinWeek >= 3:
-		duration, t = 7*24*time.Hour, BlockTypeExtended
-	case withinDay >= 2:
-		duration, t = 24*time.Hour, BlockTypeExtended
-	case withinDay == 1:
-		duration, t = 4*time.Hour, BlockTypeExtended
+	if escalation {
+		switch {
+		case withinWeek >= 3:
+			duration, t = 7*24*time.Hour, BlockTypeExtended
+		case withinDay >= 2:
+			duration, t = 24*time.Hour, BlockTypeExtended
+		case withinDay == 1:
+			duration, t = 4*time.Hour, BlockTypeExtended
+		}
+	}
+	if maximumDuration > 0 && duration > maximumDuration {
+		duration = maximumDuration
 	}
 	record := store.IPBlockRecord{IP: ip, CIDR: cidr, Type: string(t), Reason: reason, BlockedAt: now, OffenseCount: offense, AutoBlocked: true}
 	expiry := now.Add(duration)

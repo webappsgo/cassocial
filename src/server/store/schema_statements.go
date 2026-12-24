@@ -58,6 +58,8 @@ CREATE TABLE IF NOT EXISTS users (
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     last_login TIMESTAMP,
+    failed_attempts INTEGER NOT NULL DEFAULT 0,
+    locked_until INTEGER,
     email_verified BOOLEAN DEFAULT 0,
     source TEXT NOT NULL DEFAULT 'local',
     external_id TEXT,
@@ -646,6 +648,8 @@ CREATE TABLE IF NOT EXISTS server_admins (
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     last_login TIMESTAMP,
+    failed_attempts INTEGER NOT NULL DEFAULT 0,
+    locked_until INTEGER,
     password_changed_at TIMESTAMP
 )
 `},
@@ -659,6 +663,12 @@ CREATE TABLE IF NOT EXISTS delivery_views (
     expires_at INTEGER NOT NULL
 )
 `},
+	{name: "account lockout", sql: `CREATE TABLE IF NOT EXISTS account_login_failures (
+	account_kind VARCHAR(16) NOT NULL CHECK (account_kind IN ('admin', 'user')),
+	account_id {{ACCOUNT_OWNER_ID_TYPE}} NOT NULL,
+	attempted_at INTEGER NOT NULL
+)`},
+	{name: "account lockout index", sql: `CREATE INDEX IF NOT EXISTS idx_account_login_failures_window ON account_login_failures(account_kind, account_id, attempted_at)`},
 	{name: "password lifecycle", sql: `CREATE TABLE IF NOT EXISTS password_history (
 	id INTEGER PRIMARY KEY AUTOINCREMENT,
 	account_kind VARCHAR(16) NOT NULL CHECK (account_kind IN ('admin', 'user')),
@@ -670,12 +680,16 @@ CREATE TABLE IF NOT EXISTS delivery_views (
 	{name: "admin email settings", sql: `ALTER TABLE server_admins ADD COLUMN email_verified BOOLEAN NOT NULL DEFAULT FALSE`},
 	{name: "admin email settings", sql: `ALTER TABLE server_admins ADD COLUMN notification_email VARCHAR(320)`},
 	{name: "admin email settings", sql: `ALTER TABLE server_admins ADD COLUMN notification_email_verified BOOLEAN NOT NULL DEFAULT FALSE`},
+	{name: "account lockout", sql: `ALTER TABLE server_admins ADD COLUMN failed_attempts INTEGER NOT NULL DEFAULT 0`},
+	{name: "account lockout", sql: `ALTER TABLE server_admins ADD COLUMN locked_until INTEGER`},
 	{name: "password lifecycle", sql: `ALTER TABLE server_admins ADD COLUMN password_changed_at TIMESTAMP`},
 	{name: "external identity fields", sql: `ALTER TABLE users ADD COLUMN source TEXT NOT NULL DEFAULT 'local'`},
 	{name: "external identity fields", sql: `ALTER TABLE users ADD COLUMN external_id TEXT`},
 	{name: "external identity fields", sql: `ALTER TABLE users ADD COLUMN "groups" TEXT NOT NULL DEFAULT '[]'`},
 	{name: "external identity fields", sql: `ALTER TABLE users ADD COLUMN last_sync INTEGER`},
 	{name: "user account fields", sql: `ALTER TABLE users ADD COLUMN last_login TIMESTAMP`},
+	{name: "account lockout", sql: `ALTER TABLE users ADD COLUMN failed_attempts INTEGER NOT NULL DEFAULT 0`},
+	{name: "account lockout", sql: `ALTER TABLE users ADD COLUMN locked_until INTEGER`},
 	{name: "user account fields", sql: `ALTER TABLE users ADD COLUMN email_verified BOOLEAN NOT NULL DEFAULT 0`},
 	{name: "user password reset fields", sql: `ALTER TABLE users ADD COLUMN password_reset_token TEXT`},
 	{name: "user password reset fields", sql: `ALTER TABLE users ADD COLUMN password_reset_expires TIMESTAMP`},

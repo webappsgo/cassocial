@@ -12,9 +12,13 @@
   <fieldset class="stack"><legend>{{t .Key}}</legend>
     <div class="form-group"><label for="{{.Prefix}}_requests">{{t "admin.rate_limit.requests"}}</label><input class="input" id="{{.Prefix}}_requests" name="{{.Prefix}}_requests" type="number" min="1" max="1000000" required value="{{.Requests}}"></div>
     <div class="grid">
-      <div class="form-group"><label for="{{.Prefix}}_window">{{t "admin.rate_limit.window"}}</label><input class="input" id="{{.Prefix}}_window" name="{{.Prefix}}_window" type="number" min="1" max="31536000" required value="{{.WindowValue}}"></div>
+      <div class="form-group"><label for="{{.Prefix}}_window">{{t "admin.rate_limit.window"}}</label><input class="input" id="{{.Prefix}}_window" name="{{.Prefix}}_window" type="number" min="1" max="86400" required value="{{.WindowValue}}"></div>
       <div class="form-group"><label for="{{.Prefix}}_window_unit">{{t "admin.rate_limit.window_unit"}}</label><select class="input" id="{{.Prefix}}_window_unit" name="{{.Prefix}}_window_unit"><option value="seconds"{{if eq .WindowUnit "seconds"}} selected{{end}}>{{t "admin.rate_limit.seconds"}}</option><option value="minutes"{{if eq .WindowUnit "minutes"}} selected{{end}}>{{t "admin.rate_limit.minutes"}}</option><option value="hours"{{if eq .WindowUnit "hours"}} selected{{end}}>{{t "admin.rate_limit.hours"}}</option><option value="days"{{if eq .WindowUnit "days"}} selected{{end}}>{{t "admin.rate_limit.days"}}</option></select></div>
     </div>
+    {{if eq .Prefix "auth_failures"}}
+    <div class="form-group"><label for="auth_failures_prefix_requests">{{t "admin.security_settings.auth_failures_prefix_requests"}}</label><input class="input" id="auth_failures_prefix_requests" name="auth_failures_prefix_requests" type="number" min="1" max="1000000" required value="{{.PrefixRequests}}"></div>
+    <div class="form-group"><label for="auth_failures_global_requests">{{t "admin.security_settings.auth_failures_global_requests"}}</label><input class="input" id="auth_failures_global_requests" name="auth_failures_global_requests" type="number" min="1" max="1000000" required value="{{.GlobalRequests}}"></div>
+    {{end}}
   </fieldset>
   {{end}}
   <button class="btn btn-primary" type="submit">{{t "admin.rate_limit.save"}}</button>

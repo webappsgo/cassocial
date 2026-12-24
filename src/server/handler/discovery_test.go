@@ -306,6 +306,7 @@ func TestApplyForwardedPort(t *testing.T) {
 
 func TestCORSAndCSPUseResolvedOrigins(t *testing.T) {
 	rt := newTestRouter(t)
+	rt.cfg.Web.CSP.Enabled = true
 	t.Setenv("DOMAIN", "domain.example,other.example")
 	rt.cfg.Web.CORS = "*"
 	now := time.Now()

@@ -79,6 +79,11 @@ func moveLegacyCanonicalPaths(data []byte) ([]byte, bool, error) {
 		}
 		changed = changed || moved
 	}
+	movedRateLimit, err := moveLegacyRateLimitNode(root)
+	if err != nil {
+		return nil, false, err
+	}
+	changed = changed || movedRateLimit
 	if !changed {
 		return data, false, nil
 	}
@@ -87,6 +92,71 @@ func moveLegacyCanonicalPaths(data []byte) ([]byte, bool, error) {
 		return nil, false, err
 	}
 	return updated, true, nil
+}
+
+func moveLegacyRateLimitNode(root *yaml.Node) (bool, error) {
+	legacyParent, legacyIndex := configNodePath(root, []string{"rate_limit"})
+	if legacyParent == nil || legacyIndex < 0 {
+		return false, nil
+	}
+	legacy := legacyParent.Content[legacyIndex+1]
+	if legacy.Kind != yaml.MappingNode {
+		return false, fmt.Errorf("legacy rate_limit must be a mapping")
+	}
+	limitParent, limitIndex := configNodePath(root, []string{"limit"})
+	var limit *yaml.Node
+	if limitParent == nil {
+		limit = &yaml.Node{Kind: yaml.MappingNode, Tag: "!!map"}
+		root.Content = append(root.Content, &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: "limit"}, limit)
+	} else if limitIndex >= 0 {
+		limit = limitParent.Content[limitIndex+1]
+	} else {
+		return false, fmt.Errorf("limit must be a mapping")
+	}
+	if limit.Kind != yaml.MappingNode {
+		return false, fmt.Errorf("limit must be a mapping")
+	}
+	for index := 0; index+1 < len(legacy.Content); index += 2 {
+		key, value := legacy.Content[index], legacy.Content[index+1]
+		if key.Value == "auth" {
+			continue
+		}
+		foundIndex := -1
+		for limitIndex := 0; limitIndex+1 < len(limit.Content); limitIndex += 2 {
+			if limit.Content[limitIndex].Value == key.Value {
+				foundIndex = limitIndex
+				break
+			}
+		}
+		if foundIndex < 0 {
+			limit.Content = append(limit.Content, key, value)
+		} else {
+			mergeMissingYAMLMapping(limit.Content[foundIndex+1], value)
+		}
+	}
+	removeConfigNode(legacyParent, legacyIndex)
+	return true, nil
+}
+
+func mergeMissingYAMLMapping(target, source *yaml.Node) {
+	if target == nil || source == nil || target.Kind != yaml.MappingNode || source.Kind != yaml.MappingNode {
+		return
+	}
+	for sourceIndex := 0; sourceIndex+1 < len(source.Content); sourceIndex += 2 {
+		key, value := source.Content[sourceIndex], source.Content[sourceIndex+1]
+		foundIndex := -1
+		for targetIndex := 0; targetIndex+1 < len(target.Content); targetIndex += 2 {
+			if target.Content[targetIndex].Value == key.Value {
+				foundIndex = targetIndex
+				break
+			}
+		}
+		if foundIndex < 0 {
+			target.Content = append(target.Content, key, value)
+		} else {
+			mergeMissingYAMLMapping(target.Content[foundIndex+1], value)
+		}
+	}
 }
 
 func decodeCanonicalConfigPaths(data []byte) ([]byte, error) {

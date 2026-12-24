@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"crypto/rand"
 	"database/sql"
 	"encoding/hex"
@@ -11,6 +12,7 @@ import (
 	"net/mail"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/golang-jwt/jwt/v5"
@@ -36,6 +38,7 @@ var (
 	ErrWeakPassword             = errors.New("password does not meet requirements")
 	ErrInvalidToken             = errors.New("invalid or expired token")
 	Err2FARequired              = errors.New("two-factor authentication required")
+	ErrAccountLocked            = errors.New("account is locked")
 	ErrInvalidVerificationToken = errors.New("invalid verification token")
 )
 
@@ -55,6 +58,8 @@ type Auth struct {
 	passwordPolicy            *config.PasswordPolicyConfig
 	passwordResetTTL          time.Duration
 	encryptionKey             []byte
+	accountLockoutMu          sync.RWMutex
+	accountLockoutPolicy      store.AccountLockoutPolicy
 }
 
 // SetEncryptionKey configures encrypted authenticator credential access.
@@ -132,8 +137,49 @@ func NewAuth(db *store.DB, jwtSecret string) *Auth {
 		db:               db,
 		jwtSecret:        []byte(jwtSecret),
 		passwordResetTTL: PasswordResetTokenExpiry,
+		accountLockoutPolicy: store.AccountLockoutPolicy{
+			SoftAttempts: 5, SoftWindow: 15 * time.Minute, SoftDuration: 15 * time.Minute,
+			HardAttempts: 10, HardWindow: time.Hour, HardDuration: time.Hour,
+			PermanentAttempts: 15, PermanentWindow: 24 * time.Hour,
+		},
 	}
 }
+
+func (a *Auth) ConfigureAccountLockout(settings config.AccountLockoutConfig) {
+	if err := settings.Normalize(); err != nil {
+		return
+	}
+	softWindow, err1 := time.ParseDuration(settings.SoftLockWindow)
+	softDuration, err2 := time.ParseDuration(settings.SoftLockDuration)
+	hardWindow, err3 := time.ParseDuration(settings.HardLockWindow)
+	hardDuration, err4 := time.ParseDuration(settings.HardLockDuration)
+	permanentWindow, err5 := time.ParseDuration(settings.PermanentLockWindow)
+	if err1 != nil || err2 != nil || err3 != nil || err4 != nil || err5 != nil {
+		return
+	}
+	policy := store.AccountLockoutPolicy{
+		SoftAttempts: settings.SoftLockAttempts, SoftWindow: softWindow, SoftDuration: softDuration,
+		HardAttempts: settings.HardLockAttempts, HardWindow: hardWindow, HardDuration: hardDuration,
+		PermanentAttempts: settings.PermanentLockAttempts, PermanentWindow: permanentWindow,
+	}
+	a.accountLockoutMu.Lock()
+	a.accountLockoutPolicy = policy
+	a.accountLockoutMu.Unlock()
+}
+
+func (a *Auth) accountLockoutPolicySnapshot() store.AccountLockoutPolicy {
+	a.accountLockoutMu.RLock()
+	defer a.accountLockoutMu.RUnlock()
+	return a.accountLockoutPolicy
+}
+
+type AccountLockedError struct {
+	LockedUntil *time.Time
+	Permanent   bool
+}
+
+func (err *AccountLockedError) Error() string { return ErrAccountLocked.Error() }
+func (err *AccountLockedError) Unwrap() error { return ErrAccountLocked }
 
 // SetPasswordResetTTL applies the configured one-time reset-link lifetime.
 func (a *Auth) SetPasswordResetTTL(ttl time.Duration) {
@@ -259,34 +305,73 @@ func (a *Auth) registrationRole() string {
 // AuthenticatePassword validates password credentials and reports the account
 // type without issuing a browser, JWT, or API credential.
 func (a *Auth) AuthenticatePassword(username, password string) (*model.User, bool, error) {
+	return a.AuthenticatePasswordWithLockoutBypass(username, password, false)
+}
+
+func (a *Auth) AuthenticatePasswordWithLockoutBypass(username, password string, bypassLockout bool) (*model.User, bool, error) {
 	user, userErr := a.GetUserByUsernameOrEmail(username)
-	if userErr == nil && VerifyPassword(password, user.PasswordHash) {
-		if !user.IsActive() {
-			a.recordUserLogin(user.ID, "failed")
-			return nil, false, ErrUserNotActive
-		}
-		if a.emailVerificationRequired && !user.EmailVerified {
-			a.recordUserLogin(user.ID, "failed")
-			return nil, false, ErrEmailNotVerified
-		}
-		mfaEnabled, mfaErr := a.db.HasActiveMFA("user", user.ID)
-		if mfaErr != nil {
-			return nil, false, fmt.Errorf("failed to check MFA credentials: %w", mfaErr)
-		}
-		if mfaEnabled {
-			return user, false, Err2FARequired
-		}
-		return user, false, nil
-	}
 	if userErr == nil {
-		a.recordUserLogin(user.ID, "failed")
+		correct := VerifyPassword(password, user.PasswordHash)
+		if !bypassLockout {
+			if lockoutErr := a.accountLockoutError("user", user.ID); lockoutErr != nil {
+				return user, false, lockoutErr
+			}
+		}
+		if correct {
+			if !user.IsActive() {
+				if !bypassLockout {
+					if err := a.recordAccountLoginFailure("user", user.ID); err != nil {
+						return nil, false, err
+					}
+				}
+				return nil, false, ErrUserNotActive
+			}
+			if a.emailVerificationRequired && !user.EmailVerified {
+				if !bypassLockout {
+					if err := a.recordAccountLoginFailure("user", user.ID); err != nil {
+						return nil, false, err
+					}
+				}
+				return nil, false, ErrEmailNotVerified
+			}
+			mfaEnabled, mfaErr := a.db.HasActiveMFA("user", user.ID)
+			if mfaErr != nil {
+				return nil, false, fmt.Errorf("failed to check MFA credentials: %w", mfaErr)
+			}
+			if mfaEnabled {
+				return user, false, Err2FARequired
+			}
+			return user, false, nil
+		}
+		if !bypassLockout {
+			if err := a.recordAccountLoginFailure("user", user.ID); err != nil {
+				return nil, false, err
+			}
+		}
 	}
 	if userErr != nil && userErr != ErrUserNotFound && userErr != sql.ErrNoRows {
 		return nil, false, fmt.Errorf("failed to get user: %w", userErr)
 	}
 
 	admin, adminErr := a.serverAdminByUsernameOrEmail(username)
-	if adminErr != nil || !VerifyPassword(password, admin.PasswordHash) {
+	if adminErr != nil {
+		if adminErr != sql.ErrNoRows && adminErr != ErrUserNotFound {
+			return nil, false, fmt.Errorf("failed to get administrator: %w", adminErr)
+		}
+		return nil, false, ErrInvalidCredentials
+	}
+	correct := VerifyPassword(password, admin.PasswordHash)
+	if !bypassLockout {
+		if lockoutErr := a.accountLockoutError("admin", admin.ID); lockoutErr != nil {
+			return serverAdminAsUser(admin), true, lockoutErr
+		}
+	}
+	if !correct {
+		if !bypassLockout {
+			if err := a.recordAccountLoginFailure("admin", admin.ID); err != nil {
+				return nil, false, err
+			}
+		}
 		return nil, false, ErrInvalidCredentials
 	}
 	if a.pendingSetupAdmin(admin.ID) {
@@ -323,6 +408,9 @@ func (a *Auth) Login(username, password string) (string, *model.User, error) {
 	if err != nil {
 		return "", user, err
 	}
+	if err := a.ResetAccountLoginLockout(user, isAdmin); err != nil {
+		return "", nil, fmt.Errorf("reset account login lockout: %w", err)
+	}
 	token, err := a.GenerateTokenForAccount(user, AccountKindForLogin(isAdmin))
 	if err != nil {
 		if !isAdmin {
@@ -338,6 +426,43 @@ func (a *Auth) recordUserLogin(userID, result string) {
 	if err := a.db.RecordUserActivity(userID, "login", result, time.Now().UTC()); err != nil {
 		log.Printf("record user login activity for %q: %v", userID, err)
 	}
+}
+
+func (a *Auth) accountLockoutError(kind, accountID string) error {
+	policy := a.accountLockoutPolicySnapshot()
+	state, err := a.db.AccountLoginLockout(kind, accountID, policy.PermanentAttempts)
+	if err != nil {
+		return fmt.Errorf("check account lockout: %w", err)
+	}
+	if state.Permanent || (state.LockedUntil != nil && state.LockedUntil.After(time.Now().UTC())) {
+		return &AccountLockedError{LockedUntil: state.LockedUntil, Permanent: state.Permanent}
+	}
+	return nil
+}
+
+func (a *Auth) recordAccountLoginFailure(kind, accountID string) error {
+	state, err := a.db.RecordAccountLoginFailure(context.Background(), kind, accountID, time.Now().UTC(), a.accountLockoutPolicySnapshot())
+	if err != nil {
+		return fmt.Errorf("record failed account login: %w", err)
+	}
+	if state.Permanent || state.LockedUntil != nil {
+		return &AccountLockedError{LockedUntil: state.LockedUntil, Permanent: state.Permanent}
+	}
+	return nil
+}
+
+func (a *Auth) ResetAccountLoginLockout(user *model.User, isAdmin bool) error {
+	if user == nil {
+		return errors.New("account is required to reset login lockout")
+	}
+	kind := "user"
+	if isAdmin {
+		kind = "admin"
+	}
+	if err := a.db.ResetAccountLoginLockout(context.Background(), kind, user.ID); err != nil {
+		return fmt.Errorf("reset %s account login lockout: %w", kind, err)
+	}
+	return nil
 }
 
 // LoginWith2FA authenticates a user with 2FA code
@@ -366,19 +491,23 @@ func (a *Auth) LoginWith2FAForAccount(userType, userID, code string) (string, *m
 
 // Verify2FAForAccount checks one account's second factor without recording a successful login.
 func (a *Auth) Verify2FAForAccount(userType, userID, code string) (*model.User, bool, error) {
+	return a.Verify2FAForAccountWithLockoutBypass(userType, userID, code, false)
+}
+
+func (a *Auth) Verify2FAForAccountWithLockoutBypass(userType, userID, code string, bypassLockout bool) (*model.User, bool, error) {
 	switch userType {
 	case "admin":
 		admin, err := a.db.GetServerAdminByID(userID)
 		if err != nil {
 			return nil, false, ErrInvalidCredentials
 		}
-		return a.verify2FAAccount(serverAdminAsUser(admin), true, code)
+		return a.verify2FAAccountWithLockoutBypass(serverAdminAsUser(admin), true, code, bypassLockout)
 	case "user":
 		user, err := a.GetUserByID(userID)
 		if err != nil {
 			return nil, false, ErrInvalidCredentials
 		}
-		return a.verify2FAAccount(user, false, code)
+		return a.verify2FAAccountWithLockoutBypass(user, false, code, bypassLockout)
 	default:
 		return nil, false, ErrInvalidCredentials
 	}
@@ -413,7 +542,20 @@ func (a *Auth) loginWith2FAAccount(user *model.User, isAdmin bool, code string) 
 }
 
 func (a *Auth) verify2FAAccount(user *model.User, isAdmin bool, code string) (*model.User, bool, error) {
+	return a.verify2FAAccountWithLockoutBypass(user, isAdmin, code, false)
+}
+
+func (a *Auth) verify2FAAccountWithLockoutBypass(user *model.User, isAdmin bool, code string, bypassLockout bool) (*model.User, bool, error) {
 	userID := user.ID
+	kind := "user"
+	if isAdmin {
+		kind = "admin"
+	}
+	if !bypassLockout {
+		if lockoutErr := a.accountLockoutError(kind, userID); lockoutErr != nil {
+			return nil, false, lockoutErr
+		}
+	}
 	// Verify a time-based code first, then allow one canonical recovery key.
 	valid, err := a.Verify2FACode(user, code)
 	if isAdmin && a.pendingSetupAdmin(userID) {
@@ -427,8 +569,12 @@ func (a *Auth) verify2FAAccount(user *model.User, isAdmin bool, code string) (*m
 		_, valid, err = a.db.ConsumeRecoveryKey(ownerType, user.ID, code, time.Now().UTC())
 	}
 	if err != nil || !valid {
-		if !isAdmin {
-			a.recordUserLogin(user.ID, "failed")
+		if !bypassLockout {
+			if lockoutErr := a.recordAccountLoginFailure(kind, userID); lockoutErr != nil {
+				return nil, false, lockoutErr
+			}
+		} else if !isAdmin {
+			a.recordUserLogin(userID, "failed")
 		}
 		return nil, false, ErrInvalidCredentials
 	}
@@ -437,6 +583,9 @@ func (a *Auth) verify2FAAccount(user *model.User, isAdmin bool, code string) (*m
 
 // Complete2FALogin issues the legacy JWT credential after a valid second factor.
 func (a *Auth) Complete2FALogin(user *model.User, isAdmin bool) (string, *model.User, error) {
+	if err := a.ResetAccountLoginLockout(user, isAdmin); err != nil {
+		return "", nil, fmt.Errorf("reset account login lockout: %w", err)
+	}
 	// Generate JWT token
 	token, err := a.GenerateTokenForAccount(user, AccountKindForLogin(isAdmin))
 	if err != nil {

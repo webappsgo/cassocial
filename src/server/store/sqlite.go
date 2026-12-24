@@ -677,7 +677,7 @@ var userTables = map[string]bool{
 	"users": true, "admins": true, "server_admins": true, "tokens": true,
 	"password_resets": true, "password_history": true, "email_verifications": true, "totp_secrets": true,
 	"passkeys": true, "trusted_devices": true, "custom_domains": true, "custom_domain_audit": true,
-	"passkey_challenges": true,
+	"passkey_challenges": true, "account_login_failures": true,
 	"user_reauth_proofs": true,
 	"reauth_proofs":      true,
 	"profiles":           true, "links": true, "profile_themes": true, "qr_code_settings": true,

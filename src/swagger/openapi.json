@@ -13163,6 +13163,136 @@
         ]
       }
     },
+    "/server/{admin_path}/security/locked-accounts": {
+      "get": {
+        "summary": "GET /server/{admin_path}/security/locked-accounts",
+        "description": "API operation registered by the server router.",
+        "operationId": "getServerByAdminPathSecurityLockedAccounts",
+        "tags": [
+          "server"
+        ],
+        "parameters": [
+          {
+            "name": "admin_path",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Operation completed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Resource not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
+      }
+    },
+    "/server/{admin_path}/security/locked-accounts/{kind}/{id}": {
+      "delete": {
+        "summary": "DELETE /server/{admin_path}/security/locked-accounts/{kind}/{id}",
+        "description": "API operation registered by the server router.",
+        "operationId": "deleteServerByAdminPathSecurityLockedAccountsByKindById",
+        "tags": [
+          "server"
+        ],
+        "parameters": [
+          {
+            "name": "admin_path",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "kind",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Operation completed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Resource not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
+      }
+    },
     "/server/{admin_path}/security/policy": {
       "get": {
         "summary": "GET /server/{admin_path}/security/policy",
@@ -13601,6 +13731,128 @@
           },
           {
             "name": "tracking_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Operation completed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Resource not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
+      }
+    },
+    "/server/{admin_path}/security/settings": {
+      "get": {
+        "summary": "GET /server/{admin_path}/security/settings",
+        "description": "API operation registered by the server router.",
+        "operationId": "getServerByAdminPathSecuritySettings",
+        "tags": [
+          "server"
+        ],
+        "parameters": [
+          {
+            "name": "admin_path",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Operation completed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Resource not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
+      },
+      "patch": {
+        "summary": "PATCH /server/{admin_path}/security/settings",
+        "description": "API operation registered by the server router.",
+        "operationId": "patchServerByAdminPathSecuritySettings",
+        "tags": [
+          "server"
+        ],
+        "parameters": [
+          {
+            "name": "admin_path",
             "in": "path",
             "required": true,
             "schema": {

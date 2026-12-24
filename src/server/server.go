@@ -231,6 +231,9 @@ func New(cfg *config.Config, db *store.DB, h http.Handler, version string) (*Ser
 		}
 	}
 	s.ipBlocks = NewIPBlockManager(db)
+	firstBlockDuration, _ := time.ParseDuration(cfg.Server.Security.IPBlock.FirstDuration)
+	maximumBlockDuration, _ := time.ParseDuration(cfg.Server.Security.IPBlock.MaxDuration)
+	s.ipBlocks.Configure(cfg.Server.Security.IPBlock.Enabled, cfg.Server.Security.IPBlock.Escalation, firstBlockDuration, maximumBlockDuration)
 	s.keyserverPublisher, s.keyserverPublisherErr = NewKeyserverPublisher(cfg.ConfigDir, nil)
 	if s.keyserverPublisher != nil {
 		s.keyserverPublisher.client = s.tor.NewOutboundHTTPClient(20*time.Second, nil)
