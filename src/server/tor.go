@@ -60,36 +60,37 @@ const (
 
 // TorService manages Tor hidden service
 type TorService struct {
-	mu           sync.RWMutex
-	stopMu       sync.Mutex
-	configDir    string
-	dataDir      string
-	logDir       string
-	torDataDir   string
-	torrcPath    string
-	siteDir      string
-	backendPort  int
-	binary       string
-	settings     config.TorConfig
-	configured   bool
-	reconfigure  chan struct{}
-	cmd          *exec.Cmd
-	onionAddr    string
-	startedAt    time.Time
-	version      string
-	circuits     int
-	enabled      bool
-	done         chan struct{}
-	processErr   error
-	control      *control.Conn
-	controlConn  net.Conn
-	dialer       proxy.ContextDialer
-	backend      net.Listener
-	backendHTTP  *http.Server
-	backendDone  chan struct{}
-	handler      http.Handler
-	vanity       *torVanityJob
-	vanityNotify func(string)
+	mu            sync.RWMutex
+	stopMu        sync.Mutex
+	configDir     string
+	dataDir       string
+	logDir        string
+	torDataDir    string
+	torrcPath     string
+	siteDir       string
+	backendPort   int
+	binary        string
+	settings      config.TorConfig
+	configured    bool
+	reconfigure   chan struct{}
+	cmd           *exec.Cmd
+	onionAddr     string
+	startedAt     time.Time
+	version       string
+	circuits      int
+	enabled       bool
+	done          chan struct{}
+	processErr    error
+	control       *control.Conn
+	controlConn   net.Conn
+	dialer        proxy.ContextDialer
+	backend       net.Listener
+	backendHTTP   *http.Server
+	backendDone   chan struct{}
+	handler       http.Handler
+	vanity        *torVanityJob
+	vanityNotify  func(string)
+	addressLogger func(string)
 }
 
 type torCircuitIDContextKey struct{}
@@ -351,7 +352,7 @@ func (t *TorService) Start(contexts ...context.Context) error {
 		}
 	}
 
-	log.Printf("Tor hidden service: %s", t.GetOnionAddress())
+	t.announceAddress(t.GetOnionAddress())
 	if !waitForTorDescriptor(bootstrapContext, ctrl, controlConnection, events) {
 		log.Printf("Warning: Tor hidden-service descriptor was not uploaded before timeout")
 	}
@@ -731,6 +732,37 @@ func (t *TorService) GetOnionAddress() string {
 	return t.onionAddr
 }
 
+// WaitForOnionAddress waits only for the hostname file, never for Tor bootstrap.
+func (t *TorService) WaitForOnionAddress(timeout time.Duration) string {
+	if address := t.GetOnionAddress(); address != "" || timeout <= 0 {
+		return address
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	defer cancel()
+	_ = t.waitForOnionAddressContext(ctx)
+	return t.GetOnionAddress()
+}
+
+// SetAddressLogger installs the startup output owner and reports an address that already exists.
+func (t *TorService) SetAddressLogger(logger func(string)) {
+	t.mu.Lock()
+	t.addressLogger = logger
+	address := t.onionAddr
+	t.mu.Unlock()
+	if logger != nil && address != "" {
+		logger(address)
+	}
+}
+
+func (t *TorService) announceAddress(address string) {
+	t.mu.RLock()
+	logger := t.addressLogger
+	t.mu.RUnlock()
+	if logger != nil && address != "" {
+		logger(address)
+	}
+}
+
 // IsEnabled returns whether Tor is enabled
 func (t *TorService) IsEnabled() bool {
 	t.mu.RLock()
@@ -1093,6 +1125,7 @@ func (t *TorService) waitForOnionAddressContext(ctx context.Context) error {
 				t.mu.Lock()
 				t.onionAddr = hostname
 				t.mu.Unlock()
+				t.announceAddress(hostname)
 			}
 			if hostname == "" || !strings.HasSuffix(hostname, ".onion") {
 				return fmt.Errorf("tor hostname file contains an invalid address")

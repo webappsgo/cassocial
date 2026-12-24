@@ -213,7 +213,7 @@ if [[ -z "$banner_start" || -z "$banner_started" || -z "$banner_setup" ]]; then
 	printf 'banner line numbers: start=%s started=%s setup=%s\n' "$banner_start" "$banner_started" "$banner_setup"
 	sed -n '1,100p' /runtime/server.log
 else
-	for expected_line in "$PROJECT_NAME: " 'mode: ' 'running as: ' 'started on ' 'Setup URL: '; do
+	for expected_line in "$PROJECT_NAME: " 'mode: ' 'running as: ' 'token: ' 'started on ' 'Setup URL: '; do
 		line_count="$(grep -Fc -- "$expected_line" /runtime/server.log)"
 		if [[ "$line_count" -ne 1 ]]; then
 			__fail "startup banner line '$expected_line' appeared $line_count times"
@@ -222,6 +222,11 @@ else
 	done
 	if (( banner_start >= banner_started || banner_started >= banner_setup )); then
 		__fail 'startup banner lines are out of order'
+	fi
+	listening_line="$(grep -nF -- 'Listening on ' /runtime/server.log | head -n1 | cut -d: -f1 || true)"
+	mode_line="$(grep -nF -- 'Mode: ' /runtime/server.log | head -n1 | cut -d: -f1 || true)"
+	if [[ -z "$listening_line" || -z "$mode_line" ]] || (( listening_line <= banner_setup || mode_line <= banner_setup )); then
+		__fail 'startup completion logs are missing or appear before the banner'
 	fi
 	banner_block="$(sed -n "${banner_start},${banner_setup}p" /runtime/server.log)"
 	while IFS= read -r banner_line; do
@@ -237,8 +242,15 @@ else
 		__fail 'non-TTY startup output contains banner decoration'
 	fi
 fi
-if grep -Fq -- 'token: ' /runtime/server.log; then
-	__fail 'non-interactive startup output disclosed a token'
+operator_token_lines="$(grep -Ec -- '^token: adm_[A-Za-z0-9]{32} \(shown once\)$' /runtime/server.log || true)"
+if [[ "$operator_token_lines" -ne 1 ]]; then
+	__fail 'first-start banner did not disclose exactly one generated operator token'
+else
+	operator_token="$(sed -nE 's/^token: (adm_[A-Za-z0-9]{32}) \(shown once\)$/\1/p' /runtime/server.log)"
+	operator_token_occurrences="$(grep -oF -- "$operator_token" /runtime/server.log | wc -l | tr -d '[:space:]')"
+	if [[ "$operator_token_occurrences" -ne 1 ]]; then
+		__fail 'generated operator token appeared outside its single banner line'
+	fi
 fi
 if ! grep -Fq -- 'no interactive TTY was available for secure disclosure' /runtime/server.log; then
 	__fail 'non-interactive first run did not explain how to disclose the setup token securely'

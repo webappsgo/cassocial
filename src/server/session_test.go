@@ -9,11 +9,14 @@ import (
 
 func newTestSessionManager(t *testing.T) *SessionManager {
 	t.Helper()
-	return NewSessionManager(60) // 60 minute timeout
+	sm := NewSessionManager(60)
+	t.Cleanup(func() { _ = sm.Close() })
+	return sm // 60 minute timeout
 }
 
 func TestNewSessionManager_Default(t *testing.T) {
 	sm := NewSessionManager(0)
+	t.Cleanup(func() { _ = sm.Close() })
 	if sm == nil {
 		t.Fatal("NewSessionManager returned nil")
 	}
@@ -25,8 +28,24 @@ func TestNewSessionManager_Default(t *testing.T) {
 
 func TestNewSessionManager_Custom(t *testing.T) {
 	sm := NewSessionManager(30)
+	t.Cleanup(func() { _ = sm.Close() })
 	if sm.timeout != 30*time.Minute {
 		t.Errorf("timeout = %v, want 30m", sm.timeout)
+	}
+}
+
+func TestSessionManagerCloseStopsCleanupLoop(t *testing.T) {
+	sm := NewSessionManager(60)
+	if err := sm.Close(); err != nil {
+		t.Fatalf("Close: %v", err)
+	}
+	select {
+	case <-sm.cleanupDone:
+	case <-time.After(time.Second):
+		t.Fatal("session cleanup loop did not stop")
+	}
+	if err := sm.Close(); err != nil {
+		t.Fatalf("second Close: %v", err)
 	}
 }
 
@@ -59,6 +78,7 @@ func TestPersistentSessionSeparatesOpaqueIDFromCookieToken(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewPersistentSessionManager: %v", err)
 	}
+	t.Cleanup(func() { _ = sm.Close() })
 	session, err := sm.CreateSession("persistent-user", "persistent", "user", "192.0.2.4", "test-agent")
 	if err != nil {
 		t.Fatalf("CreateSession: %v", err)
@@ -105,6 +125,7 @@ func TestGetSession_NotFound(t *testing.T) {
 
 func TestGetSession_Expired(t *testing.T) {
 	sm := NewSessionManager(0)
+	t.Cleanup(func() { _ = sm.Close() })
 	created, _ := sm.CreateSession("user-1", "alice", "user", "127.0.0.1", "")
 
 	// Manually expire the session
@@ -370,11 +391,13 @@ func TestGetSessionInfo_OtherSession(t *testing.T) {
 // TestCleanupLoop_Fires verifies that the background cleanup goroutine actually executes
 // by setting an extremely short cleanup interval and waiting for it to fire.
 func TestCleanupLoop_Fires(t *testing.T) {
-	sm := NewSessionManager(60)
-	// Override the cleanup interval to 1 ms so the ticker fires immediately.
-	sm.mu.Lock()
-	sm.cleanup = time.Millisecond
-	sm.mu.Unlock()
+	sm := &SessionManager{
+		sessions: make(map[string]*Session),
+		timeout:  time.Hour,
+		cleanup:  time.Millisecond,
+	}
+	sm.startCleanupLoop()
+	t.Cleanup(func() { _ = sm.Close() })
 
 	// Create an already-expired session.
 	created, err := sm.CreateSession("u-loop", "alice", "user", "127.0.0.1", "")
@@ -384,9 +407,6 @@ func TestCleanupLoop_Fires(t *testing.T) {
 	sm.mu.Lock()
 	sm.sessions[created.CookieToken].ExpiresAt = time.Now().Add(-time.Hour)
 	sm.mu.Unlock()
-
-	// Restart the cleanup goroutine with the new short interval.
-	go sm.cleanupLoop()
 
 	// Wait up to 200 ms for the expired session to be removed.
 	deadline := time.Now().Add(200 * time.Millisecond)

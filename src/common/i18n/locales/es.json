@@ -695,6 +695,7 @@
   "cli.banner_running_as_label": "ejecutando como",
   "cli.banner_shown_once": "se muestra una vez",
   "cli.banner_token_label": "token",
+  "cli.banner_admin_token_label": "token",
   "cli.banner_server_label": "Servidor",
   "cli.running_in_mode_label": "modo",
   "cli.signed_in_as": "Sesión iniciada como",

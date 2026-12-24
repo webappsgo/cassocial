@@ -695,6 +695,7 @@
   "cli.banner_running_as_label": "运行身份",
   "cli.banner_shown_once": "仅显示一次",
   "cli.banner_token_label": "令牌",
+  "cli.banner_admin_token_label": "令牌",
   "cli.banner_server_label": "服务器",
   "cli.running_in_mode_label": "模式",
   "cli.signed_in_as": "已登录为",

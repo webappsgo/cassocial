@@ -18,6 +18,7 @@ func persistentMiddlewareForTest(t *testing.T) (*Middleware, *Auth) {
 	if err != nil {
 		t.Fatalf("NewPersistentSessionManager: %v", err)
 	}
+	t.Cleanup(func() { _ = sessions.Close() })
 	middleware := NewMiddleware(auth)
 	middleware.SetSessionManager(sessions)
 	return middleware, auth

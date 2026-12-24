@@ -111,7 +111,7 @@ jobs:
             org.opencontainers.image.revision=${{ env.COMMIT_ID }}
             org.opencontainers.image.url=${{ forgejo.server_url }}/${{ forgejo.repository }}
             org.opencontainers.image.source=${{ forgejo.server_url }}/${{ forgejo.repository }}
-            org.opencontainers.image.documentation=${{ forgejo.server_url }}/${{ forgejo.repository }}
+            org.opencontainers.image.documentation=${{ vars.DOCS_URL || format('{0}/{1}/src/branch/{2}/docs', forgejo.server_url, forgejo.repository, forgejo.event.repository.default_branch) }}
             org.opencontainers.image.licenses=MIT
           annotations: |
             manifest:org.opencontainers.image.vendor=webappsgo
@@ -123,7 +123,7 @@ jobs:
             manifest:org.opencontainers.image.revision=${{ env.COMMIT_ID }}
             manifest:org.opencontainers.image.url=${{ forgejo.server_url }}/${{ forgejo.repository }}
             manifest:org.opencontainers.image.source=${{ forgejo.server_url }}/${{ forgejo.repository }}
-            manifest:org.opencontainers.image.documentation=${{ forgejo.server_url }}/${{ forgejo.repository }}
+            manifest:org.opencontainers.image.documentation=${{ vars.DOCS_URL || format('{0}/{1}/src/branch/{2}/docs', forgejo.server_url, forgejo.repository, forgejo.event.repository.default_branch) }}
             manifest:org.opencontainers.image.licenses=MIT
       - name: Check all-in-one image runtime and Tor health
         run: |

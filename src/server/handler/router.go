@@ -38,6 +38,7 @@ type Router struct {
 	mux                     *chi.Mux
 	middleware              *Middleware
 	db                      *store.DB
+	sessions                *server.SessionManager
 	cfg                     *config.Config
 	authHandlers            *AuthHandlers
 	profileHandlers         *ProfileHandlers
@@ -103,6 +104,31 @@ type Router struct {
 	learnedURLLoaded        bool
 	learnedURLHosts         []string
 	learnedURLSamples       []store.LearnedOriginSample
+}
+
+// StopWorkers stops router-owned background workers before their dependencies close.
+func (rt *Router) StopWorkers() error {
+	if rt == nil {
+		return nil
+	}
+	if rt.sessions == nil {
+		return nil
+	}
+	return rt.sessions.Close()
+}
+
+// Close stops router-owned workers and releases its logger.
+func (rt *Router) Close() error {
+	if rt == nil {
+		return nil
+	}
+	closeErr := rt.StopWorkers()
+	if rt.logger != nil {
+		if err := rt.logger.Close(); err != nil && closeErr == nil {
+			closeErr = err
+		}
+	}
+	return closeErr
 }
 
 type urlRuntimeConfig struct {
@@ -187,14 +213,6 @@ func (rt *Router) OpenAPISpecForGeneration() *swaggerdoc.OpenAPISpec {
 	handler.AddRouterRoutes(patterns, api, adminPath)
 	rt.routeRegistry.EnrichFromOpenAPI(handler.Spec(), api)
 	return handler.Spec()
-}
-
-// Close releases router-owned resources opened while the server is initialized.
-func (rt *Router) Close() error {
-	if rt == nil || rt.logger == nil {
-		return nil
-	}
-	return rt.logger.Close()
 }
 
 type healthProject struct {
@@ -702,6 +720,7 @@ func NewRouterWithSetupToken(db *store.DB, authService *Auth, cfg *config.Config
 		middleware:           middleware,
 		logger:               logger,
 		db:                   db,
+		sessions:             sessions,
 		cfg:                  cfg,
 		authHandlers:         NewAuthHandlers(authService, db, mailer, siteURL),
 		profileHandlers:      NewProfileHandlers(db, cfg.Server.BaseURL),

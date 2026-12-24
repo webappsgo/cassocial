@@ -695,6 +695,7 @@
   "cli.banner_running_as_label": "يعمل باسم",
   "cli.banner_shown_once": "يُعرض مرة واحدة",
   "cli.banner_token_label": "رمز",
+  "cli.banner_admin_token_label": "رمز",
   "cli.banner_server_label": "الخادم",
   "cli.running_in_mode_label": "الوضع",
   "cli.signed_in_as": "تم تسجيل الدخول باسم",

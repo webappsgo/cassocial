@@ -24,6 +24,7 @@ func TestRegisteredServerPagesDoNotReturnServerErrors(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(func() { _ = sessions.Close() })
 	rt.middleware.SetSessionManager(sessions)
 	rt.authHandlers.sessions = sessions
 	session, err := sessions.CreateAdminSession(admin.ID, admin.Username, "admin", "127.0.0.1", "page-crawl")

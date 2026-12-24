@@ -58,7 +58,7 @@ func TestBuildKeepsStartupLinesInSpecOrder(t *testing.T) {
 		SetupURL:        "https://social.example/server/admin/setup",
 	})
 
-	var lines []string
+	lines := make([]string, 0)
 	for _, group := range result.Groups {
 		for _, line := range group {
 			lines = append(lines, line.Plain)
@@ -84,14 +84,15 @@ func TestBuildKeepsStartupLinesInSpecOrder(t *testing.T) {
 	}
 }
 
-func TestBuildNeverDisclosesAdminToken(t *testing.T) {
+func TestBuildDisclosesOnlySuppliedAdminToken(t *testing.T) {
+	const token = "adm_0123456789abcdefghijklmnopqrstuv"
 	result := Build(ServerBannerInfo{
 		AppName:         "cassocial",
 		Version:         "1.2.3",
 		AppMode:         "production",
 		StartupDatetime: "December 04, 2026 at 18:19:15 EST",
 		URLs:            []string{"https://social.example"},
-		SetupURL:        "https://social.example/server/admin/setup",
+		AdminToken:      token,
 	})
 	var lines []string
 	for _, group := range result.Groups {
@@ -99,10 +100,37 @@ func TestBuildNeverDisclosesAdminToken(t *testing.T) {
 			lines = append(lines, line.Plain)
 		}
 	}
-	if strings.Contains(strings.Join(lines, "\n"), "token") {
+	if got, want := lines[len(lines)-2], "token: "+token+" (shown once)"; got != want {
+		t.Fatalf("admin token banner line = %q, want %q", got, want)
+	}
+	if lines[len(lines)-1] != "started on December 04, 2026 at 18:19:15 EST" {
+		t.Fatalf("started line must follow the token, got %#v", lines)
+	}
+	if result.MicroToken != token {
+		t.Fatalf("small-layout admin token = %q, want supplied token", result.MicroToken)
+	}
+	if len(result.After) != 0 {
+		t.Fatalf("post-banner lines = %#v, want none", result.After)
+	}
+
+	withoutToken := Build(ServerBannerInfo{
+		AppName:         "cassocial",
+		Version:         "1.2.3",
+		AppMode:         "production",
+		StartupDatetime: "December 04, 2026 at 18:19:15 EST",
+		URLs:            []string{"https://social.example"},
+		SetupURL:        "https://social.example/server/admin/setup",
+	})
+	lines = lines[:0]
+	for _, group := range withoutToken.Groups {
+		for _, line := range group {
+			lines = append(lines, line.Plain)
+		}
+	}
+	if strings.Contains(strings.Join(lines, "\n"), token) {
 		t.Fatalf("server banner disclosed an admin token: %#v", lines)
 	}
-	if len(result.After) != 1 || result.After[0] != "Setup URL: https://social.example/server/admin/setup" {
-		t.Fatalf("post-banner lines = %#v, want setup URL only", result.After)
+	if len(withoutToken.After) != 1 || withoutToken.After[0] != "Setup URL: https://social.example/server/admin/setup" {
+		t.Fatalf("post-banner lines = %#v, want setup URL only", withoutToken.After)
 	}
 }

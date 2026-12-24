@@ -4,6 +4,8 @@
   <div class="cluster">
     <span><a href="{{.AdminBase}}/info">{{.SiteName}} {{.AppVersion}}</a></span>
     <span aria-hidden="true">•</span>
+    <span><a href="{{.Footer.DocsURL}}" target="_blank" rel="noopener noreferrer">{{t "footer.docs"}}</a></span>
+    <span aria-hidden="true">•</span>
     <span>
       {{if eq .ServerStatus "healthy"}}
       <span class="status status-ok" title="{{t "footer.status.healthy_title"}}" aria-hidden="true">●</span><span>{{t "footer.status.healthy"}}</span>
@@ -49,6 +51,8 @@
   </p>
   <p>
     <a href="https://github.com/webappsgo/cassocial" target="_blank" rel="noopener noreferrer">{{t "footer.made_with"}}</a> ❤️
+    <span>•</span>
+    <a href="{{.Footer.DocsURL}}" target="_blank" rel="noopener noreferrer">{{t "footer.docs"}}</a>
     <span>•</span>
     <span>{{.Footer.ProjectVersion}}</span>
   </p>

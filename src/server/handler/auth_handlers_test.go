@@ -151,6 +151,7 @@ func attachTestSessionManager(t *testing.T, h *AuthHandlers) {
 	if err != nil {
 		t.Fatalf("NewPersistentSessionManager: %v", err)
 	}
+	t.Cleanup(func() { _ = sessions.Close() })
 	h.sessions = sessions
 }
 

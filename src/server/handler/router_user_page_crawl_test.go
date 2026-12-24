@@ -18,6 +18,7 @@ func TestRegisteredUserPagesDoNotReturnServerErrors(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(func() { _ = sessions.Close() })
 	rt.middleware.SetSessionManager(sessions)
 	session, err := sessions.CreateSession(userID, "pagecrawluser", "user", "127.0.0.1", "page-crawl")
 	if err != nil {

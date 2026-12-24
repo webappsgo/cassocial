@@ -421,6 +421,48 @@ func TestShutdown(t *testing.T) {
 	}
 }
 
+type shutdownTrackingHandler struct {
+	db             *store.DB
+	closed         bool
+	databaseClosed bool
+}
+
+func (h *shutdownTrackingHandler) ServeHTTP(http.ResponseWriter, *http.Request) {}
+
+func (h *shutdownTrackingHandler) Close() error {
+	h.closed = true
+	var value int
+	h.databaseClosed = h.db.QueryRowR(`SELECT 1`).Scan(&value) != nil
+	return nil
+}
+
+func TestShutdownClosesHandler(t *testing.T) {
+	db, err := store.Connect("sqlite", ":memory:")
+	if err != nil {
+		t.Fatalf("store.Connect: %v", err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	if err := db.EnsureSchema(); err != nil {
+		t.Fatalf("EnsureSchema: %v", err)
+	}
+
+	handler := &shutdownTrackingHandler{db: db}
+	cfg := &config.Config{DataDir: t.TempDir(), Server: config.ServerConfig{Address: "127.0.0.1", Port: 0, Mode: "production"}}
+	s, err := New(cfg, db, handler, "1.2.3-test")
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	if err := s.Shutdown(); err != nil {
+		t.Fatalf("Shutdown: %v", err)
+	}
+	if !handler.closed {
+		t.Fatal("Shutdown did not close the HTTP handler")
+	}
+	if !handler.databaseClosed {
+		t.Fatal("Shutdown closed the HTTP handler before the database")
+	}
+}
+
 func TestGetHealthStatus_IsShuttingDown(t *testing.T) {
 	s := newTestServer(t)
 	s.isShuttingDown = true

@@ -128,6 +128,7 @@ func TestExpiredBrowserSessionIsRestrictedAndRotated(t *testing.T) {
 		t.Fatalf("expire password: %v", err)
 	}
 	sessions := server.NewSessionManager(60)
+	t.Cleanup(func() { _ = sessions.Close() })
 	h.sessions = sessions
 	session, err := sessions.CreateSession(user.ID, user.Username, user.Role, "192.0.2.1", "test")
 	if err != nil {

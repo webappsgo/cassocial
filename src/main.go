@@ -15,6 +15,7 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	commonbanner "github.com/webappsgo/cassocial/src/common/banner"
@@ -705,13 +706,50 @@ func run(args []string) int {
 	srv.SetAutoInstallPolicy(startedElevated && runtime.GOOS != "windows", updateRestartSupported)
 	srv.SetRestartSupported(restartSupported)
 	router.SetRestartRequester(srv.RequestRestart, restartSupported)
+	var startupOutputMu sync.Mutex
+	startupBannerPrinted := false
+	startupOverlayAddresses := make(map[string]string, 2)
+	announceOverlay := func(network string) func(string) {
+		return func(address string) {
+			startupOutputMu.Lock()
+			defer startupOutputMu.Unlock()
+			if address == "" || startupOverlayAddresses[network] == address {
+				return
+			}
+			startupOverlayAddresses[network] = address
+			if startupBannerPrinted {
+				log.Printf("%s: %s", network, address)
+			}
+		}
+	}
+	srv.TorService().SetAddressLogger(announceOverlay("Tor"))
+	srv.I2PManager().SetAddressLogger(announceOverlay("I2P"))
 	srv.SetStartupBannerHook(func() {
 		info := serverStartupBanner(cfg, srv, router, *lang, setupTokenStore != nil, time.Now())
 		if err := serverbanner.Validate(info); err != nil {
 			log.Printf("Could not render startup banner: %v", err)
 			return
 		}
+		startupOutputMu.Lock()
+		defer startupOutputMu.Unlock()
 		commonbanner.Print(serverbanner.Build(info))
+		log.Printf("Listening on %s", net.JoinHostPort(cfg.Server.Address, strconv.Itoa(cfg.Server.Port)))
+		log.Printf("Mode: %s", config.GetAppModeString(cfg.Server.Mode, cfg.Server.Debug))
+		onion := strings.TrimPrefix(info.OnionURL, "http://")
+		if onion == "" {
+			onion = startupOverlayAddresses["Tor"]
+		}
+		if onion != "" {
+			log.Printf("Tor: %s", onion)
+		}
+		i2p := strings.TrimPrefix(info.I2PURL, "http://")
+		if i2p == "" {
+			i2p = startupOverlayAddresses["I2P"]
+		}
+		if i2p != "" {
+			log.Printf("I2P: %s", i2p)
+		}
+		startupBannerPrinted = true
 		if setupTokenToDisclose != "" {
 			logging.ConsoleMu.Lock()
 			_, _ = os.Stdout.WriteString(setupTokenDisclosure(router.Translate("setup.token.label", *lang), setupTokenToDisclose))
@@ -798,6 +836,12 @@ func serverStartupBanner(cfg *config.Config, srv *server.Server, router *handler
 		URLs:            urls,
 		Port:            strconv.Itoa(cfg.Server.Port),
 		Translate:       func(key string) string { return router.Translate(key, lang) },
+		AdminToken: func() string {
+			if cfg.Server.TokenGenerated {
+				return cfg.Server.OperatorToken
+			}
+			return ""
+		}(),
 	}
 	info.RunUser = strconv.Itoa(os.Geteuid())
 	if current, err := user.Current(); err == nil {
@@ -814,8 +858,36 @@ func serverStartupBanner(cfg *config.Config, srv *server.Server, router *handler
 	if addresses := config.DiscoveredPublicIPs(); len(addresses) > 0 {
 		info.GlobalIP = addresses[0].String()
 	}
+	onionAddress := ""
+	i2pAddress := ""
+	var overlayWait sync.WaitGroup
+	if status := srv.TorService().GetStatus(); status["enabled"] == true {
+		overlayWait.Add(1)
+		go func() {
+			defer overlayWait.Done()
+			onionAddress = srv.TorService().WaitForOnionAddress(5 * time.Second)
+		}()
+	}
+	i2pState, _, currentI2PAddress := srv.I2PManager().State()
+	switch i2pState {
+	case "starting", "building":
+		overlayWait.Add(1)
+		go func() {
+			defer overlayWait.Done()
+			i2pAddress = srv.I2PManager().WaitForAddress(5 * time.Second)
+		}()
+	case "running":
+		i2pAddress = currentI2PAddress
+	}
+	overlayWait.Wait()
+	if onionAddress != "" {
+		info.OnionURL = "http://" + onionAddress
+	}
 	if onion := srv.TorService().GetOnionAddress(); onion != "" {
 		info.OnionURL = "http://" + onion
+	}
+	if i2pAddress != "" {
+		info.I2PURL = "http://" + i2pAddress
 	}
 	if state, _, address := srv.I2PManager().State(); state == "running" && address != "" {
 		info.I2PURL = "http://" + address

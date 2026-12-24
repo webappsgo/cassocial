@@ -695,6 +695,7 @@
   "cli.banner_running_as_label": "running as",
   "cli.banner_shown_once": "shown once",
   "cli.banner_token_label": "token",
+  "cli.banner_admin_token_label": "token",
   "cli.banner_server_label": "Server",
   "cli.running_in_mode_label": "mode",
   "cli.signed_in_as": "Signed in as",

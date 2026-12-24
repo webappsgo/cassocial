@@ -47,8 +47,8 @@ func newTestRouter(t *testing.T) *Router {
 	}
 	router := NewRouter(db, authSvc, cfg, "")
 	t.Cleanup(func() {
-		if router.logger != nil {
-			_ = router.logger.Close()
+		if err := router.Close(); err != nil {
+			t.Errorf("close test router workers: %v", err)
 		}
 	})
 	return router
@@ -698,6 +698,7 @@ func TestAdminLogoutIsScopedToAuthenticatedAdminUsername(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(func() { _ = sessions.Close() })
 	rt.middleware.SetSessionManager(sessions)
 	rt.authHandlers.sessions = sessions
 	rt.authHandlers.adminBase = "/server/administration"

@@ -695,6 +695,7 @@
   "cli.banner_running_as_label": "実行ユーザー",
   "cli.banner_shown_once": "1回のみ表示",
   "cli.banner_token_label": "トークン",
+  "cli.banner_admin_token_label": "トークン",
   "cli.banner_server_label": "サーバー",
   "cli.running_in_mode_label": "モード",
   "cli.signed_in_as": "ログイン中のユーザー",

@@ -46,11 +46,13 @@ type RestoreRequest struct {
 
 // Server represents the HTTP server
 type Server struct {
-	config              *config.Config
-	runtimeLimits       atomic.Pointer[config.LimitConfig]
-	runtimeLimitApplier interface{ SetRuntimeLimits(config.LimitConfig) }
-	runtimeTorApplier   interface{ SetRuntimeTorConfig(config.TorConfig) }
-	runtimeURLApplier   interface {
+	config               *config.Config
+	handlerCloser        interface{ Close() error }
+	handlerWorkerStopper interface{ StopWorkers() error }
+	runtimeLimits        atomic.Pointer[config.LimitConfig]
+	runtimeLimitApplier  interface{ SetRuntimeLimits(config.LimitConfig) }
+	runtimeTorApplier    interface{ SetRuntimeTorConfig(config.TorConfig) }
+	runtimeURLApplier    interface {
 		SetRuntimeURLConfig(string, config.URLDetectionConfig)
 	}
 	runtimeConfigManager     *runtimeLimitConfigManager
@@ -158,6 +160,12 @@ func New(cfg *config.Config, db *store.DB, h http.Handler, version string) (*Ser
 	}
 	if limitAware, ok := h.(interface{ SetRuntimeLimits(config.LimitConfig) }); ok {
 		s.runtimeLimitApplier = limitAware
+	}
+	if closer, ok := h.(interface{ Close() error }); ok {
+		s.handlerCloser = closer
+	}
+	if workerStopper, ok := h.(interface{ StopWorkers() error }); ok {
+		s.handlerWorkerStopper = workerStopper
 	}
 	if torAware, ok := h.(interface{ SetRuntimeTorConfig(config.TorConfig) }); ok {
 		s.runtimeTorApplier = torAware
@@ -1414,11 +1422,23 @@ func (s *Server) pendingRestore() (RestoreRequest, bool) {
 }
 
 func (s *Server) restoreAndRestart(request RestoreRequest) error {
-	if err := s.Shutdown(); err != nil {
+	if err := s.shutdown(false); err != nil {
 		return fmt.Errorf("shutdown before restore: %w", err)
 	}
-	if err := s.db.Close(); err != nil {
-		return fmt.Errorf("close database before restore: %w", err)
+	databaseCloseErr := s.db.Close()
+	if databaseCloseErr != nil {
+		log.Printf("Warning: error closing database before restore: %v", databaseCloseErr)
+	}
+	log.Println("Server shutdown complete")
+	var handlerCloseErr error
+	if s.handlerCloser != nil {
+		handlerCloseErr = s.handlerCloser.Close()
+	}
+	if databaseCloseErr != nil {
+		return fmt.Errorf("close database before restore: %w", databaseCloseErr)
+	}
+	if handlerCloseErr != nil {
+		return fmt.Errorf("close HTTP handler before restore: %w", handlerCloseErr)
 	}
 	service := backupservice.NewBackupService(s.config, s.db)
 	service.AppVersion = s.version
@@ -1430,13 +1450,10 @@ func (s *Server) restoreAndRestart(request RestoreRequest) error {
 
 // Shutdown gracefully shuts down the server
 func (s *Server) Shutdown() error {
-	if s.cache != nil {
-		defer func() {
-			if err := s.cache.Close(); err != nil {
-				log.Printf("Warning: error closing cache backend: %v", err)
-			}
-		}()
-	}
+	return s.shutdown(true)
+}
+
+func (s *Server) shutdown(closeDatabase bool) error {
 	s.isShuttingDown = true
 	if s.runtimeConfigCancel != nil {
 		s.runtimeConfigCancel()
@@ -1448,8 +1465,26 @@ func (s *Server) Shutdown() error {
 	}
 	s.healthProbe.SetShuttingDown()
 
-	// Stop background services before the HTTP server so in-flight scheduled
-	// work and the Tor process wind down cleanly ahead of the listener.
+	// Create context with timeout
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+
+	var shutdownErr error
+	log.Println("Shutting down HTTP server...")
+	if err := s.httpServer.Shutdown(ctx); err != nil {
+		shutdownErr = errors.Join(shutdownErr, fmt.Errorf("server shutdown failed: %w", err))
+		if closeErr := s.httpServer.Close(); closeErr != nil && !errors.Is(closeErr, http.ErrServerClosed) {
+			shutdownErr = errors.Join(shutdownErr, fmt.Errorf("force close HTTP server: %w", closeErr))
+		}
+	}
+	if s.httpsServer != nil {
+		if err := s.httpsServer.Shutdown(ctx); err != nil {
+			shutdownErr = errors.Join(shutdownErr, fmt.Errorf("HTTPS server shutdown failed: %w", err))
+			if closeErr := s.httpsServer.Close(); closeErr != nil && !errors.Is(closeErr, http.ErrServerClosed) {
+				shutdownErr = errors.Join(shutdownErr, fmt.Errorf("force close HTTPS server: %w", closeErr))
+			}
+		}
+	}
 	s.scheduler.Stop()
 	if s.clusterAssetCancel != nil {
 		s.clusterAssetCancel()
@@ -1463,23 +1498,25 @@ func (s *Server) Shutdown() error {
 		s.torCancel()
 	}
 	if s.torDone != nil {
-		<-s.torDone
+		select {
+		case <-s.torDone:
+		case <-time.After(10 * time.Second):
+			log.Printf("WARN: Tor service did not stop within 10 seconds")
+		}
 	}
 	if err := s.i2p.Close(); err != nil {
 		log.Printf("Warning: error stopping I2P eepsite: %v", err)
 	}
-
-	// Create context with timeout
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
-
-	log.Println("Shutting down HTTP server...")
-	if err := s.httpServer.Shutdown(ctx); err != nil {
-		return fmt.Errorf("server shutdown failed: %w", err)
+	if s.handlerWorkerStopper != nil {
+		if err := s.handlerWorkerStopper.StopWorkers(); err != nil {
+			log.Printf("Warning: error stopping HTTP handler workers: %v", err)
+		}
 	}
-	if s.httpsServer != nil {
-		if err := s.httpsServer.Shutdown(ctx); err != nil {
-			return fmt.Errorf("HTTPS server shutdown failed: %w", err)
+	if s.cache != nil {
+		cache := s.cache
+		s.cache = nil
+		if err := cache.Close(); err != nil {
+			log.Printf("Warning: error closing cache backend: %v", err)
 		}
 	}
 	if s.healthCancel != nil {
@@ -1490,9 +1527,21 @@ func (s *Server) Shutdown() error {
 			log.Printf("Warning: could not persist health request counters: %v", err)
 		}
 	}
+	if closeDatabase && s.db != nil {
+		if err := s.db.Close(); err != nil {
+			log.Printf("Warning: error closing database connections: %v", err)
+		}
+	}
 
-	log.Println("Server shutdown complete")
-	return nil
+	if closeDatabase {
+		log.Println("Server shutdown complete")
+	}
+	if closeDatabase && s.handlerCloser != nil {
+		if err := s.handlerCloser.Close(); err != nil {
+			shutdownErr = errors.Join(shutdownErr, fmt.Errorf("close HTTP handler resources: %w", err))
+		}
+	}
+	return shutdownErr
 }
 
 // HealthResponse represents the complete health check response (AI.md PART 16)

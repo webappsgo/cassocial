@@ -77,6 +77,7 @@ func TestCreateSession_RandError(t *testing.T) {
 	defer func() { randReaderSession = orig }()
 
 	sm := NewSessionManager(60)
+	t.Cleanup(func() { _ = sm.Close() })
 	_, err := sm.CreateSession("user-1", "alice", "user", "127.0.0.1", "TestBrowser")
 	if err == nil {
 		t.Error("CreateSession should return error when generateSessionID fails")

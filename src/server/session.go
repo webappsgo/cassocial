@@ -46,6 +46,9 @@ type SessionManager struct {
 	adminTimeout time.Duration
 	repository   *store.DB
 	cleanup      time.Duration
+	cleanupStop  chan struct{}
+	cleanupDone  chan struct{}
+	cleanupOnce  sync.Once
 }
 
 // NewSessionManager creates a new SessionManager
@@ -61,8 +64,7 @@ func NewSessionManager(timeoutMinutes int) *SessionManager {
 		cleanup:      time.Minute * 15, // Cleanup every 15 minutes
 	}
 
-	// Start cleanup goroutine
-	go sm.cleanupLoop()
+	sm.startCleanupLoop()
 
 	return sm
 }
@@ -87,8 +89,27 @@ func NewPersistentSessionManager(userTimeoutMinutes int, db *store.DB) (*Session
 		repository:   db,
 		cleanup:      15 * time.Minute,
 	}
-	go sm.cleanupLoop()
+	sm.startCleanupLoop()
 	return sm, nil
+}
+
+func (sm *SessionManager) startCleanupLoop() {
+	sm.cleanupStop = make(chan struct{})
+	sm.cleanupDone = make(chan struct{})
+	go func() {
+		defer close(sm.cleanupDone)
+		sm.cleanupLoop()
+	}()
+}
+
+// Close stops the expired-session cleanup loop before its backing store closes.
+func (sm *SessionManager) Close() error {
+	if sm == nil || sm.cleanupStop == nil {
+		return nil
+	}
+	sm.cleanupOnce.Do(func() { close(sm.cleanupStop) })
+	<-sm.cleanupDone
+	return nil
 }
 
 // CreateSession creates a new session for a user
@@ -535,9 +556,14 @@ func (sm *SessionManager) cleanupLoop() {
 	ticker := time.NewTicker(sm.cleanup)
 	defer ticker.Stop()
 
-	for range ticker.C {
-		if err := sm.cleanupExpired(); err != nil {
-			log.Printf("failed to clean up browser sessions: %v", err)
+	for {
+		select {
+		case <-sm.cleanupStop:
+			return
+		case <-ticker.C:
+			if err := sm.cleanupExpired(); err != nil {
+				log.Printf("failed to clean up browser sessions: %v", err)
+			}
 		}
 	}
 }

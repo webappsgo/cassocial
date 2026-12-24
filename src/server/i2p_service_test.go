@@ -98,6 +98,21 @@ func TestStartDedicatedI2PWithSAMBridge(t *testing.T) {
 	}
 }
 
+func TestI2PManagerWaitForAddressFindsLateAddress(t *testing.T) {
+	manager := &I2PManager{state: "building"}
+	expected := strings.Repeat("a", 52) + ".b32.i2p"
+	go func() {
+		time.Sleep(50 * time.Millisecond)
+		manager.mu.Lock()
+		manager.state = "running"
+		manager.address = expected
+		manager.mu.Unlock()
+	}()
+	if got := manager.WaitForAddress(time.Second); got != expected {
+		t.Fatalf("WaitForAddress() = %q, want %q", got, expected)
+	}
+}
+
 func TestSAMSessionCreationStopsOnContextCancellation(t *testing.T) {
 	root := newI2PTestDir(t)
 	keyBytes := make([]byte, 391)

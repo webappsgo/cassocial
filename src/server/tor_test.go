@@ -687,6 +687,23 @@ func TestWaitForOnionAddress_ReadsHostnameFile(t *testing.T) {
 	}
 }
 
+func TestWaitForOnionAddressFindsLateHostnameWithinTimeout(t *testing.T) {
+	ts := NewTorService(t.TempDir())
+	expected := strings.Repeat("b", 56) + ".onion"
+	if err := os.MkdirAll(ts.siteDir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	go func() {
+		time.Sleep(50 * time.Millisecond)
+		if err := os.WriteFile(filepath.Join(ts.siteDir, "hostname"), []byte(expected), 0600); err != nil {
+			t.Errorf("write delayed hostname: %v", err)
+		}
+	}()
+	if got := ts.WaitForOnionAddress(time.Second); got != expected {
+		t.Fatalf("WaitForOnionAddress() = %q, want %q", got, expected)
+	}
+}
+
 func TestTorHealthFeatureLifecycleContract(t *testing.T) {
 	tests := []struct {
 		name         string

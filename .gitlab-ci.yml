@@ -491,7 +491,7 @@ docker:aio:
         --label "org.opencontainers.image.revision=$COMMIT_ID" \
         --label "org.opencontainers.image.url=$CI_PROJECT_URL" \
         --label "org.opencontainers.image.source=$CI_PROJECT_URL" \
-        --label "org.opencontainers.image.documentation=$CI_PROJECT_URL" \
+        --label "org.opencontainers.image.documentation=${DOCS_URL:-${CI_PROJECT_URL}/-/tree/${CI_DEFAULT_BRANCH}/docs}" \
         --annotation "manifest:org.opencontainers.image.vendor=$PROJECT_ORG" \
         --annotation "manifest:org.opencontainers.image.authors=$PROJECT_ORG" \
         --annotation "manifest:org.opencontainers.image.title=$PROJECT_NAME-aio" \
@@ -502,7 +502,7 @@ docker:aio:
         --annotation "manifest:org.opencontainers.image.revision=$COMMIT_ID" \
         --annotation "manifest:org.opencontainers.image.url=$CI_PROJECT_URL" \
         --annotation "manifest:org.opencontainers.image.source=$CI_PROJECT_URL" \
-        --annotation "manifest:org.opencontainers.image.documentation=$CI_PROJECT_URL" \
+        --annotation "manifest:org.opencontainers.image.documentation=${DOCS_URL:-${CI_PROJECT_URL}/-/tree/${CI_DEFAULT_BRANCH}/docs}" \
         "$@" --push .
       docker build -f docker/Dockerfile.aio -t cassocial:ci-aio-publish-check .
       tests/image.sh cassocial:ci-aio-publish-check

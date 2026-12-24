@@ -20,6 +20,7 @@ type ServerBannerInfo struct {
 	OnionURL        string
 	I2PURL          string
 	SMTPAddress     string
+	AdminToken      string
 	RunUser         string
 	RunGroup        string
 	GlobalIP        string
@@ -66,8 +67,12 @@ func Build(info ServerBannerInfo) common.Banner {
 	for _, url := range info.URLs {
 		lines = append(lines, common.Line{Icon: "🌐", Plain: url})
 	}
+	if info.AdminToken != "" {
+		lines = append(lines, common.Line{Icon: "🔑", Plain: label("cli.banner_admin_token_label", "token") + ": " + info.AdminToken + " (" + label("cli.banner_shown_once", "shown once") + ")"})
+	}
 	lines = append(lines, common.Line{Icon: "✅", Plain: label("cli.banner_started_label", "started on") + " " + info.StartupDatetime})
 	banner := common.Banner{Groups: [][]common.Line{lines}, Micro: info.AppName}
+	banner.MicroToken = info.AdminToken
 	if info.SetupURL != "" {
 		banner.After = append(banner.After, label("cli.banner_setup_url_label", "Setup URL")+": "+info.SetupURL)
 	}

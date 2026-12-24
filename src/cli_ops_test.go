@@ -121,6 +121,7 @@ func TestServiceTemplateReplacerAndExecutableFiles(t *testing.T) {
 	unit := serviceTemplateReplacer(cfg, "/usr/local/bin/cassocial", "cassocial").Replace(systemdUnitTemplate)
 	for _, expected := range []string{
 		"ExecStart=/usr/local/bin/cassocial",
+		"Documentation=" + config.ProjectDocsURL,
 		"--config /tmp/cassocial-config",
 		"--data /tmp/cassocial-data",
 		"/var/run/casapps/cassocial/cassocial.pid",
@@ -131,6 +132,10 @@ func TestServiceTemplateReplacerAndExecutableFiles(t *testing.T) {
 	}
 	if strings.Contains(unit, "{") {
 		t.Fatal("service unit contains an unresolved template placeholder")
+	}
+	userUnit := serviceTemplateReplacer(cfg, "/usr/local/bin/cassocial", "cassocial").Replace(systemdUserUnitTemplate)
+	if !strings.Contains(userUnit, "Documentation="+config.ProjectDocsURL) || strings.Contains(userUnit, "{") {
+		t.Fatalf("systemd user unit documentation link is missing or unresolved: %s", userUnit)
 	}
 
 	root := t.TempDir()

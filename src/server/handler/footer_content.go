@@ -33,6 +33,7 @@ type adminFooterPageData struct {
 
 type footerTemplateData struct {
 	CustomHTML     template.HTML
+	DocsURL        string
 	TorEnabled     bool
 	TorRunning     bool
 	TorExpose      bool
@@ -177,6 +178,7 @@ func (rt *Router) footerVariables(r *http.Request) map[string]string {
 func (rt *Router) footerTemplateData(r *http.Request) footerTemplateData {
 	data := footerTemplateData{
 		CustomHTML:     rt.operatorHTML(r, "footer"),
+		DocsURL:        config.ProjectDocsURL,
 		TorExpose:      rt.torConfig().Expose,
 		I2PEnabled:     rt.cfg.Server.I2P.Enabled,
 		ProjectVersion: appVersionString,

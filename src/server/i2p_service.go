@@ -45,18 +45,19 @@ type I2PService struct {
 }
 
 type I2PManager struct {
-	mu        sync.RWMutex
-	config    config.I2PConfig
-	configDir string
-	dataDir   string
-	logDir    string
-	handler   http.Handler
-	service   *I2PService
-	cancel    context.CancelFunc
-	state     string
-	provider  string
-	address   string
-	startedAt time.Time
+	mu            sync.RWMutex
+	config        config.I2PConfig
+	configDir     string
+	dataDir       string
+	logDir        string
+	handler       http.Handler
+	service       *I2PService
+	cancel        context.CancelFunc
+	state         string
+	provider      string
+	address       string
+	startedAt     time.Time
+	addressLogger func(string)
 }
 
 func NewI2PManager(cfg config.I2PConfig, configDir, dataDir, logDir string, handler http.Handler) *I2PManager {
@@ -133,8 +134,10 @@ func (m *I2PManager) run(ctx context.Context) {
 			m.provider = "sam"
 		}
 		activeProvider := m.provider
+		address := m.address
 		m.mu.Unlock()
-		log.Printf("I2P eepsite started (%s): %s", activeProvider, service.Address())
+		m.announceAddress(address)
+		log.Printf("I2P eepsite started (%s)", activeProvider)
 		err = service.monitor(ctx)
 		if ctx.Err() != nil {
 			return
@@ -184,6 +187,51 @@ func (m *I2PManager) State() (string, string, string) {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
 	return m.state, m.provider, m.address
+}
+
+// WaitForAddress waits for an in-progress eepsite to expose its public address.
+func (m *I2PManager) WaitForAddress(timeout time.Duration) string {
+	if timeout <= 0 {
+		return ""
+	}
+	deadline := time.NewTimer(timeout)
+	defer deadline.Stop()
+	ticker := time.NewTicker(100 * time.Millisecond)
+	defer ticker.Stop()
+	for {
+		state, _, address := m.State()
+		if state == "running" && address != "" {
+			return address
+		}
+		if state != "starting" && state != "building" {
+			return ""
+		}
+		select {
+		case <-deadline.C:
+			return ""
+		case <-ticker.C:
+		}
+	}
+}
+
+// SetAddressLogger installs the startup output owner and reports an address that already exists.
+func (m *I2PManager) SetAddressLogger(logger func(string)) {
+	m.mu.Lock()
+	m.addressLogger = logger
+	address := m.address
+	m.mu.Unlock()
+	if logger != nil && address != "" {
+		logger(address)
+	}
+}
+
+func (m *I2PManager) announceAddress(address string) {
+	m.mu.RLock()
+	logger := m.addressLogger
+	m.mu.RUnlock()
+	if logger != nil && address != "" {
+		logger(address)
+	}
 }
 
 func (m *I2PManager) HealthFeature() map[string]interface{} {

@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/webappsgo/cassocial/src/config"
 	"github.com/webappsgo/cassocial/src/server"
 	"github.com/webappsgo/cassocial/src/server/store"
 )
@@ -50,6 +51,7 @@ func TestAdminInfoPageRequiresAdminSessionAndRendersRuntimeDetails(t *testing.T)
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(func() { _ = sessions.Close() })
 	rt.middleware.SetSessionManager(sessions)
 	session, err := sessions.CreateAdminSession(admin.ID, admin.Username, "admin", "127.0.0.1", "test")
 	if err != nil {
@@ -62,7 +64,7 @@ func TestAdminInfoPageRequiresAdminSessionAndRendersRuntimeDetails(t *testing.T)
 	if response.Code != http.StatusOK {
 		t.Fatalf("authenticated info request = %d: %s", response.Code, response.Body.String())
 	}
-	for _, expected := range []string{"Server Information", "Build", "Environment", "Runtime dependencies", "Database driver", "/server/administration/info"} {
+	for _, expected := range []string{"Server Information", "Build", "Environment", "Runtime dependencies", "Database driver", "/server/administration/info", `href="` + config.ProjectDocsURL + `"`} {
 		if !strings.Contains(response.Body.String(), expected) {
 			t.Errorf("admin info page does not contain %q", expected)
 		}

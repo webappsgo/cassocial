@@ -353,6 +353,7 @@ func TestClusterExportInventoryMatchesTableOwnershipAndDestinations(t *testing.T
 		"srv_cluster_nodes":           "none (legacy table; current cluster state uses nodes)",
 		"srv_ip_allowlist":            "none (legacy table migrated to security_allowlist)",
 		"usr_privacy_subjects_legacy": "none (legacy subject mappings are copied to privacy_subjects)",
+		"usr_passkey_challenges":      "none (legacy challenges are migrated to webauthn_challenges)",
 		"usr_user_data_requests":      "none (legacy requests are migrated to privacy_requests)",
 		"usr_user_reauth_proofs":      "none (legacy proofs are migrated to reauth_proofs)",
 		"usr_two_factor_backup_codes": "none (legacy table; current recovery keys replace backup codes)",

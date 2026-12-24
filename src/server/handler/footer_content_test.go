@@ -143,4 +143,7 @@ func TestPublicFooterRendersSanitizedCustomBlockOnlyWhenPresent(t *testing.T) {
 	if strings.Contains(body, "<script>bad()</script>") || !strings.Contains(body, "Powered by Cassocial") {
 		t.Fatalf("custom footer sanitizer output is invalid: %s", body)
 	}
+	if !strings.Contains(body, `href="`+config.ProjectDocsURL+`"`) || !strings.Contains(body, `>Docs</a>`) {
+		t.Fatalf("public footer does not link to canonical documentation: %s", body)
+	}
 }

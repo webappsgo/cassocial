@@ -695,6 +695,7 @@
   "cli.banner_running_as_label": "eseguito come",
   "cli.banner_shown_once": "mostrato una volta",
   "cli.banner_token_label": "token",
+  "cli.banner_admin_token_label": "token",
   "cli.banner_server_label": "Server",
   "cli.running_in_mode_label": "modalità",
   "cli.signed_in_as": "Accesso eseguito come",

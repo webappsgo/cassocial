@@ -695,6 +695,7 @@
   "cli.banner_running_as_label": "exécuté en tant que",
   "cli.banner_shown_once": "affiché une fois",
   "cli.banner_token_label": "jeton",
+  "cli.banner_admin_token_label": "jeton",
   "cli.banner_server_label": "Serveur",
   "cli.running_in_mode_label": "mode",
   "cli.signed_in_as": "Connecté en tant que",

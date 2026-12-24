@@ -14,6 +14,7 @@ pipeline {
         PROJECT_NAME = 'cassocial'
         PROJECT_ORG = 'webappsgo'
         INTERNAL_NAME = 'cassocial'
+        DEFAULT_BRANCH = 'main'
         PROJECT_TMP_DIR = "${env.TMPDIR ?: env.HOME + '/.local/tmp'}/${PROJECT_ORG}/${INTERNAL_NAME}"
         BINDIR = "${PROJECT_TMP_DIR}/go/bin"
         RELDIR = "${PROJECT_TMP_DIR}/go/release"
@@ -21,6 +22,7 @@ pipeline {
         GO_CACHE = "${PROJECT_TMP_DIR}/go/mod"
         GO_BUILD = "${PROJECT_TMP_DIR}/go/build"
         REGISTRY = "ghcr.io/${PROJECT_ORG}/${INTERNAL_NAME}"
+        DOCS_URL = "https://github.com/${PROJECT_ORG}/${INTERNAL_NAME}/tree/${DEFAULT_BRANCH}/docs"
     }
 
     stages {
@@ -420,7 +422,7 @@ EOF
                             --label "org.opencontainers.image.revision=$COMMIT_ID" \\
                             --label "org.opencontainers.image.url=https://github.com/$PROJECT_ORG/$INTERNAL_NAME" \\
                             --label "org.opencontainers.image.source=https://github.com/$PROJECT_ORG/$INTERNAL_NAME" \\
-                            --label "org.opencontainers.image.documentation=https://github.com/$PROJECT_ORG/$INTERNAL_NAME" \\
+                            --label "org.opencontainers.image.documentation=$DOCS_URL" \\
                             --annotation "manifest:org.opencontainers.image.vendor=$PROJECT_ORG" \\
                             --annotation "manifest:org.opencontainers.image.authors=$PROJECT_ORG" \\
                             --annotation "manifest:org.opencontainers.image.title=$PROJECT_NAME-aio" \\
@@ -431,7 +433,7 @@ EOF
                             --annotation "manifest:org.opencontainers.image.revision=$COMMIT_ID" \\
                             --annotation "manifest:org.opencontainers.image.url=https://github.com/$PROJECT_ORG/$INTERNAL_NAME" \\
                             --annotation "manifest:org.opencontainers.image.source=https://github.com/$PROJECT_ORG/$INTERNAL_NAME" \\
-                            --annotation "manifest:org.opencontainers.image.documentation=https://github.com/$PROJECT_ORG/$INTERNAL_NAME" \\
+                            --annotation "manifest:org.opencontainers.image.documentation=$DOCS_URL" \\
                             "$@" --push .
                         docker build -f docker/Dockerfile.aio -t cassocial:ci-aio-publish-check .
                         tests/image.sh cassocial:ci-aio-publish-check

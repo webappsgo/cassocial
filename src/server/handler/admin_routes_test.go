@@ -51,6 +51,7 @@ func TestMigrateAdminSectionUsernameConflicts(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(func() { _ = sessions.Close() })
 	session, err := sessions.CreateAdminSession(admin.ID, admin.Username, "admin", "127.0.0.1", "test")
 	if err != nil {
 		t.Fatal(err)

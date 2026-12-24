@@ -19,6 +19,9 @@ import (
 // ProjectName is embedded from IDEA.md by the Makefile linker flags.
 var ProjectName = "cassocial"
 
+// ProjectDocsURL is the canonical public documentation location while no hosted docs site answers.
+const ProjectDocsURL = "https://github.com/webappsgo/cassocial/tree/main/docs"
+
 // ProjectDescription mirrors IDEA.md's project description for runtime fallback copy.
 const ProjectDescription = "Cassocial is a self-hosted, open-source link aggregator and social profile platform."
 

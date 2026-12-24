@@ -75,7 +75,7 @@ func TestLocaleFilesHaveRequiredMetadataAndKeys(t *testing.T) {
 		}
 		locales[code] = values
 		for _, key := range []string{
-			"cli.running_in_mode_label", "cli.banner_running_as_label", "cli.banner_token_label",
+			"cli.running_in_mode_label", "cli.banner_running_as_label", "cli.banner_token_label", "cli.banner_admin_token_label",
 			"cli.banner_shown_once", "cli.banner_onion_label", "cli.banner_i2p_label",
 			"cli.banner_smtp_label", "cli.banner_listening_label", "cli.banner_started_label",
 			"cli.banner_setup_url_label", "cli.banner_server_label", "cli.signed_in_as",
@@ -87,12 +87,13 @@ func TestLocaleFilesHaveRequiredMetadataAndKeys(t *testing.T) {
 		if code == "en" {
 			englishKeys = values
 			for key, want := range map[string]string{
-				"cli.running_in_mode_label":   "mode",
-				"cli.banner_running_as_label": "running as",
-				"cli.banner_listening_label":  "listening on",
-				"cli.banner_token_label":      "token",
-				"cli.banner_shown_once":       "shown once",
-				"cli.banner_started_label":    "started on",
+				"cli.running_in_mode_label":    "mode",
+				"cli.banner_running_as_label":  "running as",
+				"cli.banner_listening_label":   "listening on",
+				"cli.banner_token_label":       "token",
+				"cli.banner_admin_token_label": "token",
+				"cli.banner_shown_once":        "shown once",
+				"cli.banner_started_label":     "started on",
 			} {
 				var got string
 				if err := json.Unmarshal(values[key], &got); err != nil || got != want {

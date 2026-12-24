@@ -5,6 +5,7 @@ Cassocial is a self-hosted link aggregator and social profile platform. It lets 
 [![CI](https://github.com/webappsgo/cassocial/actions/workflows/ci.yml/badge.svg)](https://github.com/webappsgo/cassocial/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/webappsgo/cassocial)](https://github.com/webappsgo/cassocial/releases)
 [![License](https://img.shields.io/github/license/webappsgo/cassocial)](LICENSE.md)
+[![Docs](https://img.shields.io/badge/docs-repository-blue)](https://github.com/webappsgo/cassocial/tree/main/docs)
 
 ## Features
 

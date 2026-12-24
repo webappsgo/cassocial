@@ -39,6 +39,7 @@ var nonExportableProjectTables = map[string]string{
 }
 
 var nonExportableUserTables = map[string]string{
+	"passkey_challenges":      "none (legacy challenges are migrated to webauthn_challenges)",
 	"privacy_subjects_legacy": "none (legacy subject mappings are copied to privacy_subjects)",
 	"user_data_requests":      "none (legacy requests are migrated to privacy_requests)",
 	"user_reauth_proofs":      "none (legacy proofs are migrated to reauth_proofs)",

@@ -33,7 +33,7 @@ COMMIT_ID := $(shell git -c safe.directory="$$PWD" rev-parse --short=7 HEAD 2>/d
 #   2. Environment variable: OFFICIAL_SITE=<url>
 #   3. Empty (no public-site metadata configured)
 # NEVER infer from project name, domain, or any other source
-OFFICIAL_SITE := $(shell [ -f site.txt ] && cat site.txt || echo "$${OFFICIAL_SITE:-}")
+OFFICIAL_SITE := $(shell [ -f site.txt ] && head -n 1 site.txt || echo "$${OFFICIAL_SITE:-}")
 
 # Linker flags to embed build info
 # BuildDate is NOT embedded here - it is derived from BuildEpoch in the app's init()

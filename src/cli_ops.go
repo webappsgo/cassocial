@@ -35,7 +35,7 @@ import (
 // systemdUnitTemplate is the systemd unit file for cassocial
 const systemdUnitTemplate = `[Unit]
 Description=Cassocial - Self-hosted link aggregator and social profile
-Documentation=https://github.com/webappsgo/cassocial
+Documentation={docs_url}
 After=network.target network-online.target
 Wants=network-online.target
 StartLimitIntervalSec=60
@@ -178,6 +178,7 @@ var s6ServiceDir = filepath.Join("/etc/s6/sv", appPaths.InternalName())
 
 const systemdUserUnitTemplate = `[Unit]
 Description=Cassocial
+Documentation={docs_url}
 After=network.target
 
 [Service]
@@ -841,6 +842,7 @@ func serviceTemplateReplacer(cfg *config.Config, binary, serviceName string) *st
 		"{log_dir}", cfg.LogDir,
 		"{backup_dir}", cfg.BackupDir,
 		"{pid_file}", filepath.Join("/var/run", appPaths.InternalOrg(), serviceName, serviceName+".pid"),
+		"{docs_url}", config.ProjectDocsURL,
 	)
 }
 
