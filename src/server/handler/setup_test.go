@@ -258,15 +258,26 @@ func TestSetupHandler_HandleSetupStatus_NotInitialized(t *testing.T) {
 		t.Fatalf("HandleSetupStatus returned %d, want %d; body: %s", rr.Code, http.StatusOK, rr.Body.String())
 	}
 
-	var resp map[string]interface{}
+	var resp struct {
+		OK   bool `json:"ok"`
+		Data struct {
+			Steps map[string]string `json:"steps"`
+		} `json:"data"`
+	}
 	if err := json.NewDecoder(rr.Body).Decode(&resp); err != nil {
 		t.Fatalf("failed to decode response: %v", err)
 	}
-	if resp["initialized"] != false {
-		t.Errorf("expected initialized=false, got %v", resp["initialized"])
+	if !resp.OK {
+		t.Fatal("setup status response is missing ok=true")
 	}
-	if _, ok := resp["steps"]; !ok {
-		t.Error("response missing 'steps' field")
+	want := []string{"account", "token", "config", "security", "services"}
+	if len(resp.Data.Steps) != len(want) {
+		t.Fatalf("setup status steps = %#v; want exactly %d entries", resp.Data.Steps, len(want))
+	}
+	for _, name := range want {
+		if resp.Data.Steps[name] != "pending" {
+			t.Errorf("setup status %s = %q; want pending", name, resp.Data.Steps[name])
+		}
 	}
 }
 

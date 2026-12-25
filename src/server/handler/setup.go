@@ -604,16 +604,6 @@ func (h *SetupHandler) logRecoveryEvent(action, recoveryRef string) error {
 	return h.logger.LogAuditSync("root", action, "primary_admin", "server", map[string]any{"recovery_ref": recoveryRef})
 }
 
-// SetupStep represents a step in the setup wizard
-type SetupStep struct {
-	Step        int    `json:"step"`
-	Name        string `json:"name"`
-	Title       string `json:"title"`
-	Description string `json:"description"`
-	Completed   bool   `json:"completed"`
-	Status      string `json:"status"`
-}
-
 func (h *SetupHandler) setupProgress(name string) (string, error) {
 	if name == "account" {
 		if _, err := h.db.GetPrimaryAdmin(); err == nil {
@@ -669,28 +659,23 @@ func (h *SetupHandler) HandleSetupStatus(w http.ResponseWriter, r *http.Request)
 		return
 	}
 
-	// Return setup steps
-	steps := []SetupStep{
-		{Step: 1, Name: "account", Title: "Create admin account", Description: "Create the primary Server Admin"},
-		{Step: 2, Name: "token", Title: "API token", Description: "Generate and acknowledge the primary admin API token"},
-		{Step: 3, Name: "config", Title: "Server configuration", Description: "Configure branding and public host"},
-		{Step: 4, Name: "security", Title: "Security settings", Description: "Set backup encryption and optional two-factor authentication"},
-		{Step: 5, Name: "services", Title: "Optional services", Description: "Configure optional services"},
-		{Step: 6, Name: "complete", Title: "Complete setup", Description: "Activate the primary Server Admin"},
-	}
-	for i := range steps {
-		status, err := h.setupProgress(steps[i].Name)
+	steps := make(map[string]string, 5)
+	for _, name := range []string{"account", "token", "config", "security", "services"} {
+		status, err := h.setupProgress(name)
 		if err != nil {
 			h.renderError(w, http.StatusInternalServerError, "Could not read setup progress")
 			return
 		}
-		steps[i].Status = status
-		steps[i].Completed = steps[i].Status == "done"
+		if status == "done" {
+			steps[name] = "done"
+		} else {
+			steps[name] = "pending"
+		}
 	}
 
 	h.renderJSON(w, http.StatusOK, map[string]interface{}{
-		"initialized": false,
-		"steps":       steps,
+		"ok":   true,
+		"data": map[string]any{"steps": steps},
 	})
 }
 
