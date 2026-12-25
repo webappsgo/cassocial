@@ -525,6 +525,10 @@ browser shows the new token once; the API returns it in the response. MFA
 recovery clears only the primary admin's MFA factors and does not use a token.
 Restore verification uses the same setup-token form and keeps all credentials
 unchanged.
+In cluster mode the token hash and recovery scope are held in the global
+`srv_cluster_state` `recovery.marker` row. Each modifying recovery request
+first claims the global `recovery.claim` row; one request wins, and a claim
+older than 60 seconds can be taken over after a node crash.
 
 Setup pages and the operations available after setup are described in
 [Administration](admin.md).

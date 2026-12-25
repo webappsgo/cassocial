@@ -51,6 +51,12 @@ Each scope has its own audit event. `cassocial --maintenance setup-token`
 rotates a pending setup or recovery token and prints it only to an interactive
 TTY.
 
+In cluster mode the recovery marker and token hash live in the shared
+`srv_cluster_state` table, so every node fences the primary admin. A request
+must hold the global `recovery.claim` row before changing credentials or
+removing the marker. One request wins at a time; a claim older than 60 seconds
+can be taken over after its node crashes.
+
 Admin usernames cannot match an admin section name. On startup after a version
 adds a section, a conflicting existing username receives the next available
 numeric suffix; active admin sessions are updated with the new username.
