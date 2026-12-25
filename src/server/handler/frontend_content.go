@@ -12,11 +12,16 @@ import (
 )
 
 func frontendContentNegotiationMiddleware(routes []Route, apiVersion string, next http.Handler) http.Handler {
+	return frontendContentNegotiationMiddlewareFrom(func() []Route { return routes }, apiVersion, next)
+}
+
+func frontendContentNegotiationMiddlewareFrom(routeSource func() []Route, apiVersion string, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodGet && r.Method != http.MethodHead {
 			next.ServeHTTP(w, r)
 			return
 		}
+		routes := routeSource()
 		page := matchFrontendPageRoute(routes, r.Method, r.URL.Path)
 		if page == nil || page.Binary != "" {
 			next.ServeHTTP(w, r)

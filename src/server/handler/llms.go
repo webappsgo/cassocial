@@ -149,7 +149,7 @@ func serveLLMSBody(w http.ResponseWriter, r *http.Request, body []byte, modified
 func (rt *Router) llmsEndpoints() []llmsEndpoint {
 	apiPrefix := "/api/" + routeSegment(rt.cfg.Server.APIVersion, "v1")
 	adminPrefix := apiPrefix + "/server/" + routeSegment(rt.cfg.Server.AdminPath, "administration")
-	registeredRoutes := rt.routeRegistry.List()
+	registeredRoutes := rt.activeRouteList()
 	endpoints := make([]llmsEndpoint, 0, len(registeredRoutes))
 	seen := make(map[string]struct{})
 	for _, route := range registeredRoutes {

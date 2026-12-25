@@ -1,6 +1,7 @@
 package handler
 
 import (
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -83,10 +84,56 @@ func TestAdminPathChangeRoutesNewPathAndRetiresRegisteredPath(t *testing.T) {
 	if newAPI.Code == http.StatusNotFound {
 		t.Fatalf("new admin API path was not routed: status=%d body=%s", newAPI.Code, newAPI.Body.String())
 	}
+	jsonPageRequest := httptest.NewRequest(http.MethodGet, "/server/secure-center/security/settings", nil)
+	jsonPageRequest.Header.Set("Accept", "application/json")
+	jsonPage := httptest.NewRecorder()
+	handler.ServeHTTP(jsonPage, jsonPageRequest)
+	if jsonPage.Code == http.StatusNotFound || jsonPage.Code == http.StatusNotAcceptable {
+		t.Fatalf("new admin path JSON negotiation = %d %s", jsonPage.Code, jsonPage.Body.String())
+	}
 	oldAPI := httptest.NewRecorder()
 	handler.ServeHTTP(oldAPI, httptest.NewRequest(http.MethodGet, "/api/v1/server/administration/security/settings", nil))
 	if oldAPI.Code != http.StatusNotFound {
 		t.Fatalf("old admin API path remained available: status=%d body=%s", oldAPI.Code, oldAPI.Body.String())
+	}
+
+	activeAdminRoute := false
+	oldAdminRoute := false
+	for _, route := range router.activeRouteList() {
+		if route.Path == "/api/v1/server/secure-center/security/settings" {
+			activeAdminRoute = true
+		}
+		if route.Path == "/api/v1/server/administration/security/settings" {
+			oldAdminRoute = true
+		}
+	}
+	if !activeAdminRoute || oldAdminRoute {
+		t.Fatalf("active route inventory has new=%v old=%v", activeAdminRoute, oldAdminRoute)
+	}
+
+	generatedSpec := router.OpenAPISpecForGeneration()
+	if _, ok := generatedSpec.Paths["/server/{admin_path}/security/settings"]; !ok {
+		t.Fatal("generated OpenAPI inventory is missing the canonical security settings path")
+	}
+	if _, ok := generatedSpec.Paths["/server/administration/security/settings"]; ok {
+		t.Fatal("generated OpenAPI inventory exposes the retired admin path")
+	}
+
+	specResponse := httptest.NewRecorder()
+	handler.ServeHTTP(specResponse, httptest.NewRequest(http.MethodGet, "/api/v1/server/swagger", nil))
+	var servedSpec struct {
+		Paths map[string]json.RawMessage `json:"paths"`
+	}
+	if specResponse.Code != http.StatusOK || json.Unmarshal(specResponse.Body.Bytes(), &servedSpec) != nil {
+		t.Fatalf("served OpenAPI response = %d %s", specResponse.Code, specResponse.Body.String())
+	}
+	if _, ok := servedSpec.Paths["/server/{admin_path}/security/settings"]; !ok {
+		t.Fatal("served OpenAPI inventory is missing the canonical security settings path")
+	}
+	graphql := httptest.NewRecorder()
+	handler.ServeHTTP(graphql, httptest.NewRequest(http.MethodPost, "/api/v1/server/graphql", strings.NewReader(`{"query":"{ autodiscover { name } }"}`)))
+	if graphql.Code != http.StatusOK || strings.Contains(graphql.Body.String(), `"errors"`) {
+		t.Fatalf("GraphQL route inventory request = %d %s", graphql.Code, graphql.Body.String())
 	}
 }
 

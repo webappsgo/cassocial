@@ -133,7 +133,7 @@ func (rt *Router) apiContentNegotiationMiddleware(next http.Handler) http.Handle
 			clone.Header.Set("Accept", "text/plain")
 			request = clone
 		}
-		route := matchRegisteredAPIRoute(rt.routeRegistry.List(), request.Method, request.URL.Path)
+		route := matchRegisteredAPIRoute(rt.activeRouteList(), request.Method, request.URL.Path)
 		if route != nil && route.Kind == routeKindInternal {
 			next.ServeHTTP(w, request)
 			return

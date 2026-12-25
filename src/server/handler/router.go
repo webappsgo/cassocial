@@ -35,87 +35,91 @@ import (
 
 // Router handles HTTP routing for the application
 type Router struct {
-	mux                     *chi.Mux
-	middleware              *Middleware
-	db                      *store.DB
-	sessions                *server.SessionManager
-	cfg                     *config.Config
-	authHandlers            *AuthHandlers
-	profileHandlers         *ProfileHandlers
-	linkHandlers            *LinkHandlers
-	importExportHandlers    *ImportExportHandler
-	serviceHandlers         *ServiceHandlers
-	analyticsHandlers       *AnalyticsHandlers
-	adminHandlers           *AdminHandlers
-	publicHandlers          *PublicHandlers
-	setupHandler            *SetupHandler
-	shortlinkHandler        *ShortlinkHandler
-	i18n                    *server.I18N
-	startTime               time.Time
-	routes                  []string
-	routeRegistry           RouteRegistry
-	routeMatcherOnce        sync.Once
-	routeMatcher            *chi.Mux
-	configured              bool
-	registeredAdminPath     string
-	csrfMiddleware          func(http.Handler) http.Handler
-	setCSRFAdminPath        func(string)
-	rotateCSRFSecret        func() error
-	submissionReplay        *submissionReplayStore
-	publicContact           *PublicContact
-	geoip                   *server.GeoIP
-	logger                  *server.Logger
-	allowlist               *server.AllowlistLookup
-	ipBlocks                *server.IPBlockManager
-	blocklists              *server.BlocklistService
-	healthStats             *server.HealthStats
-	healthProbe             *server.HealthProbe
-	i2pManager              *server.I2PManager
-	torService              *server.TorService
-	limitersMu              sync.Mutex
-	limiters                map[string]*server.RateLimiter
-	persistedRateLimits     map[string]store.RateLimitCounter
-	rateLimitWorkerStart    sync.Once
-	rateLimitWorkerStopOnce sync.Once
-	rateLimitWorkerStartErr error
-	rateLimitWorkerStop     chan struct{}
-	rateLimitWorkerDone     chan error
-	loginDetectionMu        sync.Mutex
-	loginFailures           map[string][]time.Time
-	loginDetections         map[string]time.Time
-	loginDetectionSweptAt   time.Time
-	cacheMu                 sync.RWMutex
-	cache                   server.Cache
-	cacheFallbackWarned     atomic.Bool
-	runtimeTorConfig        atomic.Pointer[config.TorConfig]
-	runtimeURLConfig        atomic.Pointer[urlRuntimeConfig]
-	publicOriginWarned      atomic.Bool
-	clusterNodeURLValidator func(context.Context, string) (string, error)
-	rateLimitConfigMu       sync.RWMutex
-	taskScheduler           *scheduler.Scheduler
-	openAPISpec             *swaggerdoc.OpenAPISpec
-	graphqlHandler          *graphqlapi.Handler
-	backupService           *backupservice.BackupService
-	customDomainSSLService  *backupservice.CustomDomainSSLService
-	customDomainAPI         *customDomainAPI
-	customDomainAdminAPI    *customDomainAdminAPI
-	operatorTokenHash       [32]byte
-	requestRestore          func(filename, password, scheduledPassword string) error
-	requestRestart          func() error
-	restartSupported        bool
-	restartStatusProvider   func() (bool, []string)
-	sslRenewer              func(context.Context) error
-	keyserverPublisher      *server.KeyserverPublisher
-	keyserverPublisherErr   error
-	tokenRevealMu           sync.Mutex
-	tokenReveals            map[string]userTokenReveal
-	maintenanceActive       atomic.Bool
-	activeRequests          atomic.Int64
-	runtimeLimits           atomic.Pointer[config.LimitConfig]
-	learnedURLMu            sync.RWMutex
-	learnedURLLoaded        bool
-	learnedURLHosts         []string
-	learnedURLSamples       []store.LearnedOriginSample
+	mux                      *chi.Mux
+	middleware               *Middleware
+	db                       *store.DB
+	sessions                 *server.SessionManager
+	cfg                      *config.Config
+	authHandlers             *AuthHandlers
+	profileHandlers          *ProfileHandlers
+	linkHandlers             *LinkHandlers
+	importExportHandlers     *ImportExportHandler
+	serviceHandlers          *ServiceHandlers
+	analyticsHandlers        *AnalyticsHandlers
+	adminHandlers            *AdminHandlers
+	publicHandlers           *PublicHandlers
+	setupHandler             *SetupHandler
+	shortlinkHandler         *ShortlinkHandler
+	i18n                     *server.I18N
+	startTime                time.Time
+	routes                   []string
+	routeRegistry            RouteRegistry
+	routeMatcherOnce         sync.Once
+	routeMatcher             *chi.Mux
+	routeInventoryMu         sync.RWMutex
+	routeInventory           []Route
+	routeInventoryAdminPath  string
+	routeInventoryAPIVersion string
+	configured               bool
+	registeredAdminPath      string
+	csrfMiddleware           func(http.Handler) http.Handler
+	setCSRFAdminPath         func(string)
+	rotateCSRFSecret         func() error
+	submissionReplay         *submissionReplayStore
+	publicContact            *PublicContact
+	geoip                    *server.GeoIP
+	logger                   *server.Logger
+	allowlist                *server.AllowlistLookup
+	ipBlocks                 *server.IPBlockManager
+	blocklists               *server.BlocklistService
+	healthStats              *server.HealthStats
+	healthProbe              *server.HealthProbe
+	i2pManager               *server.I2PManager
+	torService               *server.TorService
+	limitersMu               sync.Mutex
+	limiters                 map[string]*server.RateLimiter
+	persistedRateLimits      map[string]store.RateLimitCounter
+	rateLimitWorkerStart     sync.Once
+	rateLimitWorkerStopOnce  sync.Once
+	rateLimitWorkerStartErr  error
+	rateLimitWorkerStop      chan struct{}
+	rateLimitWorkerDone      chan error
+	loginDetectionMu         sync.Mutex
+	loginFailures            map[string][]time.Time
+	loginDetections          map[string]time.Time
+	loginDetectionSweptAt    time.Time
+	cacheMu                  sync.RWMutex
+	cache                    server.Cache
+	cacheFallbackWarned      atomic.Bool
+	runtimeTorConfig         atomic.Pointer[config.TorConfig]
+	runtimeURLConfig         atomic.Pointer[urlRuntimeConfig]
+	publicOriginWarned       atomic.Bool
+	clusterNodeURLValidator  func(context.Context, string) (string, error)
+	rateLimitConfigMu        sync.RWMutex
+	taskScheduler            *scheduler.Scheduler
+	openAPISpec              *swaggerdoc.OpenAPISpec
+	graphqlHandler           *graphqlapi.Handler
+	backupService            *backupservice.BackupService
+	customDomainSSLService   *backupservice.CustomDomainSSLService
+	customDomainAPI          *customDomainAPI
+	customDomainAdminAPI     *customDomainAdminAPI
+	operatorTokenHash        [32]byte
+	requestRestore           func(filename, password, scheduledPassword string) error
+	requestRestart           func() error
+	restartSupported         bool
+	restartStatusProvider    func() (bool, []string)
+	sslRenewer               func(context.Context) error
+	keyserverPublisher       *server.KeyserverPublisher
+	keyserverPublisherErr    error
+	tokenRevealMu            sync.Mutex
+	tokenReveals             map[string]userTokenReveal
+	maintenanceActive        atomic.Bool
+	activeRequests           atomic.Int64
+	runtimeLimits            atomic.Pointer[config.LimitConfig]
+	learnedURLMu             sync.RWMutex
+	learnedURLLoaded         bool
+	learnedURLHosts          []string
+	learnedURLSamples        []store.LearnedOriginSample
 }
 
 // StopWorkers stops router-owned background workers before their dependencies close.
@@ -235,7 +239,7 @@ func (rt *Router) OpenAPISpecForGeneration() *swaggerdoc.OpenAPISpec {
 	api := "/api/" + routeSegment(rt.cfg.Server.APIVersion, "v1")
 	adminPath := routeSegment(rt.cfg.Server.AdminPath, "administration")
 	handler := swaggerdoc.NewSourceHandlerWithServerURL(api)
-	routes := rt.routeRegistry.List()
+	routes := rt.activeRouteList()
 	patterns := make([]string, 0, len(routes))
 	for _, route := range routes {
 		patterns = append(patterns, route.Method+" "+route.Path)
@@ -243,6 +247,63 @@ func (rt *Router) OpenAPISpecForGeneration() *swaggerdoc.OpenAPISpec {
 	handler.AddRouterRoutes(patterns, api, adminPath)
 	rt.routeRegistry.EnrichFromOpenAPI(handler.Spec(), api)
 	return handler.Spec()
+}
+
+func (rt *Router) activeRouteList() []Route {
+	if rt == nil {
+		return nil
+	}
+	registered := routeSegment(rt.registeredAdminPath, "administration")
+	active := registered
+	apiVersion := "v1"
+	if rt.cfg != nil {
+		active = routeSegment(rt.cfg.Server.AdminPath, "administration")
+		apiVersion = routeSegment(rt.cfg.Server.APIVersion, "v1")
+	}
+	if rt.configured {
+		rt.routeInventoryMu.RLock()
+		if rt.routeInventory != nil && rt.routeInventoryAdminPath == active && rt.routeInventoryAPIVersion == apiVersion {
+			routes := rt.routeInventory
+			rt.routeInventoryMu.RUnlock()
+			return routes
+		}
+		rt.routeInventoryMu.RUnlock()
+	}
+	routes := rt.routeRegistry.List()
+	if registered != active {
+		for index := range routes {
+			path := routes[index].Path
+			for _, prefix := range []string{
+				"/server/" + registered,
+				"/api/" + apiVersion + "/server/" + registered,
+			} {
+				if path == prefix || strings.HasPrefix(path, prefix+"/") {
+					routes[index].Path = "/server/" + active + strings.TrimPrefix(path, prefix)
+					if strings.HasPrefix(prefix, "/api/") {
+						routes[index].Path = "/api/" + apiVersion + routes[index].Path
+					}
+					break
+				}
+			}
+		}
+	}
+	if rt.configured {
+		rt.routeInventoryMu.Lock()
+		rt.routeInventory = routes
+		rt.routeInventoryAdminPath = active
+		rt.routeInventoryAPIVersion = apiVersion
+		rt.routeInventoryMu.Unlock()
+	}
+	return routes
+}
+
+func (rt *Router) activeRoutePatterns() []string {
+	routes := rt.activeRouteList()
+	patterns := make([]string, 0, len(routes))
+	for _, route := range routes {
+		patterns = append(patterns, route.Method+" "+route.Path)
+	}
+	return patterns
 }
 
 type healthProject struct {
@@ -1027,7 +1088,7 @@ func (rt *Router) SetupRoutes() http.Handler {
 	}
 	if rt.configured {
 		return rt.requestLimitsMiddleware(buildStampMiddleware(RecoverMiddleware(rt.guestLanguagePinMiddleware(rt.learnedOriginsMiddleware(rt.middleware.SecurityHeadersWithPolicy(
-			rt.corsMiddleware(rt.baseURLMiddleware(rt.apiCacheControlMiddleware(rt.healthStats.Middleware(rt.maintenanceMiddleware(rt.limitFormBodyMiddleware(rt.csrfMiddleware(rt.submissionReplay.Middleware(frontendContentNegotiationMiddleware(rt.routeRegistry.List(), rt.cfg.Server.APIVersion, rt.apiContentNegotiationMiddleware(RecoverMiddleware(rt.mux))), rt.isFormSubmissionRoute)))))))),
+			rt.corsMiddleware(rt.baseURLMiddleware(rt.apiCacheControlMiddleware(rt.healthStats.Middleware(rt.maintenanceMiddleware(rt.limitFormBodyMiddleware(rt.csrfMiddleware(rt.submissionReplay.Middleware(frontendContentNegotiationMiddlewareFrom(rt.activeRouteList, rt.cfg.Server.APIVersion, rt.apiContentNegotiationMiddleware(RecoverMiddleware(rt.mux))), rt.isFormSubmissionRoute)))))))),
 			rt.contentSecurityPolicy,
 		))))))
 	}
@@ -2041,7 +2102,7 @@ func (rt *Router) SetupRoutes() http.Handler {
 
 	// ── Debug endpoints (--debug/DEBUG=true only; 404 otherwise) ──────────────
 	rt.registerDebugRoutes()
-	registeredRoutes := rt.routeRegistry.List()
+	registeredRoutes := rt.activeRouteList()
 	routeInventory := make([]string, 0, len(registeredRoutes))
 	for _, route := range registeredRoutes {
 		routeInventory = append(routeInventory, route.Method+" "+route.Path)
@@ -2060,7 +2121,7 @@ func (rt *Router) SetupRoutes() http.Handler {
 	// Apply security headers to all routes
 	rt.configured = true
 	return rt.requestLimitsMiddleware(buildStampMiddleware(RecoverMiddleware(rt.guestLanguagePinMiddleware(rt.learnedOriginsMiddleware(rt.middleware.SecurityHeadersWithPolicy(
-		rt.corsMiddleware(rt.baseURLMiddleware(rt.apiCacheControlMiddleware(rt.healthStats.Middleware(rt.maintenanceMiddleware(rt.limitFormBodyMiddleware(rt.csrfMiddleware(rt.submissionReplay.Middleware(frontendContentNegotiationMiddleware(rt.routeRegistry.List(), rt.cfg.Server.APIVersion, rt.apiContentNegotiationMiddleware(RecoverMiddleware(rt.mux))), rt.isFormSubmissionRoute)))))))),
+		rt.corsMiddleware(rt.baseURLMiddleware(rt.apiCacheControlMiddleware(rt.healthStats.Middleware(rt.maintenanceMiddleware(rt.limitFormBodyMiddleware(rt.csrfMiddleware(rt.submissionReplay.Middleware(frontendContentNegotiationMiddlewareFrom(rt.activeRouteList, rt.cfg.Server.APIVersion, rt.apiContentNegotiationMiddleware(RecoverMiddleware(rt.mux))), rt.isFormSubmissionRoute)))))))),
 		rt.contentSecurityPolicy,
 	))))))
 }

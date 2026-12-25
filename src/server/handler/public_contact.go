@@ -1168,7 +1168,7 @@ func validReportedRoute(rt *Router, path string) bool {
 	if path == "" || path == "/" || path == "/server/contact" || strings.HasPrefix(path, "/api/") || strings.HasPrefix(path, "/server/"+routeSegment(rt.cfg.Server.AdminPath, "administration")) {
 		return false
 	}
-	for _, registered := range rt.routeRegistry.List() {
+	for _, registered := range rt.activeRouteList() {
 		if registered.Method != http.MethodGet {
 			continue
 		}

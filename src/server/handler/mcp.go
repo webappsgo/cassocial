@@ -75,7 +75,7 @@ func newMCPHandler(rt *Router, dispatch MCPDispatcher) *mcpHandler {
 	response := httptest.NewRecorder()
 	apiBase := "/api/" + routeSegment(rt.cfg.Server.APIVersion, "v1")
 	swaggerHandler := swaggerdoc.NewHandlerWithServerURL(apiBase)
-	swaggerHandler.AddRouterRoutes(rt.routeRegistry.Patterns(), apiBase, routeSegment(rt.cfg.Server.AdminPath, "administration"))
+	swaggerHandler.AddRouterRoutes(rt.activeRoutePatterns(), apiBase, routeSegment(rt.cfg.Server.AdminPath, "administration"))
 	swaggerHandler.ServeSpec(response, nil)
 	_ = json.Unmarshal(response.Body.Bytes(), &spec)
 	h.openAPI = spec

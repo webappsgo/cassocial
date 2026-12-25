@@ -156,7 +156,7 @@ func (rt *Router) handleDebugConfig(w http.ResponseWriter, r *http.Request) {
 // handleDebugRoutes returns every route pattern registered on this router
 // (AI.md PART 6, Debug API Endpoints).
 func (rt *Router) handleDebugRoutes(w http.ResponseWriter, r *http.Request) {
-	registered := rt.routeRegistry.List()
+	registered := rt.activeRouteList()
 	routes := make([]map[string]string, 0, len(registered))
 	for _, route := range registered {
 		routes = append(routes, map[string]string{
