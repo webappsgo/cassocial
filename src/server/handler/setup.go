@@ -887,7 +887,7 @@ func (h *SetupHandler) HandleSetupTOTPStart(w http.ResponseWriter, r *http.Reque
 		h.renderError(w, http.StatusInternalServerError, "Could not clear expired MFA enrollment")
 		return
 	}
-	if existing, err := h.db.GetTOTPSecretForOwner("admin", admin.ID, []string{"active", "pending_setup", "pending_ack"}, h.config.Server.Security.EncryptionKey); err == nil && existing != nil {
+	if existing, err := h.db.GetTOTPSecretForOwner("admin", admin.ID, []string{"active"}, h.config.Server.Security.EncryptionKey); err == nil && existing != nil {
 		h.renderError(w, http.StatusConflict, "An authenticator enrollment already exists")
 		return
 	} else if err != sql.ErrNoRows {

@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/webappsgo/cassocial/src/config"
 	"github.com/webappsgo/cassocial/src/server"
@@ -933,6 +934,43 @@ func TestSetupHandler_HandleSetupComplete_SavesConfigFile(t *testing.T) {
 	configFile := filepath.Join(h.config.ConfigDir, "server.yml")
 	if _, err := os.Stat(configFile); err != nil {
 		t.Errorf("config file not written to %s: %v", configFile, err)
+	}
+}
+
+func TestSetupTOTPStartReplacesPendingAcknowledgement(t *testing.T) {
+	handler, db := newTestSetupHandler(t)
+	admin := &store.ServerAdmin{ID: "setup-totp-restart-admin", Username: "steward", Email: "steward@example.com", PasswordHash: "test-hash", IsPrimary: true}
+	if err := db.CreateServerAdmin(admin); err != nil {
+		t.Fatalf("create primary admin: %v", err)
+	}
+	handler.auth = server.NewAuth(db, "setup-totp-test-secret")
+	now := time.Now().UTC()
+	expires := now.Add(15 * time.Minute)
+	oldID, err := db.StoreTOTPSecret("admin", admin.ID, "JBSWY3DPEHPK3PXP", "pending_setup", &expires, handler.config.Server.Security.EncryptionKey, now)
+	if err != nil {
+		t.Fatalf("store initial pending TOTP: %v", err)
+	}
+	keys := []string{
+		"00000000-0001", "00000000-0002", "00000000-0003", "00000000-0004", "00000000-0005",
+		"00000000-0006", "00000000-0007", "00000000-0008", "00000000-0009", "00000000-0010",
+	}
+	oldAck, err := db.PrepareTOTPRecoveryAcknowledgement("admin", admin.ID, oldID, keys, now)
+	if err != nil {
+		t.Fatalf("prepare initial recovery keys: %v", err)
+	}
+	request := httptest.NewRequest(http.MethodPost, "/api/v1/server/administration/setup/totp/setup", strings.NewReader(`{}`))
+	request.Header.Set("Content-Type", "application/json")
+	response := httptest.NewRecorder()
+	handler.HandleSetupTOTPStart(response, request)
+	if response.Code != http.StatusOK {
+		t.Fatalf("restart setup TOTP status = %d, body = %s; want 200", response.Code, response.Body.String())
+	}
+	if err := db.AcknowledgeTOTPRecoveryKeys("admin", admin.ID, oldAck, time.Now().UTC()); !errors.Is(err, store.ErrMFAEnrollmentNotAcknowledgable) {
+		t.Fatalf("replaced acknowledgement error = %v; want not-acknowledgeable", err)
+	}
+	credential, err := db.GetTOTPSecretForOwner("admin", admin.ID, []string{"pending_setup"}, handler.config.Server.Security.EncryptionKey)
+	if err != nil || credential == nil || credential.ID == oldID {
+		t.Fatalf("replacement pending TOTP = %#v, err=%v; want a new pending credential", credential, err)
 	}
 }
 
