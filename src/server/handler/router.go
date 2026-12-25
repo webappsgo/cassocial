@@ -35,91 +35,93 @@ import (
 
 // Router handles HTTP routing for the application
 type Router struct {
-	mux                      *chi.Mux
-	middleware               *Middleware
-	db                       *store.DB
-	sessions                 *server.SessionManager
-	cfg                      *config.Config
-	authHandlers             *AuthHandlers
-	profileHandlers          *ProfileHandlers
-	linkHandlers             *LinkHandlers
-	importExportHandlers     *ImportExportHandler
-	serviceHandlers          *ServiceHandlers
-	analyticsHandlers        *AnalyticsHandlers
-	adminHandlers            *AdminHandlers
-	publicHandlers           *PublicHandlers
-	setupHandler             *SetupHandler
-	shortlinkHandler         *ShortlinkHandler
-	i18n                     *server.I18N
-	startTime                time.Time
-	routes                   []string
-	routeRegistry            RouteRegistry
-	routeMatcherOnce         sync.Once
-	routeMatcher             *chi.Mux
-	routeInventoryMu         sync.RWMutex
-	routeInventory           []Route
-	routeInventoryAdminPath  string
-	routeInventoryAPIVersion string
-	configured               bool
-	registeredAdminPath      string
-	csrfMiddleware           func(http.Handler) http.Handler
-	setCSRFAdminPath         func(string)
-	rotateCSRFSecret         func() error
-	submissionReplay         *submissionReplayStore
-	publicContact            *PublicContact
-	geoip                    *server.GeoIP
-	logger                   *server.Logger
-	allowlist                *server.AllowlistLookup
-	ipBlocks                 *server.IPBlockManager
-	blocklists               *server.BlocklistService
-	healthStats              *server.HealthStats
-	healthProbe              *server.HealthProbe
-	i2pManager               *server.I2PManager
-	torService               *server.TorService
-	limitersMu               sync.Mutex
-	limiters                 map[string]*server.RateLimiter
-	persistedRateLimits      map[string]store.RateLimitCounter
-	rateLimitWorkerStart     sync.Once
-	rateLimitWorkerStopOnce  sync.Once
-	rateLimitWorkerStartErr  error
-	rateLimitWorkerStop      chan struct{}
-	rateLimitWorkerDone      chan error
-	loginDetectionMu         sync.Mutex
-	loginFailures            map[string][]time.Time
-	loginDetections          map[string]time.Time
-	loginDetectionSweptAt    time.Time
-	cacheMu                  sync.RWMutex
-	cache                    server.Cache
-	cacheFallbackWarned      atomic.Bool
-	runtimeTorConfig         atomic.Pointer[config.TorConfig]
-	runtimeURLConfig         atomic.Pointer[urlRuntimeConfig]
-	publicOriginWarned       atomic.Bool
-	clusterNodeURLValidator  func(context.Context, string) (string, error)
-	rateLimitConfigMu        sync.RWMutex
-	taskScheduler            *scheduler.Scheduler
-	openAPISpec              *swaggerdoc.OpenAPISpec
-	graphqlHandler           *graphqlapi.Handler
-	backupService            *backupservice.BackupService
-	customDomainSSLService   *backupservice.CustomDomainSSLService
-	customDomainAPI          *customDomainAPI
-	customDomainAdminAPI     *customDomainAdminAPI
-	operatorTokenHash        [32]byte
-	requestRestore           func(filename, password, scheduledPassword string) error
-	requestRestart           func() error
-	restartSupported         bool
-	restartStatusProvider    func() (bool, []string)
-	sslRenewer               func(context.Context) error
-	keyserverPublisher       *server.KeyserverPublisher
-	keyserverPublisherErr    error
-	tokenRevealMu            sync.Mutex
-	tokenReveals             map[string]userTokenReveal
-	maintenanceActive        atomic.Bool
-	activeRequests           atomic.Int64
-	runtimeLimits            atomic.Pointer[config.LimitConfig]
-	learnedURLMu             sync.RWMutex
-	learnedURLLoaded         bool
-	learnedURLHosts          []string
-	learnedURLSamples        []store.LearnedOriginSample
+	mux                              *chi.Mux
+	middleware                       *Middleware
+	db                               *store.DB
+	sessions                         *server.SessionManager
+	cfg                              *config.Config
+	authHandlers                     *AuthHandlers
+	profileHandlers                  *ProfileHandlers
+	linkHandlers                     *LinkHandlers
+	importExportHandlers             *ImportExportHandler
+	serviceHandlers                  *ServiceHandlers
+	analyticsHandlers                *AnalyticsHandlers
+	adminHandlers                    *AdminHandlers
+	publicHandlers                   *PublicHandlers
+	setupHandler                     *SetupHandler
+	shortlinkHandler                 *ShortlinkHandler
+	i18n                             *server.I18N
+	startTime                        time.Time
+	routes                           []string
+	routeRegistry                    RouteRegistry
+	routeMatcherOnce                 sync.Once
+	routeMatcher                     *chi.Mux
+	routeInventoryMu                 sync.RWMutex
+	routeInventory                   []Route
+	routeInventoryAdminPath          string
+	routeInventoryAPIVersion         string
+	configured                       bool
+	registeredAdminPath              string
+	csrfMiddleware                   func(http.Handler) http.Handler
+	setCSRFAdminPath                 func(string)
+	rotateCSRFSecret                 func() error
+	submissionReplay                 *submissionReplayStore
+	publicContact                    *PublicContact
+	geoip                            *server.GeoIP
+	logger                           *server.Logger
+	allowlist                        *server.AllowlistLookup
+	ipBlocks                         *server.IPBlockManager
+	blocklists                       *server.BlocklistService
+	healthStats                      *server.HealthStats
+	healthProbe                      *server.HealthProbe
+	i2pManager                       *server.I2PManager
+	torService                       *server.TorService
+	limitersMu                       sync.Mutex
+	limiters                         map[string]*server.RateLimiter
+	persistedRateLimits              map[string]store.RateLimitCounter
+	rateLimitWorkerStart             sync.Once
+	rateLimitWorkerStopOnce          sync.Once
+	rateLimitWorkerStartErr          error
+	rateLimitWorkerStop              chan struct{}
+	rateLimitWorkerDone              chan error
+	loginDetectionMu                 sync.Mutex
+	loginFailures                    map[string][]time.Time
+	loginDetections                  map[string]time.Time
+	loginDetectionSweptAt            time.Time
+	credentialStuffing               credentialStuffingTracker
+	credentialStuffingKeyErrorLogged bool
+	cacheMu                          sync.RWMutex
+	cache                            server.Cache
+	cacheFallbackWarned              atomic.Bool
+	runtimeTorConfig                 atomic.Pointer[config.TorConfig]
+	runtimeURLConfig                 atomic.Pointer[urlRuntimeConfig]
+	publicOriginWarned               atomic.Bool
+	clusterNodeURLValidator          func(context.Context, string) (string, error)
+	rateLimitConfigMu                sync.RWMutex
+	taskScheduler                    *scheduler.Scheduler
+	openAPISpec                      *swaggerdoc.OpenAPISpec
+	graphqlHandler                   *graphqlapi.Handler
+	backupService                    *backupservice.BackupService
+	customDomainSSLService           *backupservice.CustomDomainSSLService
+	customDomainAPI                  *customDomainAPI
+	customDomainAdminAPI             *customDomainAdminAPI
+	operatorTokenHash                [32]byte
+	requestRestore                   func(filename, password, scheduledPassword string) error
+	requestRestart                   func() error
+	restartSupported                 bool
+	restartStatusProvider            func() (bool, []string)
+	sslRenewer                       func(context.Context) error
+	keyserverPublisher               *server.KeyserverPublisher
+	keyserverPublisherErr            error
+	tokenRevealMu                    sync.Mutex
+	tokenReveals                     map[string]userTokenReveal
+	maintenanceActive                atomic.Bool
+	activeRequests                   atomic.Int64
+	runtimeLimits                    atomic.Pointer[config.LimitConfig]
+	learnedURLMu                     sync.RWMutex
+	learnedURLLoaded                 bool
+	learnedURLHosts                  []string
+	learnedURLSamples                []store.LearnedOriginSample
 }
 
 // StopWorkers stops router-owned background workers before their dependencies close.
@@ -659,7 +661,9 @@ func (rt *Router) registerRoute(declaration Route) {
 			if !server.IsAllowlisted(r.Context()) {
 				if lockedOut, resetAt := rt.authFailureLockedOut(clientIP); lockedOut {
 					if isLoginSubmission(method, path) {
-						rt.recordFailedLogin(r, "")
+						if stuffingResetAt := rt.recordFailedLogin(r, loginIdentifierFromRequest(r)); stuffingResetAt.After(resetAt) {
+							resetAt = stuffingResetAt
+						}
 					}
 					writeRateLimitResponse(w, resetAt)
 					return

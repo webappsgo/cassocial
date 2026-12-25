@@ -35,7 +35,7 @@ type AuthHandlers struct {
 	partialSessionTTL      time.Duration
 	logger                 *server.Logger
 	primaryRecoveryPending func(string) bool
-	recordFailedLogin      func(*http.Request, string)
+	recordFailedLogin      func(*http.Request, string) time.Time
 	isIPAllowlisted        func(string) bool
 	templateData           func(*http.Request) BaseTemplateData
 	publicURL              func(*http.Request, string) string
@@ -277,8 +277,23 @@ func (h *AuthHandlers) Login(w http.ResponseWriter, r *http.Request) {
 	user, isAdmin, err := h.auth.AuthenticatePasswordWithLockoutBypass(req.Username, req.Password, allowlisted)
 	if err != nil {
 		var lockedErr *server.AccountLockedError
+		var stuffingRetryAt time.Time
 		if (err == server.ErrInvalidCredentials || errors.As(err, &lockedErr)) && h.recordFailedLogin != nil && !allowlisted {
-			h.recordFailedLogin(r, req.Username)
+			stuffingRetryAt = h.recordFailedLogin(r, req.Username)
+		}
+		if !stuffingRetryAt.IsZero() {
+			if !isJSONRequest(r) {
+				retryAfter := time.Until(stuffingRetryAt).Round(time.Second)
+				if retryAfter < time.Second {
+					retryAfter = time.Second
+				}
+				w.Header().Set("Retry-After", strconv.FormatInt(int64(retryAfter.Seconds()), 10))
+				message := fmt.Sprintf(h.translateAuthText(r, "auth.account_locked_retry", "Too many attempts, try again in %s"), retryAfter)
+				h.renderAuthFormError(w, r, "login", http.StatusTooManyRequests, message)
+				return
+			}
+			writeRateLimitResponse(w, stuffingRetryAt)
+			return
 		}
 		if !isJSONRequest(r) {
 			if message, retryAfter, locked := h.accountLockoutMessage(r, err); locked {
