@@ -1,6 +1,7 @@
 package swagger
 
 import (
+	"bytes"
 	_ "embed"
 	"encoding/json"
 	"net/http"
@@ -184,21 +185,59 @@ type Header struct {
 
 // Schema represents a JSON schema
 type Schema struct {
-	Type                 string            `json:"type,omitempty"`
-	Description          string            `json:"description,omitempty"`
-	Format               string            `json:"format,omitempty"`
-	Nullable             bool              `json:"nullable,omitempty"`
-	Enum                 []string          `json:"enum,omitempty"`
-	Pattern              string            `json:"pattern,omitempty"`
-	MinLength            int               `json:"minLength,omitempty"`
-	MaxLength            int               `json:"maxLength,omitempty"`
-	Minimum              int64             `json:"minimum,omitempty"`
-	Properties           map[string]Schema `json:"properties,omitempty"`
-	AdditionalProperties *Schema           `json:"additionalProperties,omitempty"`
-	Required             []string          `json:"required,omitempty"`
-	Items                *Schema           `json:"items,omitempty"`
-	OneOf                []Schema          `json:"oneOf,omitempty"`
-	Ref                  string            `json:"$ref,omitempty"`
+	Type                         string            `json:"type,omitempty"`
+	Description                  string            `json:"description,omitempty"`
+	Format                       string            `json:"format,omitempty"`
+	Nullable                     bool              `json:"nullable,omitempty"`
+	Enum                         []string          `json:"enum,omitempty"`
+	Pattern                      string            `json:"pattern,omitempty"`
+	MinLength                    int               `json:"minLength,omitempty"`
+	MaxLength                    int               `json:"maxLength,omitempty"`
+	Minimum                      int64             `json:"minimum,omitempty"`
+	Properties                   map[string]Schema `json:"properties,omitempty"`
+	AdditionalProperties         *Schema           `json:"additionalProperties,omitempty"`
+	DisallowAdditionalProperties bool              `json:"-"`
+	Required                     []string          `json:"required,omitempty"`
+	Items                        *Schema           `json:"items,omitempty"`
+	OneOf                        []Schema          `json:"oneOf,omitempty"`
+	Ref                          string            `json:"$ref,omitempty"`
+}
+
+func (schema Schema) MarshalJSON() ([]byte, error) {
+	type schemaAlias Schema
+	encoded, err := json.Marshal(schemaAlias(schema))
+	if err != nil || !schema.DisallowAdditionalProperties {
+		return encoded, err
+	}
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(encoded, &fields); err != nil {
+		return nil, err
+	}
+	fields["additionalProperties"] = json.RawMessage("false")
+	return json.Marshal(fields)
+}
+
+func (schema *Schema) UnmarshalJSON(encoded []byte) error {
+	type schemaAlias Schema
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(encoded, &fields); err != nil {
+		return err
+	}
+	disallowAdditionalProperties := bytes.Equal(bytes.TrimSpace(fields["additionalProperties"]), []byte("false"))
+	if disallowAdditionalProperties {
+		delete(fields, "additionalProperties")
+	}
+	decoded, err := json.Marshal(fields)
+	if err != nil {
+		return err
+	}
+	var value schemaAlias
+	if err := json.Unmarshal(decoded, &value); err != nil {
+		return err
+	}
+	*schema = Schema(value)
+	schema.DisallowAdditionalProperties = disallowAdditionalProperties
+	return nil
 }
 
 // Components represents reusable components

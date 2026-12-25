@@ -103,6 +103,37 @@ func routerOperation(method, path, adminPath string) *Operation {
 			"404": {Description: "Resource not found", Content: map[string]MediaType{"application/json": {Schema: Schema{Type: "object"}}}},
 		},
 	}
+	if method == http.MethodGet && path == "/server/{admin_path}/setup" {
+		stepValue := Schema{Type: "string", Enum: []string{"done", "pending"}}
+		stepProperties := make(map[string]Schema, 5)
+		stepNames := []string{"account", "token", "config", "security", "services"}
+		for _, name := range stepNames {
+			stepProperties[name] = stepValue
+		}
+		statusSchema := Schema{
+			Type: "object",
+			Properties: map[string]Schema{
+				"ok": {Type: "boolean"},
+				"data": {
+					Type: "object",
+					Properties: map[string]Schema{
+						"steps": {
+							Type:                         "object",
+							Properties:                   stepProperties,
+							DisallowAdditionalProperties: true,
+							Required:                     stepNames,
+						},
+					},
+					Required: []string{"steps"},
+				},
+			},
+			Required: []string{"ok", "data"},
+		}
+		operation.Responses["200"] = Response{
+			Description: "Persisted setup progress",
+			Content:     map[string]MediaType{"application/json": {Schema: statusSchema}},
+		}
+	}
 	for _, segment := range strings.Split(path, "/") {
 		if strings.HasPrefix(segment, "{") && strings.HasSuffix(segment, "}") {
 			name := strings.Trim(segment, "{}")

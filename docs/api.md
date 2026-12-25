@@ -497,6 +497,9 @@ never accepted in a JSON body, cookie, query parameter, or server-side session.
 The HTML entry form posts it once as `setup_token`; later server-rendered forms
 carry it in a hidden field and include CSRF protection. Setup has no session
 cookie, and completed step status is persisted so setup resumes after a restart.
+`GET /setup` returns the `{ok,data}` envelope with a `steps` object containing
+exactly `account`, `token`, `config`, `security`, and `services`; each value is
+`done` or `pending`. The `complete` step is not included.
 
 | Method | Path suffix | Step |
 |--------|-------------|------|

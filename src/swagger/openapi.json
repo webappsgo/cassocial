@@ -14315,11 +14315,76 @@
         ],
         "responses": {
           "200": {
-            "description": "Operation completed",
+            "description": "Persisted setup progress",
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "object"
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "steps": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "account": {
+                              "type": "string",
+                              "enum": [
+                                "done",
+                                "pending"
+                              ]
+                            },
+                            "config": {
+                              "type": "string",
+                              "enum": [
+                                "done",
+                                "pending"
+                              ]
+                            },
+                            "security": {
+                              "type": "string",
+                              "enum": [
+                                "done",
+                                "pending"
+                              ]
+                            },
+                            "services": {
+                              "type": "string",
+                              "enum": [
+                                "done",
+                                "pending"
+                              ]
+                            },
+                            "token": {
+                              "type": "string",
+                              "enum": [
+                                "done",
+                                "pending"
+                              ]
+                            }
+                          },
+                          "required": [
+                            "account",
+                            "token",
+                            "config",
+                            "security",
+                            "services"
+                          ],
+                          "type": "object"
+                        }
+                      },
+                      "required": [
+                        "steps"
+                      ]
+                    },
+                    "ok": {
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "data"
+                  ]
                 }
               }
             }

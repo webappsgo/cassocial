@@ -1,6 +1,7 @@
 package swagger
 
 import (
+	"encoding/json"
 	"net/http"
 	"testing"
 )
@@ -84,6 +85,52 @@ func TestAddRouterRoutesBuildsOpenAPIFromRegisteredVersionedRoutes(t *testing.T)
 	}
 	if _, exists := urlSettings.Patch.Responses["422"]; !exists {
 		t.Fatal("URL settings update is missing its validation response")
+	}
+}
+
+func TestRouterSetupStatusDocumentsFiveStepResponse(t *testing.T) {
+	handler := NewSourceHandlerWithServerURL("/api/v1")
+	handler.AddRouterRoutes([]string{"GET /api/v1/server/administration/setup"}, "/api/v1", "administration")
+	operation := handler.Spec().Paths["/server/{admin_path}/setup"].Get
+	if operation == nil {
+		t.Fatal("setup status route is missing from OpenAPI")
+	}
+	response := operation.Responses["200"].Content["application/json"].Schema
+	if response.Type != "object" || response.Properties["ok"].Type != "boolean" {
+		t.Fatalf("setup status response envelope = %#v", response)
+	}
+	steps, ok := response.Properties["data"].Properties["steps"]
+	if !ok || steps.Type != "object" {
+		t.Fatalf("setup status steps schema = %#v", steps)
+	}
+	if !steps.DisallowAdditionalProperties || steps.AdditionalProperties != nil {
+		t.Fatalf("setup status additional properties schema = %#v; want false", steps)
+	}
+	wantNames := []string{"account", "token", "config", "security", "services"}
+	if len(steps.Required) != len(wantNames) {
+		t.Fatalf("setup status required steps = %#v; want %#v", steps.Required, wantNames)
+	}
+	for _, name := range wantNames {
+		step, exists := steps.Properties[name]
+		if !exists || step.Type != "string" || len(step.Enum) != 2 || step.Enum[0] != "done" || step.Enum[1] != "pending" {
+			t.Errorf("setup status %s schema = %#v; want required done/pending string", name, step)
+		}
+	}
+	for i, name := range wantNames {
+		if steps.Required[i] != name {
+			t.Fatalf("setup status required steps = %#v; want %#v", steps.Required, wantNames)
+		}
+	}
+	encoded, err := json.Marshal(steps)
+	if err != nil {
+		t.Fatalf("marshal setup status schema: %v", err)
+	}
+	var decoded Schema
+	if err := json.Unmarshal(encoded, &decoded); err != nil {
+		t.Fatalf("unmarshal setup status schema: %v", err)
+	}
+	if !decoded.DisallowAdditionalProperties || len(decoded.Required) != len(wantNames) {
+		t.Fatalf("round-tripped setup status schema = %#v", decoded)
 	}
 }
 
