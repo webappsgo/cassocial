@@ -82,6 +82,22 @@ Authorization is granted to root, on a first-run database with no Server
 Admins, or to the service account after valid Server Admin credentials (and
 2FA when enabled). The server must be stopped before an offline restore.
 
+### Primary admin recovery
+
+```text
+cassocial --maintenance setup
+```
+
+On a first run this initializes only missing setup-token state. On an
+installed server, run as root from an interactive terminal and choose
+`credentials` or `mfa`, then type the matching confirmation phrase. Credential
+recovery prints a one-time setup token for the primary admin's browser or
+Bearer API flow. MFA recovery directly clears only the primary admin's
+authenticator, passkeys, and recovery keys; it does not issue a setup token or
+change the password or API tokens. To replace a pending setup or recovery
+token, use `cassocial --maintenance setup-token` as root from an interactive
+terminal.
+
 ## Companion client
 
 ```text

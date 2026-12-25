@@ -502,6 +502,7 @@ cookie, and completed step status is persisted so setup resumes after a restart.
 |--------|-------------|------|
 | `GET` | `/setup` | Read persisted step status (Bearer setup token required) |
 | `POST` | `/setup/verify` | Verify the one-time setup token from the Bearer header |
+| `POST` | `/setup/recovery` | Recover the primary admin password and `profile` token while a `credentials` recovery marker is pending; body `{ "password": "…" }`, returns the new token once |
 | `POST` | `/setup/account` | Create the primary Server Admin; requires the first-run step |
 | `POST` | `/setup/token` | Create an admin-bound API token; raw value returned once |
 | `POST` | `/setup/config` | Save app branding, domain, and mode; timezone is displayed read-only from process `TZ` and is never persisted. The web form must acknowledge saving its token |
@@ -512,6 +513,18 @@ cookie, and completed step status is persisted so setup resumes after a restart.
 Calling a step before its prerequisites returns `409 SETUP_STEP_ORDER` with the
 remaining step names. Setup token rotation is available only through
 `cassocial --maintenance setup-token` as root on an interactive TTY.
+
+After installation, `cassocial --maintenance setup` can start root-confirmed
+primary-admin recovery in either the `credentials` or separate `mfa` scope.
+The `credentials` token is submitted through the setup form or Bearer API;
+while its marker exists, the primary admin cannot sign in and all of that
+account's sessions are refused. Recovery updates the password and replaces
+the `profile` token in one users database transaction, revokes browser
+sessions, records the recovery audit event, then removes the marker. The
+browser shows the new token once; the API returns it in the response. MFA
+recovery clears only the primary admin's MFA factors and does not use a token.
+Restore verification uses the same setup-token form and keeps all credentials
+unchanged.
 
 Setup pages and the operations available after setup are described in
 [Administration](admin.md).

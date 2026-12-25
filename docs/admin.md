@@ -27,8 +27,29 @@ API calls use `Authorization: Bearer <setup-token>`, and completed step state is
 stored so setup can resume after a restart. The API token is shown once; an
 unacknowledged web token is replaced if generated again. Admin sign-in remains
 disabled until setup completes. Completion invalidates the setup token and
-signs the new primary admin into the browser. The primary account cannot be
-deleted.
+redirects to sign-in without creating a session. The primary account cannot
+be deleted.
+
+## Primary Admin Recovery
+
+`cassocial --maintenance setup` initializes only missing setup state on a
+first run. On an installed server, root must choose and type-confirm either
+`credentials` or `mfa`. Credential recovery displays a one-time setup token;
+the primary admin submits it at `/server/{admin_path}/setup` or through
+`POST /api/{api_version}/server/{admin_path}/setup/verify` with a Bearer
+token. The browser then asks for a replacement password. The server updates
+that password and replaces only the primary admin's `profile` token in one
+users database transaction, revokes the account's browser sessions, records
+the audit event, and removes the recovery marker. The new API token is shown
+once, and no session is created. Until recovery finishes, the primary admin's
+login and existing sessions are refused; other admins and Regular Users can
+continue signing in.
+
+The separate `mfa` scope clears only the primary admin's TOTP secret,
+passkeys, and recovery keys. It does not change the password or API tokens.
+Each scope has its own audit event. `cassocial --maintenance setup-token`
+rotates a pending setup or recovery token and prints it only to an interactive
+TTY.
 
 Admin usernames cannot match an admin section name. On startup after a version
 adds a section, a conflicting existing username receives the next available
