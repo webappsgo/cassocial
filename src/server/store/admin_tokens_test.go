@@ -160,3 +160,76 @@ func TestAdministrativeTokenInventoryRotateAndRevoke(t *testing.T) {
 		t.Fatal("deleted token remained valid")
 	}
 }
+
+func TestRecoverPrimaryAdminCredentialsIsAtomicAndOwnerScoped(t *testing.T) {
+	db := newTestDB(t)
+	primary := &ServerAdmin{ID: "recovery-primary", Username: "recoveryprimary", Email: "recoveryprimary@cassocial.invalid", PasswordHash: "old-hash", IsPrimary: true}
+	other := &ServerAdmin{ID: "recovery-other", Username: "recoveryother", Email: "recoveryother@cassocial.invalid", PasswordHash: "other-hash"}
+	for _, admin := range []*ServerAdmin{primary, other} {
+		if err := db.CreateServerAdmin(admin); err != nil {
+			t.Fatalf("CreateServerAdmin(%s): %v", admin.ID, err)
+		}
+	}
+	addToken := func(adminID, name, raw string) {
+		t.Helper()
+		hash := sha256.Sum256([]byte(raw))
+		metadata := &UserAPIToken{Name: name, TokenPrefix: raw[:8], TokenLast4: raw[len(raw)-4:], Scope: "global"}
+		if err := db.CreateAdminAPIToken(metadata, hex.EncodeToString(hash[:]), adminID); err != nil {
+			t.Fatalf("CreateAdminAPIToken(%s, %s): %v", adminID, name, err)
+		}
+	}
+	oldProfile := "adm_oldprofile_0123456789ABCDEFG"
+	otherToken := "adm_otherprofile_0123456789ABCDEFG"
+	addToken(primary.ID, "profile", oldProfile)
+	addToken(primary.ID, "automation", "adm_automation_0123456789ABCDEFG")
+	addToken(other.ID, "profile", otherToken)
+
+	newProfile := "adm_recovered_0123456789ABCDEFG"
+	profileHash := sha256.Sum256([]byte(newProfile))
+	changedAt := time.Date(2026, 12, 24, 20, 0, 0, 0, time.UTC)
+	if err := db.RecoverPrimaryAdminCredentials(primary.ID, "new-password-hash", hex.EncodeToString(profileHash[:]), newProfile[:8], newProfile[len(newProfile)-4:], changedAt); err != nil {
+		t.Fatalf("RecoverPrimaryAdminCredentials: %v", err)
+	}
+	updated, err := db.GetPrimaryAdmin()
+	if err != nil || updated.PasswordHash != "new-password-hash" || updated.Username != primary.Username || updated.Email != primary.Email || !updated.IsPrimary {
+		t.Fatalf("recovered primary admin = %+v, %v", updated, err)
+	}
+	passwordChangedAt, err := db.GetAccountPasswordChangedAt("admin", primary.ID)
+	if err != nil || !passwordChangedAt.Equal(changedAt) {
+		t.Fatalf("GetAccountPasswordChangedAt = %v, %v; want %v", passwordChangedAt, err, changedAt)
+	}
+	if _, err := db.GetAdminAPITokenByName(primary.ID, "profile"); err != nil {
+		t.Fatalf("new profile token was not stored: %v", err)
+	}
+	if _, err := db.LookupAPIToken(hexHash(oldProfile)); err == nil {
+		t.Fatal("old primary profile token remained active")
+	}
+	if _, err := db.LookupAPIToken(hexHash(newProfile)); err != nil {
+		t.Fatalf("new primary profile token is not active: %v", err)
+	}
+	if _, err := db.LookupAPIToken(hexHash("adm_automation_0123456789ABCDEFG")); err != nil {
+		t.Fatalf("unrelated primary admin token changed during recovery: %v", err)
+	}
+	if _, err := db.LookupAPIToken(hexHash(otherToken)); err != nil {
+		t.Fatalf("other admin token changed during recovery: %v", err)
+	}
+
+	collision := "adm_collision_0123456789ABCDEFG"
+	addToken(other.ID, "collision", collision)
+	collisionHash := hexHash(collision)
+	if err := db.RecoverPrimaryAdminCredentials(primary.ID, "must-not-commit", collisionHash, collision[:8], collision[len(collision)-4:], changedAt.Add(time.Minute)); err == nil {
+		t.Fatal("recovery committed a profile token hash already owned by another admin")
+	}
+	unchanged, err := db.GetPrimaryAdmin()
+	if err != nil || unchanged.PasswordHash != "new-password-hash" {
+		t.Fatalf("failed recovery changed primary password: %+v, %v", unchanged, err)
+	}
+	if _, err := db.LookupAPIToken(hexHash(newProfile)); err != nil {
+		t.Fatalf("failed recovery removed the prior profile token: %v", err)
+	}
+}
+
+func hexHash(value string) string {
+	hash := sha256.Sum256([]byte(value))
+	return hex.EncodeToString(hash[:])
+}
