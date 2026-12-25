@@ -373,6 +373,46 @@ func TestRequireAdminFencesOpaquePrimaryTokenDuringRecovery(t *testing.T) {
 	}
 }
 
+func TestRequireAdminBlocksPrimaryTokenUntilSetupCompletes(t *testing.T) {
+	m := newTestMiddleware(t)
+	admin := &store.ServerAdmin{ID: "setup-fenced-admin", Username: "steward", Email: "steward@example.com", IsPrimary: true}
+	if err := m.auth.db.CreateServerAdmin(admin); err != nil {
+		t.Fatalf("CreateServerAdmin: %v", err)
+	}
+	if err := m.auth.db.SetSetting("setup_progress_account", "done"); err != nil {
+		t.Fatalf("mark account setup step complete: %v", err)
+	}
+	token, err := GenerateAdminAPIToken()
+	if err != nil {
+		t.Fatal(err)
+	}
+	metadata := &store.UserAPIToken{Name: "setup", TokenPrefix: token[:8], TokenLast4: token[len(token)-4:], Scope: "global"}
+	if err := m.auth.db.CreateAdminAPIToken(metadata, HashToken(token), admin.ID); err != nil {
+		t.Fatalf("CreateAdminAPIToken: %v", err)
+	}
+	called := false
+	next := http.HandlerFunc(func(http.ResponseWriter, *http.Request) { called = true })
+	response := httptest.NewRecorder()
+	m.RequireAdmin(next).ServeHTTP(response, makeTokenRequest(token))
+	if called || response.Code != http.StatusUnauthorized {
+		t.Fatalf("pending setup token was not refused: called=%v status=%d", called, response.Code)
+	}
+	for _, name := range []string{"token", "config", "security", "services"} {
+		if err := m.auth.db.SetSetting("setup_progress_"+name, "done"); err != nil {
+			t.Fatalf("mark %s setup step complete: %v", name, err)
+		}
+	}
+	if err := m.auth.db.CompleteSetup(); err != nil {
+		t.Fatalf("complete setup: %v", err)
+	}
+	called = false
+	response = httptest.NewRecorder()
+	m.RequireAdmin(next).ServeHTTP(response, makeTokenRequest(token))
+	if !called {
+		t.Fatalf("completed setup token was refused: status=%d body=%s", response.Code, response.Body.String())
+	}
+}
+
 // TestRequireAdmin_UserBlocked verifies that RequireAdmin blocks a regular user.
 func TestRequireAdmin_UserBlocked(t *testing.T) {
 	a := newTestAuth(t)

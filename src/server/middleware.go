@@ -764,7 +764,7 @@ func (m *Middleware) validateAPIToken(raw, ownerType string) (*JWTClaims, string
 		claims.Role = user.Role
 	} else {
 		admin, err := m.auth.db.GetServerAdminByID(record.OwnerID)
-		if err != nil {
+		if err != nil || m.auth.pendingSetupAdmin(record.OwnerID) {
 			return nil, "", 0, ErrInvalidToken
 		}
 		claims.Username = admin.Username
