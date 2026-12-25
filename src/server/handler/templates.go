@@ -829,6 +829,9 @@ type BaseTemplateData struct {
 	SetupTOTPQRCode           string
 	SetupRecoveryCodes        []string
 	SetupAcknowledgementID    string
+	SetupRecoveryMode         bool
+	SetupRecoveryComplete     bool
+	SetupRecoveryToken        string
 	T                         func(string) string
 	Token                     string
 	FlashError                string

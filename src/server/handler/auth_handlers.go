@@ -22,38 +22,39 @@ import (
 
 // AuthHandlers handles authentication-related HTTP requests
 type AuthHandlers struct {
-	auth                *Auth
-	configDir           string
-	db                  *store.DB
-	mailer              *service.Mailer
-	siteURL             string
-	adminBase           string
-	apiBase             string
-	sessions            *server.SessionManager
-	usersEnabled        bool
-	registrationMode    string
-	partialSessionTTL   time.Duration
-	logger              *server.Logger
-	recordFailedLogin   func(*http.Request, string)
-	isIPAllowlisted     func(string) bool
-	templateData        func(*http.Request) BaseTemplateData
-	publicURL           func(*http.Request, string) string
-	customEmailTemplate func(string) (string, error)
-	samlHostAllowed     func(*http.Request) bool
-	oidcEnabled         bool
-	oidcProviders       map[string]config.OIDCProvider
-	ldapEnabled         bool
-	ldapProviders       map[string]config.LDAPProvider
-	samlEnabled         bool
-	samlProviders       map[string]config.SAMLProvider
-	samlRuntimes        map[string]*samlRuntime
-	samlFailureLogged   map[string]bool
-	samlFailureNotified map[string]bool
-	oidcMu              sync.Mutex
-	oidcTransactions    map[string]oidcTransaction
-	oidcAPITransactions map[string]*oidcAPITransaction
-	oidcClients         map[string]*oidcProviderClient
-	oidcPending         map[string]oidcPendingIdentity
+	auth                   *Auth
+	configDir              string
+	db                     *store.DB
+	mailer                 *service.Mailer
+	siteURL                string
+	adminBase              string
+	apiBase                string
+	sessions               *server.SessionManager
+	usersEnabled           bool
+	registrationMode       string
+	partialSessionTTL      time.Duration
+	logger                 *server.Logger
+	primaryRecoveryPending func(string) bool
+	recordFailedLogin      func(*http.Request, string)
+	isIPAllowlisted        func(string) bool
+	templateData           func(*http.Request) BaseTemplateData
+	publicURL              func(*http.Request, string) string
+	customEmailTemplate    func(string) (string, error)
+	samlHostAllowed        func(*http.Request) bool
+	oidcEnabled            bool
+	oidcProviders          map[string]config.OIDCProvider
+	ldapEnabled            bool
+	ldapProviders          map[string]config.LDAPProvider
+	samlEnabled            bool
+	samlProviders          map[string]config.SAMLProvider
+	samlRuntimes           map[string]*samlRuntime
+	samlFailureLogged      map[string]bool
+	samlFailureNotified    map[string]bool
+	oidcMu                 sync.Mutex
+	oidcTransactions       map[string]oidcTransaction
+	oidcAPITransactions    map[string]*oidcAPITransaction
+	oidcClients            map[string]*oidcProviderClient
+	oidcPending            map[string]oidcPendingIdentity
 }
 
 // NewAuthHandlers creates a new AuthHandlers instance. mailer may be a
@@ -288,6 +289,10 @@ func (h *AuthHandlers) Login(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			if err == server.Err2FARequired && user != nil {
+				if isAdmin && h.primaryRecoveryPending != nil && h.primaryRecoveryPending(user.ID) {
+					h.renderAuthFormError(w, r, "login", http.StatusUnauthorized, "Invalid username or password")
+					return
+				}
 				partialToken, tokenErr := h.newPartialLoginToken(user, isAdmin)
 				if tokenErr != nil {
 					h.renderAuthFormError(w, r, "login", http.StatusInternalServerError, "Could not start the authentication step")
@@ -318,6 +323,10 @@ func (h *AuthHandlers) Login(w http.ResponseWriter, r *http.Request) {
 		case err == server.ErrEmailNotVerified:
 			respondError(w, http.StatusForbidden, "email not verified")
 		case err == server.Err2FARequired:
+			if isAdmin && user != nil && h.primaryRecoveryPending != nil && h.primaryRecoveryPending(user.ID) {
+				respondAPIError(w, http.StatusUnauthorized, "INVALID_CREDENTIALS", "Invalid username or password")
+				return
+			}
 			partialToken, tokenErr := h.newPartialLoginToken(user, isAdmin)
 			if tokenErr != nil {
 				respondError(w, http.StatusInternalServerError, "login failed")
@@ -327,6 +336,14 @@ func (h *AuthHandlers) Login(w http.ResponseWriter, r *http.Request) {
 		default:
 			respondError(w, http.StatusInternalServerError, "login failed")
 		}
+		return
+	}
+	if isAdmin && h.primaryRecoveryPending != nil && h.primaryRecoveryPending(user.ID) {
+		if !isJSONRequest(r) {
+			h.renderAuthFormError(w, r, "login", http.StatusUnauthorized, "Invalid username or password")
+			return
+		}
+		respondAPIError(w, http.StatusUnauthorized, "INVALID_CREDENTIALS", "Invalid username or password")
 		return
 	}
 	mustChangePassword, err := h.mustChangePassword(user)

@@ -2,6 +2,7 @@ package handler
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -65,6 +66,144 @@ func TestSetupConfigDoesNotPersistTimezone(t *testing.T) {
 	}
 	if _, err := db.GetSetting("site_timezone"); err == nil {
 		t.Fatal("setup persisted site_timezone; the wizard must only display the process timezone")
+	}
+}
+
+func TestPrimaryAdminCredentialRecoveryReplacesCredentialsAndConsumesMarker(t *testing.T) {
+	handler, db := newTestSetupHandler(t)
+	initialPassword := "Initial-Password-482!"
+	initialHash, err := server.HashPassword(initialPassword)
+	if err != nil {
+		t.Fatal(err)
+	}
+	admin := &store.ServerAdmin{ID: "recovery-primary-admin", Username: "steward", Email: "steward@example.com", PasswordHash: initialHash, IsPrimary: true}
+	if err := db.CreateServerAdmin(admin); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.SetSetting("initialized", "true"); err != nil {
+		t.Fatal(err)
+	}
+	tokenStore, _, err := server.EnsureSetupToken(handler.config.ConfigDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	recoveryToken, err := tokenStore.BeginRecovery("credentials")
+	if err != nil {
+		t.Fatal(err)
+	}
+	handler.tokenStore = nil
+	handler.auth = server.NewAuth(db, "setup-recovery-test-secret")
+	handler.logger, err = server.NewLogger(handler.config.LogDir, "json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = handler.logger.Close() })
+	if !handler.primaryRecoveryPending(admin.ID) {
+		t.Fatal("primary admin was not fenced while recovery was pending")
+	}
+	newPassword := "Recovered-Password-682!"
+	request := httptest.NewRequest(http.MethodPost, "/api/v1/server/administration/setup/recovery", strings.NewReader(`{"password":"`+newPassword+`"}`))
+	request.Header.Set("Authorization", "Bearer "+recoveryToken)
+	request.Header.Set("Content-Type", "application/json")
+	response := httptest.NewRecorder()
+	handler.HandlePrimaryAdminRecovery(response, request)
+	if response.Code != http.StatusOK {
+		t.Fatalf("credential recovery status = %d, body = %s", response.Code, response.Body.String())
+	}
+	var payload struct {
+		OK   bool `json:"ok"`
+		Data struct {
+			Token string `json:"token"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(response.Body.Bytes(), &payload); err != nil || !payload.OK || payload.Data.Token == "" {
+		t.Fatalf("credential recovery response = %s; expected one-time API token", response.Body.String())
+	}
+	if handler.primaryRecoveryPending(admin.ID) {
+		t.Fatal("primary admin remained fenced after recovery completed")
+	}
+	user, isAdmin, err := handler.auth.AuthenticatePassword(admin.Username, newPassword)
+	if err != nil || !isAdmin || user.ID != admin.ID {
+		t.Fatalf("recovered password authentication = (%v, %t, %v)", user, isAdmin, err)
+	}
+	if tokenStore.Validate(recoveryToken) {
+		t.Fatal("recovery token remained valid after completion")
+	}
+}
+
+func TestPrimaryAdminRecoveryBrowserValidationRendersSetupPage(t *testing.T) {
+	handler, _ := newTestSetupHandler(t)
+	tokenStore, _, err := server.EnsureSetupToken(handler.config.ConfigDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	token, err := tokenStore.BeginRecovery("credentials")
+	if err != nil {
+		t.Fatal(err)
+	}
+	handler.tokenStore = nil
+	handler.recoveryResult = func(w http.ResponseWriter, _ *http.Request, recoveryToken, message string) {
+		if recoveryToken != "" {
+			t.Errorf("validation response unexpectedly contains a token")
+		}
+		_, _ = w.Write([]byte("setup recovery form: " + message))
+	}
+	form := url.Values{"setup_token": {token}, "password": {"Recovered-Password-682!"}, "confirm_password": {"different-password"}}
+	request := httptest.NewRequest(http.MethodPost, "/server/administration/setup/recovery", strings.NewReader(form.Encode()))
+	request.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	response := httptest.NewRecorder()
+	handler.HandlePrimaryAdminRecovery(response, request)
+	if response.Code != http.StatusBadRequest || !strings.Contains(response.Body.String(), "setup recovery form: Passwords do not match") {
+		t.Fatalf("browser recovery validation response = %d %s", response.Code, response.Body.String())
+	}
+}
+
+func TestPrimaryAdminCredentialRecoveryUsesClusterMarkerAndClaim(t *testing.T) {
+	handler, db := newTestSetupHandler(t)
+	handler.config.Database.Driver = "postgres"
+	if _, err := db.Exec(`CREATE TABLE srv_cluster_state (
+		key TEXT NOT NULL,
+		node_id TEXT NOT NULL DEFAULT '',
+		value TEXT NOT NULL,
+		updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+		PRIMARY KEY (key, node_id)
+	)`); err != nil {
+		t.Fatal(err)
+	}
+	admin := &store.ServerAdmin{ID: "cluster-recovery-primary", Username: "steward", Email: "steward@example.com", PasswordHash: "old-hash", IsPrimary: true}
+	if err := db.CreateServerAdmin(admin); err != nil {
+		t.Fatal(err)
+	}
+	token, err := server.GenerateRandomToken(16)
+	if err != nil {
+		t.Fatal(err)
+	}
+	marker := store.PrimaryAdminRecoveryMarker{Scope: "credentials", Hash: server.HashToken(token)}
+	if err := db.SetPrimaryAdminRecoveryMarker(context.Background(), marker); err != nil {
+		t.Fatal(err)
+	}
+	handler.auth = server.NewAuth(db, "cluster-recovery-test-secret")
+	handler.logger, err = server.NewLogger(handler.config.LogDir, "json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = handler.logger.Close() })
+	if !handler.primaryRecoveryPending(admin.ID) || !handler.validSetupToken(token) {
+		t.Fatal("cluster marker did not fence the primary admin and validate its token")
+	}
+	request := httptest.NewRequest(http.MethodPost, "/api/v1/server/administration/setup/recovery", strings.NewReader(`{"password":"Recovered-Password-682!"}`))
+	request.Header.Set("Authorization", "Bearer "+token)
+	request.Header.Set("Content-Type", "application/json")
+	response := httptest.NewRecorder()
+	handler.HandlePrimaryAdminRecovery(response, request)
+	if response.Code != http.StatusOK {
+		t.Fatalf("cluster recovery status = %d, body = %s", response.Code, response.Body.String())
+	}
+	if _, err := db.GetPrimaryAdminRecoveryMarker(); err == nil {
+		t.Fatal("cluster recovery marker remains after completion")
+	}
+	if _, err := db.GetClusterState("recovery.claim", ""); err == nil {
+		t.Fatal("cluster recovery claim remains after completion")
 	}
 }
 

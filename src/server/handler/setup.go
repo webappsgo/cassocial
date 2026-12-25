@@ -3,6 +3,7 @@ package handler
 import (
 	"context"
 	"crypto/sha256"
+	"crypto/subtle"
 	"database/sql"
 	"encoding/base64"
 	"encoding/hex"
@@ -17,6 +18,7 @@ import (
 	"net/url"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/skip2/go-qrcode"
@@ -28,15 +30,17 @@ import (
 
 // SetupHandler handles first-run setup wizard
 type SetupHandler struct {
-	config     *config.Config
-	db         *store.DB
-	tokenStore *server.SetupTokenStore
-	auth       *server.Auth
-	sessionMu  sync.Mutex
-	apiTokens  map[string]string
-	recovery   map[string][]string
-	setupAcks  map[string]string
-	passwords  map[string]string
+	config         *config.Config
+	db             *store.DB
+	tokenStore     *server.SetupTokenStore
+	auth           *server.Auth
+	logger         *server.Logger
+	recoveryResult func(http.ResponseWriter, *http.Request, string, string)
+	sessionMu      sync.Mutex
+	apiTokens      map[string]string
+	recovery       map[string][]string
+	setupAcks      map[string]string
+	passwords      map[string]string
 }
 
 type setupFlashErrorContextKey struct{}
@@ -61,6 +65,8 @@ func NewSetupHandlerWithToken(cfg *config.Config, db *store.DB, tokenStore *serv
 		switch value := dependency.(type) {
 		case *server.Auth:
 			handler.auth = value
+		case *server.Logger:
+			handler.logger = value
 		}
 	}
 	return handler
@@ -224,6 +230,23 @@ func setupTokenFromRequest(r *http.Request) string {
 }
 
 func (h *SetupHandler) validSetupToken(token string) bool {
+	if h.clusterRecoveryMode() {
+		marker, err := h.db.GetPrimaryAdminRecoveryMarker()
+		if err == nil {
+			stored, decodeErr := hex.DecodeString(marker.Hash)
+			if decodeErr != nil || len(stored) != sha256.Size || token == "" {
+				return false
+			}
+			got := sha256.Sum256([]byte(token))
+			return subtle.ConstantTimeCompare(got[:], stored) == 1
+		}
+		if !errors.Is(err, sql.ErrNoRows) {
+			return false
+		}
+		if initialized, settingErr := h.db.GetSetting("initialized"); settingErr == nil && config.IsTruthy(initialized) {
+			return false
+		}
+	}
 	tokenStore := h.tokenStore
 	if h.config != nil && h.config.ConfigDir != "" {
 		if persisted, err := server.OpenSetupTokenStore(h.config.ConfigDir); err == nil {
@@ -231,6 +254,273 @@ func (h *SetupHandler) validSetupToken(token string) bool {
 		}
 	}
 	return tokenStore != nil && tokenStore.Validate(token)
+}
+
+func (h *SetupHandler) recoveryState() (string, bool, string, bool) {
+	if h.clusterRecoveryMode() {
+		marker, err := h.db.GetPrimaryAdminRecoveryMarker()
+		if err == nil {
+			return marker.Scope, marker.ReplacesRestore, marker.Hash[:12], true
+		}
+		if errors.Is(err, sql.ErrNoRows) {
+			return "", false, "", false
+		}
+		return "invalid", false, "", true
+	}
+	tokenStore := h.setupTokenStore()
+	return tokenStore.RecoveryState()
+}
+
+func (h *SetupHandler) clusterRecoveryMode() bool {
+	return h != nil && h.config != nil && store.IsClusterDatabase(h.config.Database.Driver)
+}
+
+func (h *SetupHandler) setupTokenStore() *server.SetupTokenStore {
+	tokenStore := h.tokenStore
+	if h.config != nil && h.config.ConfigDir != "" {
+		if persisted, err := server.OpenSetupTokenStore(h.config.ConfigDir); err == nil {
+			tokenStore = persisted
+		}
+	}
+	return tokenStore
+}
+
+func (h *SetupHandler) invalidateSetupToken(requestID string) error {
+	if h.clusterRecoveryMode() {
+		return h.db.DeletePrimaryAdminRecoveryMarkerWithClaim(context.Background(), requestID, time.Now().UTC())
+	}
+	return h.setupTokenStore().Invalidate()
+}
+
+func (h *SetupHandler) acquireRecoveryClaim(ctx context.Context) (func() error, func() error, string, bool, error) {
+	if !h.clusterRecoveryMode() {
+		return func() error { return nil }, func() error { return nil }, "", true, nil
+	}
+	requestID, err := server.GenerateRandomToken(16)
+	if err != nil {
+		return nil, nil, "", false, fmt.Errorf("generate recovery request ID: %w", err)
+	}
+	claimed, err := h.db.TryClaimPrimaryAdminRecovery(ctx, requestID, time.Now().UTC())
+	if err != nil || !claimed {
+		return nil, nil, "", claimed, err
+	}
+	stopRenewal := make(chan struct{})
+	renewalStopped := make(chan struct{})
+	claimLost := atomic.Bool{}
+	go func() {
+		defer close(renewalStopped)
+		ticker := time.NewTicker(30 * time.Second)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-stopRenewal:
+				return
+			case <-ticker.C:
+				renewed, err := h.db.RenewPrimaryAdminRecoveryClaim(context.Background(), requestID, time.Now().UTC())
+				if err != nil || !renewed {
+					claimLost.Store(true)
+					return
+				}
+			}
+		}
+	}()
+	var releaseOnce sync.Once
+	var releaseErr error
+	release := func() error {
+		releaseOnce.Do(func() {
+			close(stopRenewal)
+			<-renewalStopped
+			releaseErr = h.db.ReleasePrimaryAdminRecoveryClaim(context.Background(), requestID)
+		})
+		return releaseErr
+	}
+	ensureClaim := func() error {
+		if claimLost.Load() {
+			return errors.New("primary-admin recovery claim was lost")
+		}
+		renewed, err := h.db.RenewPrimaryAdminRecoveryClaim(context.Background(), requestID, time.Now().UTC())
+		if err != nil {
+			claimLost.Store(true)
+			return fmt.Errorf("renew primary-admin recovery claim: %w", err)
+		}
+		if !renewed {
+			claimLost.Store(true)
+			return errors.New("primary-admin recovery claim was lost")
+		}
+		return nil
+	}
+	return release, ensureClaim, requestID, true, nil
+}
+
+func (h *SetupHandler) primaryRecoveryPending(adminID string) bool {
+	_, _, _, pending := h.recoveryState()
+	if !pending || adminID == "" {
+		return false
+	}
+	admin, err := h.db.GetServerAdminByID(adminID)
+	return err == nil && admin.IsPrimary
+}
+
+func (h *SetupHandler) HandlePrimaryAdminRecovery(w http.ResponseWriter, r *http.Request) {
+	if !strings.HasPrefix(r.URL.Path, "/server/") {
+		h.handlePrimaryAdminRecovery(w, r)
+		return
+	}
+	if h.recoveryResult == nil {
+		h.renderError(w, http.StatusInternalServerError, "Could not render recovery result")
+		return
+	}
+	recorder := httptest.NewRecorder()
+	h.handlePrimaryAdminRecovery(recorder, r)
+	if recorder.Code >= http.StatusBadRequest {
+		var payload struct {
+			Error json.RawMessage `json:"error"`
+		}
+		message := strings.TrimSpace(recorder.Body.String())
+		if json.Unmarshal(recorder.Body.Bytes(), &payload) == nil {
+			var simpleMessage string
+			if json.Unmarshal(payload.Error, &simpleMessage) == nil && simpleMessage != "" {
+				message = simpleMessage
+			} else {
+				var detail struct {
+					Message string `json:"message"`
+				}
+				if json.Unmarshal(payload.Error, &detail) == nil && detail.Message != "" {
+					message = detail.Message
+				}
+			}
+		}
+		w.WriteHeader(recorder.Code)
+		h.recoveryResult(w, r, "", message)
+		return
+	}
+	var payload struct {
+		Data struct {
+			Token string `json:"token"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(recorder.Body.Bytes(), &payload); err != nil || payload.Data.Token == "" {
+		h.recoveryResult(w, r, "", "Could not prepare the one-time profile token")
+		return
+	}
+	h.recoveryResult(w, r, payload.Data.Token, "")
+}
+
+func (h *SetupHandler) handlePrimaryAdminRecovery(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	scope, replacesRestore, recoveryRef, pending := h.recoveryState()
+	if !pending || scope != "credentials" {
+		h.renderError(w, http.StatusConflict, "Primary admin credential recovery is not pending")
+		return
+	}
+	if !h.validSetupToken(setupTokenFromRequest(r)) {
+		h.renderError(w, http.StatusUnauthorized, "Invalid setup token")
+		return
+	}
+	var request struct {
+		Password        string `json:"password"`
+		ConfirmPassword string `json:"confirm_password"`
+	}
+	if err := decodeRequest(r, &request); err != nil {
+		h.renderError(w, http.StatusBadRequest, "Invalid recovery request")
+		return
+	}
+	if strings.HasPrefix(r.URL.Path, "/server/") && request.ConfirmPassword != request.Password {
+		h.renderError(w, http.StatusBadRequest, "Passwords do not match")
+		return
+	}
+	if h.auth != nil {
+		if err := h.auth.ValidatePassword(request.Password); err != nil {
+			h.renderError(w, http.StatusBadRequest, "Password does not meet the password policy")
+			return
+		}
+	}
+	admin, err := h.db.GetPrimaryAdmin()
+	if err != nil {
+		h.renderError(w, http.StatusConflict, "Primary Server Admin is unavailable")
+		return
+	}
+	releaseClaim, ensureClaim, requestID, claimed, err := h.acquireRecoveryClaim(r.Context())
+	if err != nil {
+		h.renderError(w, http.StatusServiceUnavailable, "Could not claim primary admin recovery")
+		return
+	}
+	if !claimed {
+		h.renderError(w, http.StatusConflict, "Another primary admin recovery request is active")
+		return
+	}
+	claimReleased := false
+	defer func() {
+		if !claimReleased {
+			_ = releaseClaim()
+		}
+	}()
+	passwordHash, err := server.HashPassword(request.Password)
+	if err != nil {
+		h.renderError(w, http.StatusInternalServerError, "Could not secure the password")
+		return
+	}
+	token, err := server.GenerateAdminAPIToken()
+	if err != nil {
+		h.renderError(w, http.StatusInternalServerError, "Could not generate the profile token")
+		return
+	}
+	if err := ensureClaim(); err != nil {
+		h.renderError(w, http.StatusConflict, "Primary admin recovery claim was lost; retry the recovery")
+		return
+	}
+	if h.clusterRecoveryMode() {
+		err = h.db.RecoverPrimaryAdminCredentialsWithClaim(requestID, admin.ID, passwordHash, server.HashToken(token), token[:8], token[len(token)-4:], time.Now().UTC())
+	} else {
+		err = h.db.RecoverPrimaryAdminCredentials(admin.ID, passwordHash, server.HashToken(token), token[:8], token[len(token)-4:], time.Now().UTC())
+	}
+	if err != nil {
+		h.renderError(w, http.StatusInternalServerError, "Could not recover primary admin credentials")
+		return
+	}
+	if err := ensureClaim(); err != nil {
+		h.renderError(w, http.StatusConflict, "Primary admin recovery claim was lost; retry the recovery")
+		return
+	}
+	if err := h.db.DeleteWebSessionsBySubject(admin.ID, "admin"); err != nil {
+		h.renderError(w, http.StatusInternalServerError, "Could not revoke primary admin sessions")
+		return
+	}
+	if err := ensureClaim(); err != nil {
+		h.renderError(w, http.StatusConflict, "Primary admin recovery claim was lost; retry the recovery")
+		return
+	}
+	if err := h.logRecoveryEvent("admin.credentials_recovered", recoveryRef); err != nil {
+		h.renderError(w, http.StatusInternalServerError, "Could not record primary admin recovery")
+		return
+	}
+	if replacesRestore {
+		if err := ensureClaim(); err != nil {
+			h.renderError(w, http.StatusConflict, "Primary admin recovery claim was lost; retry the recovery")
+			return
+		}
+		if err := h.logRecoveryEvent("admin.restore_verified", recoveryRef); err != nil {
+			h.renderError(w, http.StatusInternalServerError, "Could not record restore verification")
+			return
+		}
+	}
+	if err := ensureClaim(); err != nil {
+		h.renderError(w, http.StatusConflict, "Primary admin recovery claim was lost; retry the recovery")
+		return
+	}
+	if err := h.invalidateSetupToken(requestID); err != nil {
+		h.renderError(w, http.StatusInternalServerError, "Could not complete primary admin recovery")
+		return
+	}
+	if err := releaseClaim(); err != nil {
+		h.renderError(w, http.StatusInternalServerError, "Could not release primary admin recovery claim")
+		return
+	}
+	claimReleased = true
+	respondJSON(w, http.StatusOK, map[string]any{"ok": true, "data": map[string]string{"token": token}})
 }
 
 // HandleSetupVerify validates the one-time token without creating a session.
@@ -244,6 +534,59 @@ func (h *SetupHandler) HandleSetupVerify(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	if initialized, _ := h.db.GetSetting("initialized"); config.IsTruthy(initialized) {
+		scope, _, recoveryRef, recoveryPending := h.recoveryState()
+		if recoveryPending && scope == "restore" {
+			releaseClaim, ensureClaim, requestID, claimed, err := h.acquireRecoveryClaim(r.Context())
+			if err != nil {
+				h.renderError(w, http.StatusServiceUnavailable, "Could not claim restore verification")
+				return
+			}
+			if !claimed {
+				h.renderError(w, http.StatusConflict, "Another primary admin recovery request is active")
+				return
+			}
+			claimReleased := false
+			defer func() {
+				if !claimReleased {
+					_ = releaseClaim()
+				}
+			}()
+			if err := ensureClaim(); err != nil {
+				h.renderError(w, http.StatusConflict, "Primary admin recovery claim was lost; retry restore verification")
+				return
+			}
+			if err := h.logRecoveryEvent("admin.restore_verified", recoveryRef); err != nil {
+				h.renderError(w, http.StatusInternalServerError, "Could not record restore verification")
+				return
+			}
+			if err := ensureClaim(); err != nil {
+				h.renderError(w, http.StatusConflict, "Primary admin recovery claim was lost; retry restore verification")
+				return
+			}
+			if err := h.invalidateSetupToken(requestID); err != nil {
+				h.renderError(w, http.StatusInternalServerError, "Could not complete restore verification")
+				return
+			}
+			if err := releaseClaim(); err != nil {
+				h.renderError(w, http.StatusInternalServerError, "Could not release restore verification claim")
+				return
+			}
+			claimReleased = true
+			if strings.HasPrefix(r.URL.Path, "/server/") {
+				http.Redirect(w, r, "/server/auth/login", http.StatusSeeOther)
+				return
+			}
+			h.renderJSON(w, http.StatusOK, map[string]bool{"verified": true})
+			return
+		}
+		if recoveryPending && scope == "credentials" {
+			if strings.HasPrefix(r.URL.Path, "/server/") {
+				w.WriteHeader(http.StatusOK)
+				return
+			}
+			h.renderJSON(w, http.StatusOK, map[string]any{"verified": true, "recovery": "credentials"})
+			return
+		}
 		h.renderError(w, http.StatusConflict, "Setup is already complete")
 		return
 	}
@@ -252,6 +595,13 @@ func (h *SetupHandler) HandleSetupVerify(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	h.renderJSON(w, http.StatusOK, map[string]bool{"verified": true})
+}
+
+func (h *SetupHandler) logRecoveryEvent(action, recoveryRef string) error {
+	if h.logger == nil {
+		return fmt.Errorf("audit logger is unavailable")
+	}
+	return h.logger.LogAuditSync("root", action, "primary_admin", "server", map[string]any{"recovery_ref": recoveryRef})
 }
 
 // SetupStep represents a step in the setup wizard

@@ -168,3 +168,32 @@ func TestSetupTokenStoreRejectsMalformedRecoveryMarkers(t *testing.T) {
 		})
 	}
 }
+
+func TestSetupTokenStoreBeginsCredentialRecoveryAndRemembersRestore(t *testing.T) {
+	configDir := t.TempDir()
+	store, initial, err := EnsureSetupToken(configDir)
+	if err != nil {
+		t.Fatalf("EnsureSetupToken: %v", err)
+	}
+	restoreToken, err := store.BeginRecovery("restore")
+	if err != nil {
+		t.Fatalf("BeginRecovery(restore): %v", err)
+	}
+	if store.Validate(initial) || !store.Validate(restoreToken) {
+		t.Fatal("restore recovery did not replace the initial setup token")
+	}
+	credentialToken, err := store.BeginRecovery("credentials")
+	if err != nil {
+		t.Fatalf("BeginRecovery(credentials): %v", err)
+	}
+	if store.Validate(restoreToken) || !store.Validate(credentialToken) {
+		t.Fatal("credential recovery did not replace the restore token")
+	}
+	scope, replacesRestore, _, ok := store.RecoveryState()
+	if !ok || scope != "credentials" || !replacesRestore {
+		t.Fatalf("RecoveryState() = %q, %t, %t; want credentials, true, true", scope, replacesRestore, ok)
+	}
+	if _, err := store.BeginRecovery("mfa"); err == nil {
+		t.Fatal("BeginRecovery accepted MFA, which has no token-backed recovery marker")
+	}
+}

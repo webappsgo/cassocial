@@ -43,6 +43,24 @@ func TestNewLogger_JSON(t *testing.T) {
 	}
 }
 
+func TestLogAuditSyncPersistsEvent(t *testing.T) {
+	dir := t.TempDir()
+	logger, err := NewLogger(dir, "json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := logger.LogAuditSync("root", "admin.restore_verified", "primary_admin", "server", map[string]interface{}{"recovery_ref": "0123456789ab"}); err != nil {
+		t.Fatalf("LogAuditSync: %v", err)
+	}
+	data, err := os.ReadFile(filepath.Join(dir, "audit.log"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(data), `"admin.restore_verified on primary_admin"`) || !strings.Contains(string(data), `"recovery_ref":"0123456789ab"`) {
+		t.Fatalf("audit log does not contain the recovery event: %s", data)
+	}
+}
+
 func TestRotateLogsUsesDailyWeeklyAndMonthlyDefaults(t *testing.T) {
 	logger := newTestLogger(t)
 	t.Cleanup(func() { _ = logger.Close() })

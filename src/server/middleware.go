@@ -44,17 +44,22 @@ func IsI2PRequest(ctx context.Context) bool {
 
 // Middleware provides authentication middleware functionality
 type Middleware struct {
-	auth                 *Auth
-	sessions             *SessionManager
-	logger               *Logger
-	authFailureRecorder  func(string)
-	tokenFailureRecorder func(string) (bool, time.Time)
-	adminMFARequired     func() bool
-	adminMFAMethods      func() []string
-	adminMFASettingsURL  func(string) string
-	userMFARequired      func() bool
-	userMFAMethods       func() []string
-	securityHeaderConfig func() config.WebConfig
+	auth                   *Auth
+	sessions               *SessionManager
+	logger                 *Logger
+	authFailureRecorder    func(string)
+	tokenFailureRecorder   func(string) (bool, time.Time)
+	adminMFARequired       func() bool
+	adminMFAMethods        func() []string
+	adminMFASettingsURL    func(string) string
+	userMFARequired        func() bool
+	userMFAMethods         func() []string
+	securityHeaderConfig   func() config.WebConfig
+	primaryRecoveryPending func(string) bool
+}
+
+func (m *Middleware) SetPrimaryRecoveryCheck(check func(string) bool) {
+	m.primaryRecoveryPending = check
 }
 
 // SetAuthFailureRecorder records invalid, expired, and revoked bearer-token attempts.
@@ -227,6 +232,10 @@ func (m *Middleware) RequireAdminSession(next http.Handler) http.Handler {
 			m.redirectRegularUserOrLogin(w, r)
 			return
 		}
+		if m.primaryRecoveryPending != nil && m.primaryRecoveryPending(session.UserID) {
+			m.redirectToLogin(w, r)
+			return
+		}
 		if m.requirePasswordChange(w, r, "admin", session.UserID) {
 			return
 		}
@@ -369,6 +378,10 @@ func (m *Middleware) RequirePasswordChangeAuth(next http.Handler) http.Handler {
 			claims, scope, tokenID, err = m.validateAPIToken(token, accountKind)
 			if err != nil {
 				m.apiTokenUnauthorizedResponse(w, r, token, err)
+				return
+			}
+			if m.primaryRecoveryPending != nil && m.primaryRecoveryPending(claims.UserID) {
+				m.unauthorizedResponse(w, "invalid or expired token")
 				return
 			}
 			if !tokenScopeAllows(scope, r) {
@@ -578,6 +591,10 @@ func (m *Middleware) RequireAdmin(next http.Handler) http.Handler {
 				m.apiTokenUnauthorizedResponse(w, r, token, err)
 				return
 			}
+			if m.primaryRecoveryPending != nil && m.primaryRecoveryPending(claims.UserID) {
+				m.unauthorizedResponse(w, "invalid or expired token")
+				return
+			}
 			if !tokenScopeAllows(scope, r) {
 				m.forbiddenResponse(w, "token scope does not allow this request")
 				return
@@ -611,6 +628,10 @@ func (m *Middleware) RequireAdmin(next http.Handler) http.Handler {
 		}
 		if claims.AccountKind() != "admin" {
 			m.forbiddenResponse(w, "insufficient permissions")
+			return
+		}
+		if m.primaryRecoveryPending != nil && m.primaryRecoveryPending(claims.UserID) {
+			m.unauthorizedResponse(w, "invalid or expired token")
 			return
 		}
 		if m.requirePasswordChange(w, r, "admin", claims.UserID) {

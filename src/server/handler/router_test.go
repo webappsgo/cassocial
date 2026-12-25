@@ -1322,6 +1322,35 @@ func TestRouter_InvalidSetupTokenRendersHTMLValidationPage(t *testing.T) {
 	}
 }
 
+func TestRouter_BrowserRestoreVerificationRecordsAuditAndRemovesMarker(t *testing.T) {
+	rt := newTestRouter(t)
+	if err := rt.db.SetSetting("initialized", "true"); err != nil {
+		t.Fatal(err)
+	}
+	tokenStore, _, err := server.EnsureSetupToken(rt.cfg.ConfigDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	token, err := tokenStore.BeginRecovery("restore")
+	if err != nil {
+		t.Fatal(err)
+	}
+	request := httptest.NewRequest(http.MethodPost, "/server/administration/setup", strings.NewReader("setup_token="+token))
+	request.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	response := httptest.NewRecorder()
+	rt.Handler().ServeHTTP(response, request)
+	if response.Code != http.StatusSeeOther || response.Header().Get("Location") != "/server/auth/login" {
+		t.Fatalf("restore verification response = %d %q %s", response.Code, response.Header().Get("Location"), response.Body.String())
+	}
+	if _, _, _, pending := tokenStore.RecoveryState(); pending {
+		t.Fatal("restore marker remains after browser verification")
+	}
+	audit, err := os.ReadFile(filepath.Join(rt.cfg.LogDir, "audit.log"))
+	if err != nil || !strings.Contains(string(audit), "admin.restore_verified on primary_admin") {
+		t.Fatalf("restore audit event is missing: err=%v audit=%s", err, audit)
+	}
+}
+
 func TestRouter_SetupWizardFormActionsMatchRegisteredRoutes(t *testing.T) {
 	t.Setenv("TZ", "Pacific/Honolulu")
 	rt := newTestRouter(t)

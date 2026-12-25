@@ -64,7 +64,7 @@ func clusterStateUpsertSQL(driver string) string {
 // GetClusterState returns one node-owned value or the global value when nodeID is empty.
 func (db *DB) GetClusterState(key, nodeID string) (*ClusterState, error) {
 	state := &ClusterState{}
-	err := scanClusterState(db, db.QueryRowR(`
+	err := scanClusterState(db.QueryRowR(`
 		SELECT key, node_id, value, updated_at
 		FROM srv_cluster_state
 		WHERE key = ? AND node_id = ?
@@ -75,16 +75,20 @@ func (db *DB) GetClusterState(key, nodeID string) (*ClusterState, error) {
 	return state, nil
 }
 
-func scanClusterState(db *DB, scanner interface{ Scan(...any) error }, state *ClusterState) error {
-	if db.Driver == "sqlserver" {
-		var value string
-		if err := scanner.Scan(&state.Key, &state.NodeID, &value, &state.UpdatedAt); err != nil {
-			return err
-		}
-		state.Value = json.RawMessage(value)
-		return nil
+func scanClusterState(scanner interface{ Scan(...any) error }, state *ClusterState) error {
+	var value any
+	if err := scanner.Scan(&state.Key, &state.NodeID, &value, &state.UpdatedAt); err != nil {
+		return err
 	}
-	return scanner.Scan(&state.Key, &state.NodeID, &state.Value, &state.UpdatedAt)
+	switch stored := value.(type) {
+	case string:
+		state.Value = json.RawMessage(stored)
+	case []byte:
+		state.Value = append(state.Value[:0], stored...)
+	default:
+		return fmt.Errorf("cluster state value has unsupported type %T", value)
+	}
+	return nil
 }
 
 // ListClusterState returns all values owned by a node in key order.
@@ -102,7 +106,7 @@ func (db *DB) ListClusterState(nodeID string) ([]ClusterState, error) {
 	states := make([]ClusterState, 0)
 	for rows.Next() {
 		var state ClusterState
-		if err := scanClusterState(db, rows, &state); err != nil {
+		if err := scanClusterState(rows, &state); err != nil {
 			return nil, err
 		}
 		states = append(states, state)

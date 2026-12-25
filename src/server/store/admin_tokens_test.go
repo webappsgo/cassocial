@@ -233,3 +233,53 @@ func hexHash(value string) string {
 	hash := sha256.Sum256([]byte(value))
 	return hex.EncodeToString(hash[:])
 }
+
+func TestClearPrimaryAdminMFAForRecoveryPreservesOtherFactors(t *testing.T) {
+	db := newTestDB(t)
+	primary := &ServerAdmin{ID: "mfa-recovery-primary", Username: "mfarecoveryprimary", Email: "mfarecoveryprimary@cassocial.invalid", PasswordHash: "hash", IsPrimary: true}
+	if err := db.CreateServerAdmin(primary); err != nil {
+		t.Fatalf("CreateServerAdmin: %v", err)
+	}
+	userID := createAccountIDTestUser(t, db, "mfa-recovery-user", "mfarecoveryuser", "mfarecoveryuser@cassocial.invalid", "hash")
+	primaryID, err := db.polymorphicAccountIDArg("admin", primary.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	userOwnerID, err := db.polymorphicAccountIDArg("user", userID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, row := range []struct {
+		userType string
+		userID   any
+	}{
+		{userType: "admin", userID: primaryID},
+		{userType: "user", userID: userOwnerID},
+	} {
+		if _, err := db.ExecR(`INSERT INTO totp_secrets (user_type, user_id, secret, state, created_at) VALUES (?, ?, ?, 'active', ?)`, row.userType, row.userID, "encrypted-secret", time.Now().Unix()); err != nil {
+			t.Fatalf("insert TOTP for %s: %v", row.userType, err)
+		}
+		if _, err := db.ExecR(`INSERT INTO passkeys (id, credential_id, user_type, user_id, name, public_key, credential_json, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`, row.userType+"-recovery-passkey", row.userType+"-recovery-credential", row.userType, row.userID, "recovery", "public-key", "{}", time.Now().Unix()); err != nil {
+			t.Fatalf("insert passkey for %s: %v", row.userType, err)
+		}
+		keyHash := hexHash(row.userType + "-recovery-key")
+		if _, err := db.ExecR(`INSERT INTO recovery_keys (user_type, user_id, set_id, key_hash, state, created_at) VALUES (?, ?, 'active', ?, 'active', ?)`, row.userType, row.userID, keyHash, time.Now().Unix()); err != nil {
+			t.Fatalf("insert recovery key for %s: %v", row.userType, err)
+		}
+	}
+	if err := db.ClearPrimaryAdminMFAForRecovery(primary.ID); err != nil {
+		t.Fatalf("ClearPrimaryAdminMFAForRecovery: %v", err)
+	}
+	for _, table := range []string{"totp_secrets", "passkeys", "recovery_keys"} {
+		var adminRows, userRows int
+		if err := db.QueryRowR(`SELECT COUNT(*) FROM `+table+` WHERE user_type = 'admin' AND user_id = ?`, primaryID).Scan(&adminRows); err != nil {
+			t.Fatalf("count admin %s rows: %v", table, err)
+		}
+		if err := db.QueryRowR(`SELECT COUNT(*) FROM `+table+` WHERE user_type = 'user' AND user_id = ?`, userOwnerID).Scan(&userRows); err != nil {
+			t.Fatalf("count user %s rows: %v", table, err)
+		}
+		if adminRows != 0 || userRows != 1 {
+			t.Errorf("%s rows after recovery: admin=%d user=%d, want 0 and 1", table, adminRows, userRows)
+		}
+	}
+}

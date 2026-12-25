@@ -103,6 +103,24 @@ func (store *SetupTokenStore) Rotate() (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("read pending setup token state: %w", err)
 	}
+	return store.replaceState(state)
+}
+
+// BeginRecovery creates a new token for the selected primary-admin recovery.
+func (store *SetupTokenStore) BeginRecovery(scope string) (string, error) {
+	if store == nil || (scope != "restore" && scope != "credentials") {
+		return "", fmt.Errorf("setup recovery scope is invalid")
+	}
+	state := setupTokenState{scope: scope}
+	if existing, err := store.readState(); err == nil {
+		state.replacesRestore = scope == "credentials" && (existing.scope == "restore" || existing.replacesRestore)
+	} else if !os.IsNotExist(err) {
+		return "", fmt.Errorf("read pending setup token state: %w", err)
+	}
+	return store.replaceState(state)
+}
+
+func (store *SetupTokenStore) replaceState(state setupTokenState) (string, error) {
 	info, err := os.Stat(store.path)
 	if err != nil {
 		return "", fmt.Errorf("inspect pending setup token ownership: %w", err)

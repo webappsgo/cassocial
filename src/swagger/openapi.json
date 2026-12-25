@@ -14553,6 +14553,73 @@
         ]
       }
     },
+    "/server/{admin_path}/setup/recovery": {
+      "post": {
+        "summary": "POST /server/{admin_path}/setup/recovery",
+        "description": "API operation registered by the server router.",
+        "operationId": "postServerByAdminPathSetupRecovery",
+        "tags": [
+          "server"
+        ],
+        "parameters": [
+          {
+            "name": "admin_path",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Operation completed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Resource not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
+      }
+    },
     "/server/{admin_path}/setup/security": {
       "post": {
         "summary": "POST /server/{admin_path}/setup/security",

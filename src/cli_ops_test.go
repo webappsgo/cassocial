@@ -202,8 +202,12 @@ func TestMaintenanceAndUpdateCommandValidation(t *testing.T) {
 			t.Errorf("maintenance help is missing %q", expected)
 		}
 	}
-	if code := handleMaintenance("setup", cfg, "test", "", nil); code != 0 {
+	setupConfig := &config.Config{ConfigDir: t.TempDir()}
+	if code := handleMaintenance("setup", setupConfig, "test", "", nil); code != 0 {
 		t.Errorf("maintenance setup = %d, want 0", code)
+	}
+	if _, err := server.OpenSetupTokenStore(setupConfig.ConfigDir); err != nil {
+		t.Errorf("first-run maintenance setup did not initialize a private token: %v", err)
 	}
 	if code := handleMaintenance("mode", cfg, "test", "", nil); code != 1 {
 		t.Errorf("maintenance mode without action = %d, want 1", code)
@@ -247,6 +251,26 @@ func TestMaintenanceAndUpdateCommandValidation(t *testing.T) {
 	zeroSecret(secret)
 	if strings.Trim(string(secret), "\x00") != "" {
 		t.Errorf("zeroSecret() left secret data: %v", secret)
+	}
+}
+
+func TestAppendMaintenanceAuditWritesRootRecoveryEvent(t *testing.T) {
+	logDir := t.TempDir()
+	if err := appendMaintenanceAudit(logDir, "admin.mfa_recovered", "primary-admin", map[string]string{"actor": "root"}); err != nil {
+		t.Fatalf("appendMaintenanceAudit: %v", err)
+	}
+	contents, err := os.ReadFile(filepath.Join(logDir, "audit.log"))
+	if err != nil {
+		t.Fatalf("read audit log: %v", err)
+	}
+	for _, expected := range []string{`"level":"audit"`, `"user_id":"primary-admin"`, `"admin.mfa_recovered on server_admin"`, `"actor":"root"`} {
+		if !strings.Contains(string(contents), expected) {
+			t.Errorf("audit event missing %q: %s", expected, contents)
+		}
+	}
+	info, err := os.Stat(filepath.Join(logDir, "audit.log"))
+	if err != nil || info.Mode().Perm() != 0600 {
+		t.Fatalf("audit mode = %v, %v; want 0600", info, err)
 	}
 }
 

@@ -952,8 +952,7 @@ func handleMaintenance(subcmd string, cfg *config.Config, appVersion, pidFile st
 		return runMaintenanceSecretRotation(cfg, remainingArgs[1:])
 
 	case "setup":
-		fmt.Println("To re-run setup, visit /setup in your browser after the server is running.")
-		return 0
+		return runMaintenanceSetup(cfg)
 
 	case "setup-token":
 		return runMaintenanceSetupToken(cfg)
@@ -1044,6 +1043,209 @@ func cliLanguage(cfg *config.Config, requested ...string) string {
 	return "en"
 }
 
+func runMaintenanceSetup(cfg *config.Config) int {
+	if cfg == nil || strings.TrimSpace(cfg.ConfigDir) == "" {
+		fmt.Fprintln(os.Stderr, "error: --maintenance setup requires configuration")
+		return 1
+	}
+	if strings.TrimSpace(cfg.Database.Driver) == "" || strings.TrimSpace(cfg.Database.ConnectionString()) == "" {
+		return initializeFirstRunSetupToken(cfg)
+	}
+	complete, err := maintenanceSetupComplete(cfg)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "error: could not read setup state")
+		return 1
+	}
+	if !complete {
+		return initializeFirstRunSetupToken(cfg)
+	}
+	if !isRootInvokedCommand() {
+		fmt.Fprintln(os.Stderr, "error: installed-server setup recovery requires root")
+		return 1
+	}
+	if !term.IsTerminal(int(os.Stdin.Fd())) || !term.IsTerminal(int(os.Stdout.Fd())) {
+		fmt.Fprintln(os.Stderr, "error: installed-server setup recovery requires an interactive TTY")
+		return 1
+	}
+
+	reader := bufio.NewReader(os.Stdin)
+	if _, err := fmt.Fprint(os.Stdout, "Primary admin recovery scope [credentials/mfa]: "); err != nil {
+		fmt.Fprintln(os.Stderr, "error: could not display recovery scope prompt")
+		return 1
+	}
+	scope, err := reader.ReadString('\n')
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "error: could not read recovery scope")
+		return 1
+	}
+	scope = strings.TrimSpace(scope)
+	if scope != "credentials" && scope != "mfa" {
+		fmt.Fprintln(os.Stderr, "error: recovery scope must be credentials or mfa")
+		return 2
+	}
+	confirmation := "RESET PRIMARY ADMIN " + strings.ToUpper(scope)
+	if _, err := fmt.Fprintf(os.Stdout, "Type %s to continue: ", confirmation); err != nil {
+		fmt.Fprintln(os.Stderr, "error: could not display recovery confirmation prompt")
+		return 1
+	}
+	typed, err := reader.ReadString('\n')
+	if err != nil || strings.TrimSpace(typed) != confirmation {
+		fmt.Fprintln(os.Stderr, "error: recovery confirmation did not match")
+		return 1
+	}
+
+	db, err := connectMaintenanceDatabase(cfg)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "error: open primary admin database: %v\n", err)
+		return 1
+	}
+	defer func() { _ = db.Close() }()
+	admin, err := db.GetPrimaryAdmin()
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "error: read primary admin: %v\n", err)
+		return 1
+	}
+	if scope == "mfa" {
+		if err := db.ClearPrimaryAdminMFAForRecovery(admin.ID); err != nil {
+			fmt.Fprintf(os.Stderr, "error: clear primary admin MFA: %v\n", err)
+			return 1
+		}
+		if err := appendMaintenanceAudit(cfg.LogDir, "admin.mfa_recovered", admin.Username, map[string]string{"actor": "root"}); err != nil {
+			fmt.Fprintf(os.Stderr, "error: record primary admin MFA recovery: %v\n", err)
+			return 1
+		}
+		fmt.Println("Primary admin MFA recovery completed.")
+		return 0
+	}
+
+	var token string
+	if store.IsClusterDatabase(cfg.Database.Driver) {
+		token, err = beginClusterPrimaryAdminRecovery(db, "credentials")
+	} else {
+		if err := initializeRecoveryTokenStore(cfg); err != nil {
+			fmt.Fprintf(os.Stderr, "error: initialize recovery token store: %v\n", err)
+			return 1
+		}
+		tokenStore, openErr := server.OpenSetupTokenStore(cfg.ConfigDir)
+		if openErr != nil {
+			fmt.Fprintf(os.Stderr, "error: open recovery token store: %v\n", openErr)
+			return 1
+		}
+		token, err = tokenStore.BeginRecovery("credentials")
+	}
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "error: start primary admin credential recovery: %v\n", err)
+		return 1
+	}
+	if err := appendMaintenanceAudit(cfg.LogDir, "admin.credentials_recovery_started", admin.Username, map[string]string{"actor": "root"}); err != nil {
+		fmt.Fprintf(os.Stderr, "error: record primary admin credential recovery: %v\n", err)
+		return 1
+	}
+	fmt.Printf("Recovery token (shown once): %s\n", token)
+	return 0
+}
+
+func beginClusterPrimaryAdminRecovery(db *store.DB, scope string) (string, error) {
+	existing, err := db.GetPrimaryAdminRecoveryMarker()
+	replacesRestore := err == nil && scope == "credentials" && (existing.Scope == "restore" || existing.ReplacesRestore)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return "", fmt.Errorf("read existing cluster recovery marker: %w", err)
+	}
+	requestID, err := server.GenerateRandomToken(16)
+	if err != nil {
+		return "", fmt.Errorf("generate cluster recovery request ID: %w", err)
+	}
+	claimed, err := db.TryClaimPrimaryAdminRecovery(context.Background(), requestID, time.Now().UTC())
+	if err != nil {
+		return "", err
+	}
+	if !claimed {
+		return "", fmt.Errorf("another cluster recovery request is active")
+	}
+	defer func() { _ = db.ReleasePrimaryAdminRecoveryClaim(context.Background(), requestID) }()
+	token, err := server.GenerateRandomToken(16)
+	if err != nil {
+		return "", fmt.Errorf("generate cluster recovery token: %w", err)
+	}
+	marker := store.PrimaryAdminRecoveryMarker{Scope: scope, Hash: server.HashToken(token), ReplacesRestore: replacesRestore}
+	if err := db.SetPrimaryAdminRecoveryMarker(context.Background(), marker); err != nil {
+		return "", err
+	}
+	if err := db.ReleasePrimaryAdminRecoveryClaim(context.Background(), requestID); err != nil {
+		return "", fmt.Errorf("release cluster recovery claim: %w", err)
+	}
+	return token, nil
+}
+
+func initializeFirstRunSetupToken(cfg *config.Config) int {
+	tokenStore, token, err := server.EnsureSetupToken(cfg.ConfigDir)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "error: initialize first-run setup token: %v\n", err)
+		return 1
+	}
+	if token == "" {
+		if tokenStore != nil {
+			fmt.Fprintf(os.Stderr, "First-run setup token is already pending; use --maintenance setup-token from an interactive TTY to replace it.\n")
+		}
+		return 0
+	}
+	if term.IsTerminal(int(os.Stdout.Fd())) {
+		fmt.Printf("Setup token (shown once): %s\n", token)
+		return 0
+	}
+	fmt.Fprintln(os.Stderr, "First-run setup token was stored without disclosure; run --maintenance setup-token from an interactive TTY to replace and display it.")
+	return 0
+}
+
+func initializeRecoveryTokenStore(cfg *config.Config) error {
+	_, _, err := server.EnsureSetupToken(cfg.ConfigDir)
+	return err
+}
+
+func connectMaintenanceDatabase(cfg *config.Config) (*store.DB, error) {
+	return store.ConnectWithDBDir(cfg.Database.Driver, cfg.Database.ConnectionString(), filepath.Join(cfg.DataDir, "db"), cfg.Database.Token, cfg.BackupDir)
+}
+
+func appendMaintenanceAudit(logDir, action, username string, details map[string]string) error {
+	if strings.TrimSpace(logDir) == "" || strings.TrimSpace(action) == "" || strings.TrimSpace(username) == "" {
+		return errors.New("maintenance audit fields are incomplete")
+	}
+	if err := os.MkdirAll(logDir, 0700); err != nil {
+		return fmt.Errorf("create audit directory: %w", err)
+	}
+	extra := make(map[string]string, len(details))
+	for key, value := range details {
+		extra[key] = value
+	}
+	entry := map[string]any{
+		"timestamp": time.Now().UTC().Format(time.RFC3339),
+		"level":     "audit",
+		"user_id":   username,
+		"message":   action + " on server_admin",
+		"extra":     extra,
+	}
+	data, err := json.Marshal(entry)
+	if err != nil {
+		return fmt.Errorf("encode audit event: %w", err)
+	}
+	file, err := os.OpenFile(filepath.Join(logDir, "audit.log"), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0600)
+	if err != nil {
+		return fmt.Errorf("open audit log: %w", err)
+	}
+	writeErr := file.Chmod(0600)
+	if writeErr == nil {
+		_, writeErr = file.Write(append(data, '\n'))
+	}
+	if writeErr == nil {
+		writeErr = file.Sync()
+	}
+	closeErr := file.Close()
+	if writeErr != nil || closeErr != nil {
+		return fmt.Errorf("write audit event: %w", errors.Join(writeErr, closeErr))
+	}
+	return nil
+}
+
 func formatClientTimestamp(value time.Time, language string) string {
 	zone := time.Local
 	if name := strings.TrimSpace(os.Getenv("TZ")); name != "" {
@@ -1073,6 +1275,28 @@ func runMaintenanceSetupToken(cfg *config.Config) int {
 		return 1
 	}
 	if complete {
+		if store.IsClusterDatabase(cfg.Database.Driver) {
+			db, dbErr := connectMaintenanceDatabase(cfg)
+			if dbErr != nil {
+				fmt.Fprintln(os.Stderr, "error: could not read cluster recovery state")
+				return 1
+			}
+			defer func() { _ = db.Close() }()
+			if _, markerErr := db.GetPrimaryAdminRecoveryMarker(); errors.Is(markerErr, sql.ErrNoRows) {
+				fmt.Fprintln(os.Stderr, "setup is already complete")
+				return 2
+			} else if markerErr != nil {
+				fmt.Fprintln(os.Stderr, "error: could not read cluster recovery state")
+				return 1
+			}
+			token, rotateErr := rotateClusterPrimaryAdminRecoveryToken(db)
+			if rotateErr != nil {
+				fmt.Fprintf(os.Stderr, "error: could not rotate pending recovery token: %v\n", rotateErr)
+				return 1
+			}
+			_, _ = fmt.Fprintf(os.Stdout, "Setup token (shown once): %s\n", token)
+			return 0
+		}
 		store, storeErr := server.OpenSetupTokenStore(cfg.ConfigDir)
 		if storeErr != nil {
 			fmt.Fprintln(os.Stderr, "setup is already complete")
@@ -1095,6 +1319,37 @@ func runMaintenanceSetupToken(cfg *config.Config) int {
 	}
 	_, _ = fmt.Fprintf(os.Stdout, "Setup token (shown once): %s\n", token)
 	return 0
+}
+
+func rotateClusterPrimaryAdminRecoveryToken(db *store.DB) (string, error) {
+	existing, err := db.GetPrimaryAdminRecoveryMarker()
+	if err != nil {
+		return "", err
+	}
+	requestID, err := server.GenerateRandomToken(16)
+	if err != nil {
+		return "", err
+	}
+	claimed, err := db.TryClaimPrimaryAdminRecovery(context.Background(), requestID, time.Now().UTC())
+	if err != nil {
+		return "", err
+	}
+	if !claimed {
+		return "", fmt.Errorf("another cluster recovery request is active")
+	}
+	defer func() { _ = db.ReleasePrimaryAdminRecoveryClaim(context.Background(), requestID) }()
+	token, err := server.GenerateRandomToken(16)
+	if err != nil {
+		return "", err
+	}
+	marker := store.PrimaryAdminRecoveryMarker{Scope: existing.Scope, Hash: server.HashToken(token), ReplacesRestore: existing.ReplacesRestore}
+	if err := db.SetPrimaryAdminRecoveryMarker(context.Background(), marker); err != nil {
+		return "", err
+	}
+	if err := db.ReleasePrimaryAdminRecoveryClaim(context.Background(), requestID); err != nil {
+		return "", fmt.Errorf("release cluster recovery claim: %w", err)
+	}
+	return token, nil
 }
 
 func maintenanceSetupComplete(cfg *config.Config) (bool, error) {
@@ -1332,6 +1587,24 @@ func runMaintenanceRestore(cfg *config.Config, appVersion, pidFile, filename, pa
 	if err := svc.RestoreBackupWithPasswords(filename, password, scheduledPassword); err != nil {
 		fmt.Fprintf(os.Stderr, "error: restore failed: %v\n", err)
 		return 1
+	}
+	if store.IsClusterDatabase(cfg.Database.Driver) {
+		db, err := connectMaintenanceDatabase(cfg)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "error: restored cluster recovery state could not be opened: %v\n", err)
+			return 1
+		}
+		token, markerErr := beginClusterPrimaryAdminRecovery(db, "restore")
+		closeErr := db.Close()
+		if markerErr != nil || closeErr != nil {
+			fmt.Fprintf(os.Stderr, "error: could not create restored cluster recovery marker: %v\n", errors.Join(markerErr, closeErr))
+			return 1
+		}
+		if term.IsTerminal(int(os.Stdout.Fd())) {
+			fmt.Printf("Restore verification token (shown once): %s\n", token)
+		} else {
+			fmt.Fprintln(os.Stderr, "Restore verification token was stored without disclosure; run --maintenance setup-token from an interactive TTY to display it.")
+		}
 	}
 
 	fmt.Printf("Restored from backup: %s\n", filename)

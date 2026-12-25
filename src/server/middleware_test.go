@@ -349,6 +349,30 @@ func TestRequireAdmin_AdminPasses(t *testing.T) {
 	}
 }
 
+func TestRequireAdminFencesOpaquePrimaryTokenDuringRecovery(t *testing.T) {
+	m := newTestMiddleware(t)
+	admin := &store.ServerAdmin{ID: "recovery-fenced-admin", Username: "steward", IsPrimary: true}
+	if err := m.auth.db.CreateServerAdmin(admin); err != nil {
+		t.Fatalf("CreateServerAdmin: %v", err)
+	}
+	token, err := GenerateAdminAPIToken()
+	if err != nil {
+		t.Fatal(err)
+	}
+	metadata := &store.UserAPIToken{Name: "profile", TokenPrefix: token[:8], TokenLast4: token[len(token)-4:], Scope: "global"}
+	if err := m.auth.db.CreateAdminAPIToken(metadata, HashToken(token), admin.ID); err != nil {
+		t.Fatalf("CreateAdminAPIToken: %v", err)
+	}
+	m.SetPrimaryRecoveryCheck(func(id string) bool { return id == admin.ID })
+	called := false
+	next := http.HandlerFunc(func(http.ResponseWriter, *http.Request) { called = true })
+	response := httptest.NewRecorder()
+	m.RequireAdmin(next).ServeHTTP(response, makeTokenRequest(token))
+	if called || response.Code != http.StatusUnauthorized {
+		t.Fatalf("recovery-pending primary token was not refused: called=%v status=%d", called, response.Code)
+	}
+}
+
 // TestRequireAdmin_UserBlocked verifies that RequireAdmin blocks a regular user.
 func TestRequireAdmin_UserBlocked(t *testing.T) {
 	a := newTestAuth(t)

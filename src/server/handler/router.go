@@ -746,7 +746,7 @@ func NewRouterWithSetupToken(db *store.DB, authService *Auth, cfg *config.Config
 		adminHandlers:        NewAdminHandlers(db, authService),
 		backupService:        backupservice.NewBackupService(cfg, db),
 		publicHandlers:       NewPublicHandlers(db, cfg.Server.BaseURL),
-		setupHandler:         NewSetupHandlerWithToken(cfg, db, setupToken, authService),
+		setupHandler:         NewSetupHandlerWithToken(cfg, db, setupToken, authService, logger),
 		shortlinkHandler:     NewShortlinkHandler(cfg, db),
 		i18n:                 i18n,
 		startTime:            time.Now(),
@@ -762,6 +762,19 @@ func NewRouterWithSetupToken(db *store.DB, authService *Auth, cfg *config.Config
 		tokenReveals:         make(map[string]userTokenReveal),
 	}
 	rt.SetRuntimeURLConfig(cfg.Server.PublicOrigin, cfg.Server.URLDetection)
+	rt.authHandlers.primaryRecoveryPending = rt.setupHandler.primaryRecoveryPending
+	middleware.SetPrimaryRecoveryCheck(rt.setupHandler.primaryRecoveryPending)
+	rt.setupHandler.recoveryResult = func(w http.ResponseWriter, r *http.Request, token, message string) {
+		base := newBaseData(rt, r)
+		base.SetupVerified = true
+		base.SetupToken = setupTokenFromRequest(r)
+		base.SetupRecoveryMode = token == ""
+		base.SetupRecoveryComplete = token != ""
+		base.SetupRecoveryToken = token
+		base.FlashError = message
+		base.MetaRobots = "noindex, nofollow"
+		renderTemplate(w, "setup", base)
+	}
 	rt.authHandlers.ConfigurePartialSessionTTL(partialSessionTTL)
 	if !cfg.Server.URLDetection.LiveReload {
 		rt.learnedURLData(time.Now())
@@ -1166,10 +1179,19 @@ func (rt *Router) SetupRoutes() http.Handler {
 
 	// ── Setup API ───────────────────────────────────────────────────────────────
 	rt.hf("POST "+adminAPI+"/setup/verify", rt.setupHandler.HandleSetupVerify)
+	rt.hf("POST "+adminAPI+"/setup/recovery", rt.setupHandler.HandlePrimaryAdminRecovery)
+	rt.hf("POST "+adminWeb+"/setup/recovery", rt.setupHandler.HandlePrimaryAdminRecovery)
 	rt.hf("POST "+adminWeb+"/setup", func(w http.ResponseWriter, r *http.Request) {
 		if !rt.setupHandler.validSetupToken(setupTokenFromRequest(r)) {
 			rt.renderSetupError(w, r, http.StatusUnauthorized, "Invalid setup token")
 			return
+		}
+		if initialized, _ := rt.db.GetSetting("initialized"); config.IsTruthy(initialized) {
+			scope, _, _, recoveryPending := rt.setupHandler.recoveryState()
+			if recoveryPending && scope == "restore" {
+				rt.setupHandler.HandleSetupVerify(w, r)
+				return
+			}
 		}
 		rt.serveSetupPage(w, r)
 	})
@@ -2777,7 +2799,8 @@ func preferredSecurityLanguages(available []string, defaultLanguage, host string
 
 // serveSetupPage redirects to home if already initialized, otherwise renders setup wizard.
 func (rt *Router) serveSetupPage(w http.ResponseWriter, r *http.Request) {
-	if v, err := rt.db.GetSetting("initialized"); err == nil && config.IsTruthy(v) {
+	scope, _, _, recoveryPending := rt.setupHandler.recoveryState()
+	if v, err := rt.db.GetSetting("initialized"); err == nil && config.IsTruthy(v) && !recoveryPending {
 		http.Redirect(w, r, "/server/auth/login", http.StatusSeeOther)
 		return
 	}
@@ -2786,6 +2809,7 @@ func (rt *Router) serveSetupPage(w http.ResponseWriter, r *http.Request) {
 	base.MetaRobots = "noindex, nofollow"
 	base.SetupToken = setupTokenFromRequest(r)
 	base.SetupVerified = rt.setupHandler.validSetupToken(base.SetupToken)
+	base.SetupRecoveryMode = recoveryPending && scope == "credentials" && base.SetupVerified
 	if message, ok := r.Context().Value(setupFlashErrorContextKey{}).(string); ok {
 		base.FlashError = message
 	}

@@ -253,6 +253,38 @@ func (l *Logger) LogAuditSource(userID, action, resource, source string, details
 	l.logAudit(userID, action, resource, source, details)
 }
 
+// LogAuditSync appends and syncs one audit event before returning.
+func (l *Logger) LogAuditSync(userID, action, resource, source string, details map[string]interface{}) error {
+	if l == nil || l.auditLog == nil {
+		return errors.New("audit logger is unavailable")
+	}
+	entry := LogEntry{
+		Timestamp: time.Now().Format(time.RFC3339),
+		Level:     "audit",
+		UserID:    userID,
+		Source:    source,
+		Message:   fmt.Sprintf("%s on %s", action, resource),
+		Extra:     details,
+	}
+	data, err := json.Marshal(entry)
+	if err != nil {
+		return fmt.Errorf("encode audit event: %w", err)
+	}
+	l.rotateMu.Lock()
+	defer l.rotateMu.Unlock()
+	if err := l.auditLog.Output(0, string(data)); err != nil {
+		return fmt.Errorf("append audit event: %w", err)
+	}
+	file, ok := l.auditLog.Writer().(*os.File)
+	if !ok {
+		return errors.New("audit log writer does not support durable sync")
+	}
+	if err := file.Sync(); err != nil {
+		return fmt.Errorf("sync audit event: %w", err)
+	}
+	return nil
+}
+
 func (l *Logger) logAudit(userID, action, resource, source string, details map[string]interface{}) {
 	entry := LogEntry{
 		Timestamp: time.Now().Format(time.RFC3339),
