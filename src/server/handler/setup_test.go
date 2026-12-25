@@ -918,9 +918,13 @@ func TestCompleteSetupRejectsPendingStepsAtomically(t *testing.T) {
 	}
 }
 
-func TestSetupHandler_HandleSetupComplete_SavesConfigFile(t *testing.T) {
+func TestSetupHandler_HandleSetupCompleteDoesNotRewriteConfigFile(t *testing.T) {
 	h, _ := newTestSetupHandler(t)
 	prepareSetupCompletion(t, h)
+	configFile := filepath.Join(h.config.ConfigDir, "server.yml")
+	if err := os.Remove(configFile); err != nil && !os.IsNotExist(err) {
+		t.Fatalf("remove setup-step config fixture: %v", err)
+	}
 	req := httptest.NewRequest(http.MethodPost, "/api/v1/server/administration/setup/complete", strings.NewReader("{}"))
 	req.Header.Set("Content-Type", "application/json")
 	rr := httptest.NewRecorder()
@@ -930,10 +934,9 @@ func TestSetupHandler_HandleSetupComplete_SavesConfigFile(t *testing.T) {
 		t.Fatalf("HandleSetupComplete returned %d; body: %s", rr.Code, rr.Body.String())
 	}
 
-	// Confirm the config file was written.
-	configFile := filepath.Join(h.config.ConfigDir, "server.yml")
-	if _, err := os.Stat(configFile); err != nil {
-		t.Errorf("config file not written to %s: %v", configFile, err)
+	// Each setup step persists its configuration; completion only commits setup state.
+	if _, err := os.Stat(configFile); !os.IsNotExist(err) {
+		t.Errorf("setup completion unexpectedly wrote config file %s: err=%v", configFile, err)
 	}
 }
 

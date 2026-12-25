@@ -1349,11 +1349,6 @@ func (h *SetupHandler) HandleSetupComplete(w http.ResponseWriter, r *http.Reques
 		return
 	}
 
-	// Save config
-	if err := h.config.Save(); err != nil {
-		h.renderError(w, http.StatusInternalServerError, "Failed to save configuration")
-		return
-	}
 	if err := h.db.CompleteSetup(); err != nil {
 		var completionErr *store.SetupCompletionError
 		if errors.As(err, &completionErr) {
