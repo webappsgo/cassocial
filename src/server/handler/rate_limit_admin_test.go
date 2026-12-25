@@ -112,13 +112,13 @@ func TestSaveAdminRateLimitAppliesUpdatedRulesImmediately(t *testing.T) {
 	if response.Code != http.StatusSeeOther {
 		t.Fatalf("status = %d body=%s", response.Code, response.Body.String())
 	}
-	for i := 0; i < 3; i++ {
+	for i := 0; i < 1; i++ {
 		if !router.allowRequest(http.MethodGet, "/profiles", "192.0.2.10") {
 			t.Fatalf("updated rate limit rejected request %d before its new limit", i+1)
 		}
 	}
 	if router.allowRequest(http.MethodGet, "/profiles", "192.0.2.10") {
-		t.Fatal("updated rate limit allowed a request above its new limit")
+		t.Fatal("updated rate limit did not preserve the prior request in its new budget")
 	}
 }
 

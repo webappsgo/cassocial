@@ -74,6 +74,12 @@ type Router struct {
 	torService              *server.TorService
 	limitersMu              sync.Mutex
 	limiters                map[string]*server.RateLimiter
+	persistedRateLimits     map[string]store.RateLimitCounter
+	rateLimitWorkerStart    sync.Once
+	rateLimitWorkerStopOnce sync.Once
+	rateLimitWorkerStartErr error
+	rateLimitWorkerStop     chan struct{}
+	rateLimitWorkerDone     chan error
 	loginDetectionMu        sync.Mutex
 	loginFailures           map[string][]time.Time
 	loginDetections         map[string]time.Time
@@ -117,10 +123,28 @@ func (rt *Router) StopWorkers() error {
 	if rt == nil {
 		return nil
 	}
-	if rt.sessions == nil {
-		return nil
+	var closeErr error
+	if rt.rateLimitWorkerStop != nil {
+		rt.rateLimitWorkerStopOnce.Do(func() { close(rt.rateLimitWorkerStop) })
+		if err := <-rt.rateLimitWorkerDone; err != nil {
+			closeErr = err
+		}
 	}
-	return rt.sessions.Close()
+	rt.limitersMu.Lock()
+	limiters := make([]*server.RateLimiter, 0, len(rt.limiters))
+	for _, limiter := range rt.limiters {
+		limiters = append(limiters, limiter)
+	}
+	rt.limitersMu.Unlock()
+	for _, limiter := range limiters {
+		limiter.Close()
+	}
+	if rt.sessions != nil {
+		if err := rt.sessions.Close(); err != nil && closeErr == nil {
+			closeErr = err
+		}
+	}
+	return closeErr
 }
 
 // Close stops router-owned workers and releases its logger.

@@ -7,6 +7,7 @@ import (
 
 func TestNewRateLimiter(t *testing.T) {
 	rl := NewRateLimiter(10, time.Minute)
+	t.Cleanup(rl.Close)
 	if rl == nil {
 		t.Fatal("NewRateLimiter() returned nil")
 	}
@@ -14,6 +15,7 @@ func TestNewRateLimiter(t *testing.T) {
 
 func TestRateLimiter_Allow_WithinLimit(t *testing.T) {
 	rl := NewRateLimiter(5, time.Minute)
+	t.Cleanup(rl.Close)
 	for i := 0; i < 5; i++ {
 		if !rl.Allow("client1") {
 			t.Errorf("request %d should be allowed (within limit)", i+1)
@@ -23,6 +25,7 @@ func TestRateLimiter_Allow_WithinLimit(t *testing.T) {
 
 func TestRateLimiter_Allow_ExceedsLimit(t *testing.T) {
 	rl := NewRateLimiter(3, time.Minute)
+	t.Cleanup(rl.Close)
 	for i := 0; i < 3; i++ {
 		rl.Allow("client2")
 	}
@@ -33,6 +36,7 @@ func TestRateLimiter_Allow_ExceedsLimit(t *testing.T) {
 
 func TestRateLimiter_Allow_SeparateClients(t *testing.T) {
 	rl := NewRateLimiter(2, time.Minute)
+	t.Cleanup(rl.Close)
 	// Fill client3 to the limit
 	rl.Allow("client3")
 	rl.Allow("client3")
@@ -44,6 +48,7 @@ func TestRateLimiter_Allow_SeparateClients(t *testing.T) {
 
 func TestRateLimiter_Allow_WindowReset(t *testing.T) {
 	rl := NewRateLimiter(1, 50*time.Millisecond)
+	t.Cleanup(rl.Close)
 	if !rl.Allow("reset-client") {
 		t.Fatal("first request should be allowed")
 	}
@@ -52,7 +57,7 @@ func TestRateLimiter_Allow_WindowReset(t *testing.T) {
 	}
 
 	// Wait for window to expire
-	time.Sleep(100 * time.Millisecond)
+	time.Sleep(120 * time.Millisecond)
 
 	if !rl.Allow("reset-client") {
 		t.Error("request after window reset should be allowed")
@@ -60,25 +65,47 @@ func TestRateLimiter_Allow_WindowReset(t *testing.T) {
 }
 
 func TestRateLimiter_UsesSlidingWindow(t *testing.T) {
-	limiter := NewRateLimiter(2, 200*time.Millisecond)
-	if !limiter.Allow("sliding-client") {
+	limiter := NewRateLimiter(2, time.Second)
+	t.Cleanup(limiter.Close)
+	windowStart := time.Unix(1_700_000_000, 0).UTC()
+	if !limiter.allowAt("sliding-client", windowStart.Add(900*time.Millisecond)) {
 		t.Fatal("first request should be allowed")
 	}
-	time.Sleep(110 * time.Millisecond)
-	if !limiter.Allow("sliding-client") {
+	if !limiter.allowAt("sliding-client", windowStart.Add(1100*time.Millisecond)) {
 		t.Fatal("second request should be allowed")
 	}
-	time.Sleep(110 * time.Millisecond)
-	if !limiter.Allow("sliding-client") {
-		t.Fatal("third request should be allowed after the oldest request expires")
+	if limiter.allowAt("sliding-client", windowStart.Add(1200*time.Millisecond)) {
+		t.Fatal("weighted previous-window requests should prevent a burst above the limit")
 	}
-	if limiter.Allow("sliding-client") {
-		t.Fatal("fourth request should be blocked while the second and third remain in the window")
+}
+
+func TestRateLimiterSnapshotRestoresWeightedWindow(t *testing.T) {
+	windowStart := time.Unix(1_700_000_000, 0).UTC()
+	limiter := NewRateLimiter(2, time.Second)
+	t.Cleanup(limiter.Close)
+	if !limiter.allowAt("restored-client", windowStart.Add(900*time.Millisecond)) {
+		t.Fatal("first request should be allowed")
+	}
+	if !limiter.allowAt("restored-client", windowStart.Add(1100*time.Millisecond)) {
+		t.Fatal("second request should be allowed")
+	}
+
+	snapshot := limiter.Snapshot(windowStart.Add(1200 * time.Millisecond))
+	if len(snapshot) != 1 || snapshot[0].Count != 1 || snapshot[0].PrevCount != 1 {
+		t.Fatalf("snapshot = %#v, want one current and one previous request", snapshot)
+	}
+
+	restored := NewRateLimiter(2, time.Second)
+	t.Cleanup(restored.Close)
+	restored.Restore(snapshot[0], windowStart.Add(1200*time.Millisecond))
+	if restored.allowAt("restored-client", windowStart.Add(1200*time.Millisecond)) {
+		t.Fatal("restored previous-window weight allowed a request above the limit")
 	}
 }
 
 func TestRateLimiter_Reset(t *testing.T) {
 	rl := NewRateLimiter(2, time.Minute)
+	t.Cleanup(rl.Close)
 	rl.Allow("reset-test")
 	rl.Allow("reset-test")
 	if rl.Allow("reset-test") {
@@ -94,6 +121,7 @@ func TestRateLimiter_Reset(t *testing.T) {
 
 func TestRateLimiter_GetRemaining_Initial(t *testing.T) {
 	rl := NewRateLimiter(10, time.Minute)
+	t.Cleanup(rl.Close)
 	remaining := rl.GetRemaining("new-client")
 	if remaining != 10 {
 		t.Errorf("GetRemaining for new client = %d, want 10", remaining)
@@ -102,6 +130,7 @@ func TestRateLimiter_GetRemaining_Initial(t *testing.T) {
 
 func TestRateLimiter_GetRemaining_AfterRequests(t *testing.T) {
 	rl := NewRateLimiter(10, time.Minute)
+	t.Cleanup(rl.Close)
 	rl.Allow("rem-client")
 	rl.Allow("rem-client")
 	rl.Allow("rem-client")
@@ -114,6 +143,7 @@ func TestRateLimiter_GetRemaining_AfterRequests(t *testing.T) {
 
 func TestRateLimiter_GetRemaining_AtZero(t *testing.T) {
 	rl := NewRateLimiter(2, time.Minute)
+	t.Cleanup(rl.Close)
 	rl.Allow("zero-client")
 	rl.Allow("zero-client")
 	rl.Allow("zero-client") // blocked but still increments or stays at limit
@@ -127,22 +157,23 @@ func TestRateLimiter_GetRemaining_AtZero(t *testing.T) {
 func TestRateLimiter_GetResetTime(t *testing.T) {
 	window := time.Minute
 	rl := NewRateLimiter(5, window)
+	t.Cleanup(rl.Close)
 
 	before := time.Now()
 	rl.Allow("time-client")
 	after := time.Now()
 
 	resetTime := rl.GetResetTime("time-client")
-	expectedMin := before.Add(window)
 	expectedMax := after.Add(window)
 
-	if resetTime.Before(expectedMin) || resetTime.After(expectedMax) {
-		t.Errorf("GetResetTime = %v, expected in range [%v, %v]", resetTime, expectedMin, expectedMax)
+	if resetTime.Before(before) || resetTime.After(expectedMax) {
+		t.Errorf("GetResetTime = %v, expected current fixed-window end before %v", resetTime, expectedMax)
 	}
 }
 
 func TestRateLimiter_GetResetTime_UnknownClient(t *testing.T) {
 	rl := NewRateLimiter(5, time.Minute)
+	t.Cleanup(rl.Close)
 	before := time.Now()
 	resetTime := rl.GetResetTime("unknown")
 	after := time.Now()
@@ -155,11 +186,12 @@ func TestRateLimiter_GetResetTime_UnknownClient(t *testing.T) {
 
 func TestRateLimiter_GetRemaining_WindowExpired(t *testing.T) {
 	rl := NewRateLimiter(5, 50*time.Millisecond)
+	t.Cleanup(rl.Close)
 	rl.Allow("expire-client")
 	rl.Allow("expire-client")
 
 	// Wait for window to expire
-	time.Sleep(100 * time.Millisecond)
+	time.Sleep(120 * time.Millisecond)
 
 	remaining := rl.GetRemaining("expire-client")
 	if remaining != 5 {
@@ -173,13 +205,17 @@ func TestRateLimiter_CleanupLoop_Fires(t *testing.T) {
 		limit:           10,
 		window:          time.Minute,
 		cleanupInterval: 5 * time.Millisecond,
+		stop:            make(chan struct{}),
+		done:            make(chan struct{}),
 	}
+	t.Cleanup(rl.Close)
 
 	// Add a stale entry (last accessed over 2x cleanupInterval ago)
 	staleAccess := time.Now().Add(-1 * time.Hour)
 	rl.requests["stale-loop"] = &rateLimitEntry{
-		count:     1,
-		resetTime: staleAccess,
+		count:       1,
+		windowStart: staleAccess.Add(-time.Minute),
+		updatedAt:   staleAccess,
 	}
 
 	// Start cleanup goroutine
@@ -209,9 +245,9 @@ func TestRateLimiter_GetRemaining_NegativeCount(t *testing.T) {
 
 	// Directly inject more active requests than the configured limit.
 	rl.requests["overflow-client"] = &rateLimitEntry{
-		count:     10,
-		requests:  []time.Time{time.Now(), time.Now(), time.Now()},
-		resetTime: time.Now().Add(time.Minute),
+		count:       10,
+		windowStart: windowStart(time.Now(), time.Minute),
+		updatedAt:   time.Now(),
 	}
 
 	remaining := rl.GetRemaining("overflow-client")
@@ -231,8 +267,9 @@ func TestRateLimiter_Cleanup(t *testing.T) {
 	// Add a stale entry
 	staleTime := time.Now().Add(-1 * time.Hour)
 	rl.requests["stale"] = &rateLimitEntry{
-		count:     1,
-		resetTime: staleTime,
+		count:       1,
+		windowStart: staleTime.Add(-time.Minute),
+		updatedAt:   staleTime,
 	}
 
 	// Add a fresh entry

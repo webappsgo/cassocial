@@ -188,12 +188,10 @@ func (rt *Router) authFailureLockedOut(clientIP string) (bool, time.Time) {
 			log.Printf("WARN: external cache rate-limit state unavailable; using local counters")
 		}
 	}
-	rt.limitersMu.Lock()
-	limiter := rt.limiters["auth_failures"]
-	rt.limitersMu.Unlock()
-	if limiter == nil {
+	if !rt.hasLocalRateCounter("auth_failures", clientIP) {
 		return false, time.Time{}
 	}
+	limiter := rt.localRateLimiter("auth_failures", clientIP, limits.AuthFailures.Requests, window)
 	if limiter.GetRemaining(clientIP) > 0 {
 		return false, time.Time{}
 	}
@@ -301,13 +299,7 @@ func (rt *Router) allowRate(group, clientIP string, limit int, window time.Durat
 			log.Printf("WARN: external cache rate-limit operation failed; using local counters")
 		}
 	}
-	rt.limitersMu.Lock()
-	limiter := rt.limiters[group]
-	if limiter == nil {
-		limiter = server.NewRateLimiter(limit, window)
-		rt.limiters[group] = limiter
-	}
-	rt.limitersMu.Unlock()
+	limiter := rt.localRateLimiter(group, clientIP, limit, window)
 	allowed := limiter.Allow(clientIP)
 	return allowed, limiter.GetResetTime(clientIP)
 }

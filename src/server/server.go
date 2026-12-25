@@ -308,6 +308,17 @@ func New(cfg *config.Config, db *store.DB, h http.Handler, version string) (*Ser
 	}
 
 	BindClusterConfigWriter(cfg, db)
+	if workerStarter, ok := h.(interface{ StartWorkers() error }); ok {
+		if err := workerStarter.StartWorkers(); err != nil {
+			if closer, ok := h.(interface{ Close() error }); ok {
+				_ = closer.Close()
+			}
+			if cacheBackend != nil {
+				_ = cacheBackend.Close()
+			}
+			return nil, fmt.Errorf("start HTTP handler workers: %w", err)
+		}
+	}
 	return s, nil
 }
 
