@@ -57,7 +57,7 @@
         <button type="submit" class="btn btn-secondary btn--block">{{t "auth.sign_in_heading"}}</button>
       </form>
       {{end}}
-      <section class="section-card" data-passkey-login data-auth-base="{{.AuthBase}}" data-unsupported="{{t "auth.passkey_browser_help"}}" data-waiting="{{t "users.passkeys.signin_waiting"}}" data-failed="{{t "users.passkeys.signin_failed"}}" aria-labelledby="passkey-login-heading">
+      <section class="section-card" data-passkey-login data-auth-base="{{.AuthBase}}" data-csrf-token="{{.CSRFToken}}" data-unsupported="{{t "auth.passkey_browser_help"}}" data-waiting="{{t "users.passkeys.signin_waiting"}}" data-failed="{{t "users.passkeys.signin_failed"}}" aria-labelledby="passkey-login-heading">
         <h2 id="passkey-login-heading">{{t "auth.passkey_heading"}}</h2>
         <button type="button" class="btn btn-secondary btn--block" data-passkey-login-button>{{t "auth.passkey_continue"}}</button>
         <p data-passkey-login-status role="status" aria-live="polite"></p>

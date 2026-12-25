@@ -111,27 +111,29 @@
       }
       button.disabled = true;
       status.textContent = section.getAttribute('data-waiting');
-      var userID = section.getAttribute('data-user-id') || '';
-      var challengeOptions = { method: 'POST', headers: { 'Accept': 'application/json' } };
-      if (userID) {
-        challengeOptions.headers['Content-Type'] = 'application/x-www-form-urlencoded';
-        challengeOptions.body = new URLSearchParams({ user_id: userID });
-      }
-      fetch(section.getAttribute('data-auth-base') + '/passkey/challenge', challengeOptions)
+      var csrfToken = section.getAttribute('data-csrf-token') || '';
+      fetch(section.getAttribute('data-auth-base') + '/passkey/challenge', {
+        method: 'POST',
+        headers: { 'Accept': 'application/json', 'X-CSRF-Token': csrfToken }
+      })
         .then(function (response) { if (!response.ok) throw new Error('Challenge failed'); return response.json(); })
         .then(function (result) {
           var data = result.data || result;
           return navigator.credentials.get({ publicKey: decodeRequestOptions(data.public_key) }).then(function (credential) {
             return fetch(section.getAttribute('data-auth-base') + '/passkey/verify', {
               method: 'POST',
-              headers: { 'Content-Type': 'application/x-www-form-urlencoded', 'Accept': 'text/html' },
-              body: new URLSearchParams({ challenge_id: data.challenge_id, credential: JSON.stringify(assertionJSON(credential)) })
+              headers: { 'Content-Type': 'application/json', 'Accept': 'application/json', 'X-CSRF-Token': csrfToken },
+              body: JSON.stringify({ challenge_id: data.challenge_id, credential: assertionJSON(credential) })
             });
           });
         })
         .then(function (response) {
           if (!response.ok) throw new Error('Passkey verification failed');
-          window.location.assign(response.url || '/users/');
+          return response.json();
+        })
+        .then(function (result) {
+          if (!result.redirect) throw new Error('Passkey verification failed');
+          window.location.assign(result.redirect);
         })
         .catch(function () {
           status.textContent = section.getAttribute('data-failed');

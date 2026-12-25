@@ -102,7 +102,7 @@ func TestPasskeySignInPageIsMounted(t *testing.T) {
 	if response.Code != http.StatusOK {
 		t.Fatalf("passkey sign-in page status = %d, want %d; body: %s", response.Code, http.StatusOK, response.Body.String())
 	}
-	for _, expected := range []string{"data-passkey-login", "data-passkey-login-button"} {
+	for _, expected := range []string{"data-passkey-login", "data-passkey-login-button", "data-csrf-token="} {
 		if !strings.Contains(response.Body.String(), expected) {
 			t.Errorf("passkey sign-in page does not contain %q", expected)
 		}

@@ -615,10 +615,26 @@ func updateUserPasskeyCredentialByCredential(db *store.DB, principal userPasskey
 func (rt *Router) finishUserPasskeyLogin(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store, private")
 	var request struct {
-		ChallengeID string `json:"challenge_id"`
-		Credential  string `json:"credential"`
+		ChallengeID string          `json:"challenge_id"`
+		Credential  json.RawMessage `json:"credential"`
 	}
-	if err := decodeRequest(r, &request); err != nil || request.ChallengeID == "" || request.Credential == "" || len(request.Credential) > 1<<20 {
+	if err := decodeRequest(r, &request); err != nil || request.ChallengeID == "" || len(request.Credential) == 0 || len(request.Credential) > 1<<20 {
+		respondError(w, http.StatusBadRequest, "invalid passkey response")
+		return
+	}
+	credentialPayload := bytes.TrimSpace(request.Credential)
+	if len(credentialPayload) == 0 {
+		respondError(w, http.StatusBadRequest, "invalid passkey response")
+		return
+	}
+	if credentialPayload[0] == '"' {
+		var legacyCredential string
+		if json.Unmarshal(credentialPayload, &legacyCredential) != nil || legacyCredential == "" {
+			respondError(w, http.StatusBadRequest, "invalid passkey response")
+			return
+		}
+		credentialPayload = []byte(legacyCredential)
+	} else if credentialPayload[0] != '{' {
 		respondError(w, http.StatusBadRequest, "invalid passkey response")
 		return
 	}
@@ -639,7 +655,7 @@ func (rt *Router) finishUserPasskeyLogin(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	ceremonyRequest := r.Clone(r.Context())
-	ceremonyRequest.Body = io.NopCloser(strings.NewReader(request.Credential))
+	ceremonyRequest.Body = io.NopCloser(bytes.NewReader(credentialPayload))
 	ceremonyRequest.Header.Set("Content-Type", "application/json")
 	var passkeyID string
 	var accountID string
@@ -699,7 +715,7 @@ func (rt *Router) finishUserPasskeyLogin(w http.ResponseWriter, r *http.Request)
 		respondError(w, http.StatusServiceUnavailable, "account security status is unavailable")
 		return
 	}
-	if !isJSONRequest(r) {
+	if !isPasskeyAPIRequest(r) {
 		session, sessionErr := rt.authHandlers.createBrowserSessionWithAuthMethod(r, user.ID, user.Username, user.Role, isAdmin, "passkey")
 		if sessionErr != nil {
 			respondError(w, http.StatusInternalServerError, "unable to start browser session")
@@ -711,7 +727,7 @@ func (rt *Router) finishUserPasskeyLogin(w http.ResponseWriter, r *http.Request)
 		if isAdmin {
 			destination = rt.authHandlers.adminBase + "/"
 		}
-		http.Redirect(w, r, destination, http.StatusSeeOther)
+		respondJSON(w, http.StatusOK, map[string]string{"redirect": destination})
 		return
 	}
 	token, err := rt.authHandlers.issueLoginAPIToken(user, isAdmin)
@@ -730,6 +746,10 @@ func (rt *Router) finishUserPasskeyLogin(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	respondJSON(w, http.StatusOK, map[string]any{"ok": true, "data": map[string]any{"token": token, "user": responseUser}})
+}
+
+func isPasskeyAPIRequest(r *http.Request) bool {
+	return strings.HasPrefix(r.URL.Path, "/api/")
 }
 
 func (rt *Router) passkeyPrincipalForLogin(userType, userID, rpID string) (userPasskeyPrincipal, error) {

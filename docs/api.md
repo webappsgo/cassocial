@@ -169,8 +169,8 @@ token in the JSON body of the `POST` endpoint below.
 | `POST` | `/api/{api_version}/server/auth/2fa/enable` | Enable TOTP for the authenticated account |
 | `POST` | `/api/{api_version}/server/auth/2fa/verify` | Verify a TOTP code |
 | `POST` | `/api/{api_version}/server/auth/2fa/disable` | Disable TOTP for the authenticated account |
-| `POST` | `/api/{api_version}/server/auth/passkey/challenge` | Start a passwordless Regular User passkey sign-in |
-| `POST` | `/api/{api_version}/server/auth/passkey/verify` | Verify the passkey sign-in response |
+| `POST` | `/api/{api_version}/server/auth/passkey/challenge` | Start a passwordless Server Admin or Regular User passkey sign-in |
+| `POST` | `/api/{api_version}/server/auth/passkey/verify` | Verify the JSON passkey assertion and return an API Bearer token without setting a cookie |
 | `GET` | `/api/{api_version}/server/auth/ldap` | List enabled LDAP providers |
 | `POST` | `/api/{api_version}/server/auth/ldap/{provider}` | Sign in with LDAP; first-time accounts receive a browser username-confirmation handoff |
 | `POST` | `/api/{api_version}/server/auth/ldap/{provider}/exchange` | Exchange the completed browser handoff for the API session |
@@ -179,6 +179,12 @@ token in the JSON body of the `POST` endpoint below.
 | `GET` | `/api/{api_version}/server/auth/saml` | List enabled SAML providers |
 | `GET` | `/api/{api_version}/server/auth/saml/{provider}` | Start SAML sign-in in the system browser and return a request ID |
 | `POST` | `/api/{api_version}/server/auth/saml/{provider}/exchange` | Exchange the completed browser sign-in for the API session |
+
+Browser passkey sign-in uses the same challenge and verification services at
+`/server/auth/passkey/challenge` and `/server/auth/passkey/verify`. Both fetches
+send the page's CSRF token in `X-CSRF-Token`. Verification sets the account's
+`admin_session` or `user_session` cookie and returns `{ "redirect": "…" }`;
+the browser API route returns a Bearer token and sets no cookie.
 
 Password-based API login, including completion of a second-factor challenge,
 sets no cookie and returns a one-time opaque Bearer token: `adm_` for a Server

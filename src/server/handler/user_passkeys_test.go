@@ -121,6 +121,33 @@ func TestPasskeyPrincipalForLoginResolvesServerAdminOwner(t *testing.T) {
 	}
 }
 
+func TestPasskeyLoginTransportUsesRoutePath(t *testing.T) {
+	for _, test := range []struct {
+		path string
+		api  bool
+	}{
+		{path: "/server/auth/passkey/verify", api: false},
+		{path: "/api/v1/server/auth/passkey/verify", api: true},
+	} {
+		request := httptest.NewRequest(http.MethodPost, test.path, nil)
+		request.Header.Set("Content-Type", "application/json")
+		if got := isPasskeyAPIRequest(request); got != test.api {
+			t.Errorf("isPasskeyAPIRequest(%q) = %t, want %t", test.path, got, test.api)
+		}
+	}
+}
+
+func TestFinishUserPasskeyLoginAcceptsCredentialObject(t *testing.T) {
+	rt := newTestRouter(t)
+	request := httptest.NewRequest(http.MethodPost, "/server/auth/passkey/verify", strings.NewReader(`{"challenge_id":"missing","credential":{"id":"credential","rawId":"credential","type":"public-key","response":{}}}`))
+	request.Header.Set("Content-Type", "application/json")
+	response := httptest.NewRecorder()
+	rt.finishUserPasskeyLogin(response, request)
+	if response.Code != http.StatusUnauthorized {
+		t.Fatalf("credential object response status = %d, body = %s; want challenge rejection after decoding", response.Code, response.Body.String())
+	}
+}
+
 func TestStartupBindsLegacyPasskeysToResolvedRP(t *testing.T) {
 	rt := newTestRouter(t)
 	admin := &store.ServerAdmin{ID: "startup-rp-admin", Username: "startup-rp-admin", Email: "startup-rp-admin@example.invalid", PasswordHash: "hash"}
