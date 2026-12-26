@@ -90,6 +90,7 @@ func TestRequireUserSessionUsesOnlyUserSession(t *testing.T) {
 		}
 	})
 	request := httptest.NewRequest(http.MethodGet, "/users", nil)
+	request.RemoteAddr = "127.0.0.1:1234"
 	request.AddCookie(&http.Cookie{Name: "user_session", Value: session.CookieToken})
 	response := httptest.NewRecorder()
 	middleware.RequireUserSession(next).ServeHTTP(response, request)
@@ -103,6 +104,57 @@ func TestRequireUserSessionUsesOnlyUserSession(t *testing.T) {
 	middleware.RequireUserSession(next).ServeHTTP(response, request)
 	if response.Code != http.StatusSeeOther {
 		t.Fatalf("admin cookie on user route status=%d, want %d", response.Code, http.StatusSeeOther)
+	}
+}
+
+func TestRequireUserSessionInvalidatesAndReportsChangedIP(t *testing.T) {
+	middleware, auth := persistentMiddlewareForTest(t)
+	user := registerTestUser(t, auth, "browser-ip-change", "browser-ip-change@cassocial.invalid", "ValidPass1!")
+	session, err := middleware.sessions.CreateSession(user.ID, user.Username, user.Role, "192.0.2.10", "test")
+	if err != nil {
+		t.Fatalf("CreateSession: %v", err)
+	}
+	var reported *Session
+	middleware.SetSessionAnomalyRecorder(func(_ *http.Request, detected *Session, invalidated bool) {
+		reported = detected
+		if !invalidated {
+			t.Error("session anomaly was reported without a successful invalidation")
+		}
+	})
+	request := httptest.NewRequest(http.MethodGet, "/users", nil)
+	request.RemoteAddr = "192.0.2.11:4321"
+	request.AddCookie(&http.Cookie{Name: "user_session", Value: session.CookieToken})
+	response := httptest.NewRecorder()
+	called := false
+	middleware.RequireUserSession(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { called = true })).ServeHTTP(response, request)
+	if called || response.Code != http.StatusSeeOther || reported == nil || reported.ID != session.ID {
+		t.Fatalf("changed IP request: called=%t status=%d reported=%#v", called, response.Code, reported)
+	}
+	if _, ok := middleware.sessions.ValidateTypedSession(session.CookieToken, "user"); ok {
+		t.Fatal("session remains valid after changed IP")
+	}
+}
+
+func TestRequirePasswordChangeSessionReportsChangedIP(t *testing.T) {
+	middleware, auth := persistentMiddlewareForTest(t)
+	user := registerTestUser(t, auth, "password-change-ip", "password-change-ip@cassocial.invalid", "ValidPass1!")
+	session, err := middleware.sessions.CreateSession(user.ID, user.Username, user.Role, "192.0.2.10", "test")
+	if err != nil {
+		t.Fatalf("CreateSession: %v", err)
+	}
+	reported := false
+	middleware.SetSessionAnomalyRecorder(func(_ *http.Request, detected *Session, invalidated bool) {
+		reported = detected != nil && detected.ID == session.ID && invalidated
+	})
+	request := httptest.NewRequest(http.MethodGet, "/server/auth/password/change-required", nil)
+	request.RemoteAddr = "192.0.2.11:4321"
+	request.AddCookie(&http.Cookie{Name: "user_session", Value: session.CookieToken})
+	response := httptest.NewRecorder()
+	middleware.RequirePasswordChangeSession(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+		t.Fatal("changed-IP session reached the password-change handler")
+	})).ServeHTTP(response, request)
+	if !reported || response.Code != http.StatusSeeOther || response.Header().Get("Location") != "/server/auth/login" {
+		t.Fatalf("changed-IP password-change request: reported=%t status=%d location=%q", reported, response.Code, response.Header().Get("Location"))
 	}
 }
 
@@ -124,6 +176,7 @@ func TestRequireAdminSessionUsesOnlyAdminSession(t *testing.T) {
 		}
 	})
 	request := httptest.NewRequest(http.MethodGet, "/server/admin", nil)
+	request.RemoteAddr = "127.0.0.1:1234"
 	request.AddCookie(&http.Cookie{Name: "admin_session", Value: session.CookieToken})
 	response := httptest.NewRecorder()
 	middleware.RequireAdminSession(next).ServeHTTP(response, request)
@@ -138,6 +191,7 @@ func TestRequireAdminSessionUsesOnlyAdminSession(t *testing.T) {
 		t.Fatalf("CreateSession: %v", err)
 	}
 	request = httptest.NewRequest(http.MethodGet, "/server/admin", nil)
+	request.RemoteAddr = "127.0.0.1:1234"
 	request.AddCookie(&http.Cookie{Name: "admin_session", Value: userSession.CookieToken})
 	response = httptest.NewRecorder()
 	middleware.RequireAdminSession(next).ServeHTTP(response, request)
@@ -154,6 +208,7 @@ func TestRequireAdminSessionRedirectsRegularUserToDashboard(t *testing.T) {
 		t.Fatalf("CreateSession: %v", err)
 	}
 	request := httptest.NewRequest(http.MethodGet, "/server/admin/users", nil)
+	request.RemoteAddr = "127.0.0.1:1234"
 	request.AddCookie(&http.Cookie{Name: "user_session", Value: session.CookieToken, Path: "/"})
 	response := httptest.NewRecorder()
 	middleware.RequireAdminSession(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
@@ -181,6 +236,7 @@ func TestOptionalUserSessionKeepsAnonymousAndAddsOwner(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			request := httptest.NewRequest(http.MethodGet, "/profile", nil)
+			request.RemoteAddr = "127.0.0.1:1234"
 			if test.cookie != nil {
 				request.AddCookie(test.cookie)
 			}
@@ -210,6 +266,7 @@ func TestOptionalUserSessionEnforcesRequiredMFAOnPublicPages(t *testing.T) {
 		t.Fatalf("CreateSession: %v", err)
 	}
 	request := httptest.NewRequest(http.MethodGet, "/profile", nil)
+	request.RemoteAddr = "127.0.0.1:1234"
 	request.AddCookie(&http.Cookie{Name: "user_session", Value: session.CookieToken})
 	called := false
 	response := httptest.NewRecorder()

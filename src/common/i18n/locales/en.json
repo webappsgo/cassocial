@@ -1149,6 +1149,8 @@
   "users.notifications.event.recovery_keys_low": "Recovery keys running low",
   "users.notifications.event.security_alert": "Security alert",
   "users.notifications.event.session_expired": "Session expired",
+  "users.notifications.session_anomaly.invalidated": "A browser session was used from a different network address and has been invalidated. Sign in again and review your active sessions.",
+  "users.notifications.session_anomaly.invalidation_failed": "A browser session request came from a different network address. The request was blocked, but automatic session invalidation failed. Sign in again and review your active sessions.",
   "users.notifications.event.token_created": "API token created",
   "users.notifications.event.token_regenerated": "API token regenerated",
   "users.notifications.event.token_revoked": "API token revoked",

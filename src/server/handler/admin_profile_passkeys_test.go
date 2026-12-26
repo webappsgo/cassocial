@@ -160,6 +160,7 @@ func TestRequiredAdminMFAAllowsOnlyEnrollmentUntilFactorExists(t *testing.T) {
 	}
 	request := func(path string) *http.Request {
 		req := httptest.NewRequest(http.MethodGet, path, nil)
+		req.RemoteAddr = "127.0.0.1:1234"
 		req.AddCookie(&http.Cookie{Name: "admin_session", Value: session.CookieToken})
 		return req
 	}

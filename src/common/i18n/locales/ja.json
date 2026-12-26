@@ -1149,6 +1149,8 @@
   "users.notifications.event.recovery_keys_low": "リカバリーキーの残りが少なくなっています",
   "users.notifications.event.security_alert": "セキュリティ警告",
   "users.notifications.event.session_expired": "セッションの有効期限が切れました",
+  "users.notifications.session_anomaly.invalidated": "別のネットワークアドレスからブラウザーセッションが使用されたため、無効化しました。再度サインインし、アクティブなセッションを確認してください。",
+  "users.notifications.session_anomaly.invalidation_failed": "別のネットワークアドレスからブラウザーセッションのリクエストがありました。リクエストはブロックされましたが、セッションを自動的に無効化できませんでした。再度サインインし、アクティブなセッションを確認してください。",
   "users.notifications.event.token_created": "API トークンを作成しました",
   "users.notifications.event.token_regenerated": "API トークンを再生成しました",
   "users.notifications.event.token_revoked": "API トークンを取り消しました",

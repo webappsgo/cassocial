@@ -43,6 +43,7 @@ func TestRegisteredServerPagesDoNotReturnServerErrors(t *testing.T) {
 		}
 		path = parameter.ReplaceAllString(path, "not-found")
 		request := httptest.NewRequest(http.MethodGet, path, nil)
+		request.RemoteAddr = "127.0.0.1:1234"
 		request.AddCookie(&http.Cookie{Name: "admin_session", Value: session.CookieToken, Path: "/"})
 		response := httptest.NewRecorder()
 		handler.ServeHTTP(response, request)
@@ -66,6 +67,7 @@ func TestRegisteredServerPagesDoNotReturnServerErrors(t *testing.T) {
 	}
 
 	localizedRequest := httptest.NewRequest(http.MethodGet, adminRoot+"/security/auth?lang=es", nil)
+	localizedRequest.RemoteAddr = "127.0.0.1:1234"
 	localizedRequest.AddCookie(&http.Cookie{Name: "admin_session", Value: session.CookieToken, Path: "/"})
 	localizedResponse := httptest.NewRecorder()
 	handler.ServeHTTP(localizedResponse, localizedRequest)
@@ -81,6 +83,7 @@ func TestRegisteredServerPagesDoNotReturnServerErrors(t *testing.T) {
 	}
 
 	allowlistRequest := httptest.NewRequest(http.MethodGet, adminRoot+"/security/allowlist?lang=es", nil)
+	allowlistRequest.RemoteAddr = "127.0.0.1:1234"
 	allowlistRequest.AddCookie(&http.Cookie{Name: "admin_session", Value: session.CookieToken, Path: "/"})
 	allowlistResponse := httptest.NewRecorder()
 	handler.ServeHTTP(allowlistResponse, allowlistRequest)
@@ -105,6 +108,7 @@ func TestRegisteredServerPagesDoNotReturnServerErrors(t *testing.T) {
 	}
 	for _, page := range localizedAdminPages {
 		request := httptest.NewRequest(http.MethodGet, page.path+"?lang=es", nil)
+		request.RemoteAddr = "127.0.0.1:1234"
 		request.AddCookie(&http.Cookie{Name: "admin_session", Value: session.CookieToken, Path: "/"})
 		response := httptest.NewRecorder()
 		handler.ServeHTTP(response, request)

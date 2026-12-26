@@ -17,6 +17,7 @@ Cassocial is a self-hosted link aggregator and social profile platform. It lets 
 - SMTP-backed email notifications with clear delivery failures, no automatic retry of failed emails, and a built-in notification center
 - Internal scheduler for backups, GeoIP, blocklists, certificates, updates, privacy jobs, and queued notifications
 - Compliance standards assessments, breach management, and immutable downloadable reports
+- Browser-session anomaly detection that invalidates changed-network sessions and alerts the account and Server Admins
 - Encrypted backup creation, verification, restore, and retention controls
 - Tor and I2P hidden-service support with health reporting
 - Server health, runtime metrics, and staged server updates

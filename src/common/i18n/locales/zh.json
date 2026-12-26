@@ -1149,6 +1149,8 @@
   "users.notifications.event.recovery_keys_low": "恢复密钥所剩不多",
   "users.notifications.event.security_alert": "安全警报",
   "users.notifications.event.session_expired": "会话已过期",
+  "users.notifications.session_anomaly.invalidated": "浏览器会话从不同的网络地址使用，已被停用。请重新登录并检查活动会话。",
+  "users.notifications.session_anomaly.invalidation_failed": "检测到来自不同网络地址的浏览器会话请求。请求已被拦截，但无法自动停用该会话。请重新登录并检查活动会话。",
   "users.notifications.event.token_created": "已创建 API 令牌",
   "users.notifications.event.token_regenerated": "API 令牌已重新生成",
   "users.notifications.event.token_revoked": "已撤销 API 令牌",

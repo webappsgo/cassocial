@@ -379,6 +379,20 @@ func (sm *SessionManager) ValidateTypedSession(sessionID, userType string) (*Ses
 	return session, true
 }
 
+// ObserveTypedSessionIP rejects and removes a browser session when its client
+// address changes from the address recorded at authentication.
+func (sm *SessionManager) ObserveTypedSessionIP(sessionID, userType, ipAddress string) (*Session, bool, bool, bool) {
+	session, ok := sm.ValidateTypedSession(sessionID, userType)
+	if !ok || session == nil || session.IPAddress == "" || ipAddress == "" || session.IPAddress == ipAddress {
+		return session, ok, false, false
+	}
+	if err := sm.DestroyTypedSession(sessionID, userType); err != nil {
+		log.Printf("failed to invalidate %s browser session after an IP address change: %v", userType, err)
+		return session, false, true, false
+	}
+	return session, false, true, true
+}
+
 // DestroySession removes a session
 func (sm *SessionManager) DestroySession(sessionID string) {
 	if sm.repository != nil {

@@ -102,6 +102,56 @@ func TestPersistentSessionSeparatesOpaqueIDFromCookieToken(t *testing.T) {
 	}
 }
 
+func TestObserveTypedSessionIPInvalidatesChangedAddress(t *testing.T) {
+	sm := newTestSessionManager(t)
+	session, err := sm.CreateSession("user-ip", "alice", "user", "192.0.2.10", "test-agent")
+	if err != nil {
+		t.Fatalf("CreateSession: %v", err)
+	}
+	observed, ok, anomaly, invalidated := sm.ObserveTypedSessionIP(session.CookieToken, "user", "192.0.2.11")
+	if ok || !anomaly || !invalidated || observed == nil || observed.ID != session.ID {
+		t.Fatalf("changed address result = (%#v, %t, %t, %t), want invalidated anomaly", observed, ok, anomaly, invalidated)
+	}
+	if _, ok := sm.ValidateTypedSession(session.CookieToken, "user"); ok {
+		t.Fatal("session remained valid after an address change")
+	}
+}
+
+func TestObserveTypedSessionIPKeepsSameAddress(t *testing.T) {
+	sm := newTestSessionManager(t)
+	session, err := sm.CreateSession("user-ip-stable", "alice", "user", "192.0.2.10", "test-agent")
+	if err != nil {
+		t.Fatalf("CreateSession: %v", err)
+	}
+	observed, ok, anomaly, invalidated := sm.ObserveTypedSessionIP(session.CookieToken, "user", "192.0.2.10")
+	if !ok || anomaly || invalidated || observed == nil || observed.ID != session.ID {
+		t.Fatalf("same address result = (%#v, %t, %t, %t), want valid session", observed, ok, anomaly, invalidated)
+	}
+}
+
+func TestObserveTypedSessionIPReportsFailedInvalidation(t *testing.T) {
+	auth := newTestAuth(t)
+	sm, err := NewPersistentSessionManager(60, auth.db)
+	if err != nil {
+		t.Fatalf("NewPersistentSessionManager: %v", err)
+	}
+	t.Cleanup(func() { _ = sm.Close() })
+	session, err := sm.CreateSession("user-ip-delete-failure", "alice", "user", "192.0.2.10", "test-agent")
+	if err != nil {
+		t.Fatalf("CreateSession: %v", err)
+	}
+	if _, err := auth.db.ExecR(`CREATE TRIGGER reject_session_delete BEFORE DELETE ON user_sessions BEGIN SELECT RAISE(FAIL, 'delete rejected'); END`); err != nil {
+		t.Fatalf("create delete failure trigger: %v", err)
+	}
+	observed, ok, anomaly, invalidated := sm.ObserveTypedSessionIP(session.CookieToken, "user", "192.0.2.11")
+	if ok || !anomaly || invalidated || observed == nil || observed.ID != session.ID {
+		t.Fatalf("failed deletion result = (%#v, %t, %t, %t), want detected but not invalidated", observed, ok, anomaly, invalidated)
+	}
+	if _, ok := sm.ValidateTypedSession(session.CookieToken, "user"); !ok {
+		t.Fatal("session was not retained after deletion failed")
+	}
+}
+
 func TestGetSession_Found(t *testing.T) {
 	sm := newTestSessionManager(t)
 	created, _ := sm.CreateSession("user-1", "alice", "user", "127.0.0.1", "")

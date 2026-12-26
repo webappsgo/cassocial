@@ -58,6 +58,7 @@ func TestAdminInfoPageRequiresAdminSessionAndRendersRuntimeDetails(t *testing.T)
 		t.Fatal(err)
 	}
 	request := httptest.NewRequest(http.MethodGet, route, nil)
+	request.RemoteAddr = "127.0.0.1:1234"
 	request.AddCookie(&http.Cookie{Name: "admin_session", Value: session.CookieToken, Path: "/"})
 	response = httptest.NewRecorder()
 	rt.Handler().ServeHTTP(response, request)

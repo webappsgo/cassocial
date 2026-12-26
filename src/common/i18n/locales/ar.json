@@ -1149,6 +1149,8 @@
   "users.notifications.event.recovery_keys_low": "مفاتيح الاسترداد على وشك النفاد",
   "users.notifications.event.security_alert": "تنبيه أمني",
   "users.notifications.event.session_expired": "انتهت الجلسة",
+  "users.notifications.session_anomaly.invalidated": "استُخدمت جلسة المتصفح من عنوان شبكة مختلف وتم إبطالها. سجّل الدخول مجددًا وراجع جلساتك النشطة.",
+  "users.notifications.session_anomaly.invalidation_failed": "ورد طلب جلسة متصفح من عنوان شبكة مختلف. تم حظر الطلب، لكن تعذر إبطال الجلسة تلقائيًا. سجّل الدخول مجددًا وراجع جلساتك النشطة.",
   "users.notifications.event.token_created": "تم إنشاء رمز API",
   "users.notifications.event.token_regenerated": "تم تجديد رمز API",
   "users.notifications.event.token_revoked": "تم إلغاء رمز API",

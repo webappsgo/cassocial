@@ -905,6 +905,7 @@ func NewRouterWithSetupToken(db *store.DB, authService *Auth, cfg *config.Config
 	middleware.SetAuthFailureRecorder(rt.recordAuthFailure)
 	middleware.SetTokenFailureRecorder(rt.recordTokenAuthFailure)
 	middleware.SetPrivilegeEscalationRecorder(rt.recordPrivilegeEscalation)
+	middleware.SetSessionAnomalyRecorder(rt.recordSessionAnomaly)
 	rt.allowlist = server.NewAllowlistLookup()
 	if err := rt.loadAllowlist(); err != nil {
 		panic("initialize IP allowlist: " + err.Error())

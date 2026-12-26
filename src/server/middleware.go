@@ -57,6 +57,7 @@ type Middleware struct {
 	securityHeaderConfig        func() config.WebConfig
 	primaryRecoveryPending      func(string) bool
 	privilegeEscalationRecorder func(*http.Request, bool)
+	sessionAnomalyRecorder      func(*http.Request, *Session, bool)
 }
 
 func (m *Middleware) SetPrimaryRecoveryCheck(check func(string) bool) {
@@ -76,6 +77,12 @@ func (m *Middleware) SetTokenFailureRecorder(record func(string) (bool, time.Tim
 // SetPrivilegeEscalationRecorder records an authenticated user token at an admin endpoint.
 func (m *Middleware) SetPrivilegeEscalationRecorder(record func(*http.Request, bool)) {
 	m.privilegeEscalationRecorder = record
+}
+
+// SetSessionAnomalyRecorder connects invalidated browser sessions to breach
+// records and account notifications.
+func (m *Middleware) SetSessionAnomalyRecorder(record func(*http.Request, *Session, bool)) {
+	m.sessionAnomalyRecorder = record
 }
 
 // SetLogger supplies the application audit logger to auth middleware.
@@ -228,7 +235,7 @@ func (m *Middleware) RequireAdminSession(next http.Handler) http.Handler {
 			m.redirectRegularUserOrLogin(w, r)
 			return
 		}
-		session, ok := m.sessions.ValidateTypedSession(cookie.Value, "admin")
+		session, ok := m.observeBrowserSession(r, cookie.Value, "admin")
 		if !ok {
 			m.redirectRegularUserOrLogin(w, r)
 			return
@@ -256,7 +263,7 @@ func (m *Middleware) redirectRegularUserOrLogin(w http.ResponseWriter, r *http.R
 	if m.sessions != nil {
 		cookie, err := r.Cookie("user_session")
 		if err == nil && cookie.Value != "" {
-			if session, ok := m.sessions.ValidateTypedSession(cookie.Value, "user"); ok {
+			if session, ok := m.observeBrowserSession(r, cookie.Value, "user"); ok {
 				if user, err := m.auth.GetUserByID(session.UserID); err == nil && user.IsActive() {
 					http.Redirect(w, r, "/users/", http.StatusSeeOther)
 					return
@@ -277,7 +284,7 @@ func (m *Middleware) OptionalUserSession(next http.Handler) http.Handler {
 			next.ServeHTTP(w, r)
 			return
 		}
-		session, ok := m.sessions.ValidateTypedSession(cookie.Value, "user")
+		session, ok := m.observeBrowserSession(r, cookie.Value, "user")
 		if !ok {
 			next.ServeHTTP(w, r)
 			return
@@ -304,12 +311,20 @@ func (m *Middleware) browserSession(w http.ResponseWriter, r *http.Request, cook
 		m.redirectToLogin(w, r)
 		return nil, false
 	}
-	session, ok := m.sessions.ValidateTypedSession(cookie.Value, userType)
+	session, ok := m.observeBrowserSession(r, cookie.Value, userType)
 	if !ok {
 		m.redirectToLogin(w, r)
 		return nil, false
 	}
 	return session, true
+}
+
+func (m *Middleware) observeBrowserSession(r *http.Request, token, userType string) (*Session, bool) {
+	session, ok, anomaly, invalidated := m.sessions.ObserveTypedSessionIP(token, userType, ClientIP(r))
+	if anomaly && m.sessionAnomalyRecorder != nil {
+		m.sessionAnomalyRecorder(r, session, invalidated)
+	}
+	return session, ok
 }
 
 func (m *Middleware) redirectToLogin(w http.ResponseWriter, r *http.Request) {
@@ -340,7 +355,7 @@ func (m *Middleware) RequirePasswordChangeSession(next http.Handler) http.Handle
 			if err != nil || cookie.Value == "" {
 				continue
 			}
-			session, ok := m.sessions.ValidateTypedSession(cookie.Value, candidate.kind)
+			session, ok := m.observeBrowserSession(r, cookie.Value, candidate.kind)
 			if !ok {
 				continue
 			}

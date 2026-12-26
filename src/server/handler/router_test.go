@@ -722,6 +722,7 @@ func TestAdminLogoutIsScopedToAuthenticatedAdminUsername(t *testing.T) {
 	rt.SetupRoutes()
 
 	request := httptest.NewRequest(http.MethodPost, "/server/administration/otheradmin/logout", nil)
+	request.RemoteAddr = "127.0.0.1:1234"
 	request.AddCookie(&http.Cookie{Name: "admin_session", Value: session.CookieToken, Path: "/"})
 	response := httptest.NewRecorder()
 	rt.mux.ServeHTTP(response, request)
@@ -733,6 +734,7 @@ func TestAdminLogoutIsScopedToAuthenticatedAdminUsername(t *testing.T) {
 	}
 
 	request = httptest.NewRequest(http.MethodPost, "/server/administration/logoutadmin/logout", nil)
+	request.RemoteAddr = "127.0.0.1:1234"
 	request.AddCookie(&http.Cookie{Name: "admin_session", Value: session.CookieToken, Path: "/"})
 	response = httptest.NewRecorder()
 	rt.mux.ServeHTTP(response, request)

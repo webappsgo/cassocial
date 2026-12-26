@@ -1149,6 +1149,8 @@
   "users.notifications.event.recovery_keys_low": "Quedan pocas claves de recuperación",
   "users.notifications.event.security_alert": "Alerta de seguridad",
   "users.notifications.event.session_expired": "Sesión caducada",
+  "users.notifications.session_anomaly.invalidated": "Se utilizó una sesión del navegador desde una dirección de red diferente y se invalidó. Vuelve a iniciar sesión y revisa tus sesiones activas.",
+  "users.notifications.session_anomaly.invalidation_failed": "Se recibió una solicitud de sesión del navegador desde una dirección de red diferente. La solicitud se bloqueó, pero no se pudo invalidar la sesión automáticamente. Vuelve a iniciar sesión y revisa tus sesiones activas.",
   "users.notifications.event.token_created": "Token de API creado",
   "users.notifications.event.token_regenerated": "Token de API regenerado",
   "users.notifications.event.token_revoked": "Token de API revocado",
