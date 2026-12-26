@@ -23,6 +23,15 @@ func TestUserPrivacyOwnershipRegistryCoversAccountTables(t *testing.T) {
 		if entry.ExportGroup != "" && entry.ExportOrderBy == "" {
 			t.Errorf("exported privacy ownership entry %q has no stable ordering", entry.Table)
 		}
+		if entry.Database != "" || entry.ReferenceColumn != "" || entry.CleanupAction != "" {
+			if entry.Database == "" || entry.ReferenceColumn == "" || entry.CleanupAction == "" {
+				t.Errorf("privacy ownership entry %q has incomplete cleanup metadata", entry.Table)
+			}
+		}
+	}
+	auditEntry := entries["audit_log"]
+	if auditEntry.Database != "server.db" || auditEntry.ReferenceColumn != "id" || auditEntry.CleanupAction != "anonymize" {
+		t.Errorf("audit mirror cleanup metadata = %#v", auditEntry)
 	}
 
 	db := newTestDB(t)

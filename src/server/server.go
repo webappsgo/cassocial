@@ -629,7 +629,7 @@ func (s *Server) StartWithListenersAndSignals(listener, httpsListener net.Listen
 		return s.customDomainVerification.CleanupExpired(context.Background(), 500)
 	})
 	if auditHandler, ok := s.httpServer.Handler.(interface {
-		AuditPrivacyRequest(store.UserDataRequest, string)
+		AuditPrivacyRequest(store.UserDataRequest, string) error
 	}); ok {
 		tasks.SetPrivacyAudit(auditHandler.AuditPrivacyRequest)
 	}

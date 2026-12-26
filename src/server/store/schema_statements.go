@@ -551,6 +551,7 @@ CREATE TABLE IF NOT EXISTS data_exports (
 CREATE TABLE IF NOT EXISTS audit_log (
     id TEXT PRIMARY KEY DEFAULT (lower(hex(randomblob(16)))),
     user_id {{USER_ID_TYPE}} REFERENCES users(id),
+    subject_ref TEXT,
     action TEXT NOT NULL,
     resource_type TEXT,
     resource_id TEXT,
@@ -560,6 +561,7 @@ CREATE TABLE IF NOT EXISTS audit_log (
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 )
 `},
+{name: "audit subject references", sql: `ALTER TABLE audit_log ADD COLUMN subject_ref TEXT`},
 	{name: "application secrets", sql: `
 CREATE TABLE IF NOT EXISTS app_secrets (
     name VARCHAR(255) PRIMARY KEY,

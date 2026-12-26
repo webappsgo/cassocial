@@ -27,6 +27,9 @@ const (
 type privacyOwnershipEntry struct {
 	Table           string
 	OwnerKind       privacyOwnerKind
+	Database        string
+	ReferenceColumn string
+	CleanupAction   string
 	ExportGroup     string
 	ExportOrderBy   string
 	ExemptionReason string
@@ -85,7 +88,7 @@ var userPrivacyOwnershipRegistry = []privacyOwnershipEntry{
 	{Table: "two_factor_backup_codes", OwnerKind: privacyOwnerUser, ExemptionReason: "Legacy backup-code hashes are credentials and excluded from privacy exports."},
 	{Table: "privacy_requests", OwnerKind: privacyOwnerRequest, ExemptionReason: "Request metadata follows its own lifecycle and is retained without account identity after deletion."},
 	{Table: "privacy_subjects", OwnerKind: privacyOwnerSubject, ExemptionReason: "The subject mapping is deleted atomically with account deletion."},
-	{Table: "audit_log", OwnerKind: privacyOwnerAudit, ExemptionReason: "Audit events are retained without account identifiers by replacing user_id with the opaque subject reference."},
+	{Table: "audit_log", OwnerKind: privacyOwnerAudit, Database: "server.db", ReferenceColumn: "id", CleanupAction: "anonymize", ExemptionReason: "The append-only audit file is authoritative; its queryable mirror replaces the account ID with the opaque subject reference."},
 	{Table: "admin_preferences", OwnerKind: privacyOwnerAdmin, ExemptionReason: "Server Admins are separate accounts and are not Regular User subjects."},
 	{Table: "admin_notifications", OwnerKind: privacyOwnerAdmin, ExemptionReason: "Server Admins are separate accounts and are not Regular User subjects."},
 	{Table: "admin_sessions", OwnerKind: privacyOwnerAdmin, ExemptionReason: "Server Admins are separate accounts and are not Regular User subjects."},

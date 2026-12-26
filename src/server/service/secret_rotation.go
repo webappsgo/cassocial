@@ -344,6 +344,9 @@ func finishEncryptionKeyMigration(cfg *config.Config, db *store.DB, oldKey, newK
 	if err := db.ReencryptTOTPSecrets(oldKey, newKey); err != nil {
 		return fmt.Errorf("re-encrypt TOTP secrets: %w", err)
 	}
+	if err := db.ReencryptPrivacyCleanupReferences(oldKey, newKey); err != nil {
+		return fmt.Errorf("re-encrypt privacy cleanup references: %w", err)
+	}
 	if err := reencryptSecurityReports(db, oldKey, newKey); err != nil {
 		return fmt.Errorf("re-encrypt security reports: %w", err)
 	}

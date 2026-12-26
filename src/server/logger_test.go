@@ -61,6 +61,58 @@ func TestLogAuditSyncPersistsEvent(t *testing.T) {
 	}
 }
 
+func TestLogAuditSourceOnceDeduplicatesRequestCompletion(t *testing.T) {
+	dir := t.TempDir()
+	logger, err := NewLogger(dir, "json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = logger.Close() })
+	details := map[string]interface{}{"request_id": "request-123", "subject_id": "subject-456", "status": "completed"}
+	for range 2 {
+		if err := logger.LogAuditSourceOnce("subject-456", "compliance.data_deletion_completed", "user_data_request", "scheduler", "request-123", details); err != nil {
+			t.Fatalf("append idempotent deletion audit: %v", err)
+		}
+	}
+	data, err := os.ReadFile(filepath.Join(dir, "audit.log"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if count := strings.Count(string(data), `"request_id":"request-123"`); count != 1 {
+		t.Fatalf("request completion audit count = %d, want one: %s", count, data)
+	}
+}
+
+func TestLogAuditSourceOnceSurvivesAuditRotation(t *testing.T) {
+	dir := t.TempDir()
+	logger, err := NewLogger(dir, "json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = logger.Close() })
+	details := map[string]interface{}{"request_id": "request-rotation-123", "subject_id": "subject-456", "status": "completed"}
+	if err := logger.LogAuditSourceOnce("subject-456", "compliance.data_deletion_completed", "user_data_request", "scheduler", "request-rotation-123", details); err != nil {
+		t.Fatalf("append deletion audit: %v", err)
+	}
+	if err := logger.RotateLogs(time.Date(2026, time.December, 26, 0, 0, 0, 0, time.UTC)); err != nil {
+		t.Fatalf("rotate audit log: %v", err)
+	}
+	if err := logger.LogAuditSourceOnce("subject-456", "compliance.data_deletion_completed", "user_data_request", "scheduler", "request-rotation-123", details); err != nil {
+		t.Fatalf("retry deletion audit after rotation: %v", err)
+	}
+	data, err := os.ReadFile(filepath.Join(dir, "audit.log"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(data), "request-rotation-123") {
+		t.Fatalf("rotation retry appended a duplicate audit event: %s", data)
+	}
+	index, err := os.ReadFile(filepath.Join(dir, "audit.log.ids"))
+	if err != nil || !strings.Contains(string(index), "request-rotation-123") {
+		t.Fatalf("rotated request ID missing from idempotency index: %s, err=%v", index, err)
+	}
+}
+
 func TestRotateLogsUsesDailyWeeklyAndMonthlyDefaults(t *testing.T) {
 	logger := newTestLogger(t)
 	t.Cleanup(func() { _ = logger.Close() })

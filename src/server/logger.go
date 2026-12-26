@@ -1,6 +1,7 @@
 package server
 
 import (
+	"bufio"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -8,6 +9,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -155,6 +157,11 @@ func (l *Logger) rotateLogFile(name, path string, target *log.Logger, index int,
 	target.SetOutput(newFile)
 	l.files[index] = newFile
 	closeErr := oldFile.Close()
+	if name == "audit" {
+		if err := l.archiveAuditRequestIDs(rotatedPath); err != nil {
+			return errors.Join(closeErr, err)
+		}
+	}
 	removeErr := os.Remove(rotatedPath)
 	return errors.Join(closeErr, removeErr)
 }
@@ -251,6 +258,219 @@ func (l *Logger) LogAudit(userID, action, resource string, details map[string]in
 // LogAuditSource records an audit event with its ingress source as a top-level field.
 func (l *Logger) LogAuditSource(userID, action, resource, source string, details map[string]interface{}) {
 	l.logAudit(userID, action, resource, source, details)
+}
+
+func (l *Logger) LogAuditSourceOnce(userID, action, resource, source, requestID string, details map[string]interface{}) error {
+	if l == nil || l.auditLog == nil || requestID == "" {
+		return errors.New("idempotent audit logger is unavailable")
+	}
+	path := filepath.Join(l.logDir, "audit.log")
+	l.rotateMu.Lock()
+	defer l.rotateMu.Unlock()
+	seen, err := l.auditRequestIDSeen(path, action, resource, requestID)
+	if err != nil {
+		return err
+	}
+	if seen {
+		return l.rememberAuditRequestID(requestID)
+	}
+	entry := LogEntry{
+		Timestamp: time.Now().Format(time.RFC3339),
+		Level:     "audit",
+		UserID:    userID,
+		Source:    source,
+		Message:   fmt.Sprintf("%s on %s", action, resource),
+		Extra:     details,
+	}
+	data, err := json.Marshal(entry)
+	if err != nil {
+		return fmt.Errorf("encode audit event: %w", err)
+	}
+	if err := l.auditLog.Output(0, string(data)); err != nil {
+		return fmt.Errorf("append audit event: %w", err)
+	}
+	file, ok := l.auditLog.Writer().(*os.File)
+	if !ok {
+		return errors.New("audit logger does not support durable sync")
+	}
+	if err := file.Sync(); err != nil {
+		return fmt.Errorf("sync audit event: %w", err)
+	}
+	return l.rememberAuditRequestID(requestID)
+}
+
+func (l *Logger) auditRequestIDSeen(activePath, action, resource, requestID string) (bool, error) {
+	indexPath := filepath.Join(l.logDir, "audit.log.ids")
+	if seen, err := auditRequestIDInIndex(indexPath, requestID); err != nil {
+		return false, err
+	} else if seen {
+		return true, nil
+	}
+	paths := []string{activePath}
+	archives, err := filepath.Glob(activePath + ".*")
+	if err != nil {
+		return false, err
+	}
+	paths = append(paths, archives...)
+	for _, path := range paths {
+		seen, err := auditRequestIDInLog(path, action, resource, requestID)
+		if err != nil {
+			return false, err
+		}
+		if seen {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+func auditRequestIDInIndex(path, requestID string) (bool, error) {
+	file, err := os.Open(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("open audit idempotency index: %w", err)
+	}
+	defer func() { _ = file.Close() }()
+	scanner := bufio.NewScanner(file)
+	for scanner.Scan() {
+		_, id, ok := strings.Cut(scanner.Text(), "\t")
+		if ok && id == requestID {
+			return true, nil
+		}
+	}
+	if err := scanner.Err(); err != nil {
+		return false, fmt.Errorf("read audit idempotency index: %w", err)
+	}
+	return false, nil
+}
+
+func auditRequestIDInLog(path, action, resource, requestID string) (bool, error) {
+	file, err := os.Open(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("open audit log for idempotency check: %w", err)
+	}
+	defer func() { _ = file.Close() }()
+	scanner := bufio.NewScanner(file)
+	scanner.Buffer(make([]byte, 4096), 1<<20)
+	for scanner.Scan() {
+		var existing LogEntry
+		if json.Unmarshal(scanner.Bytes(), &existing) != nil || existing.Level != "audit" || existing.Message != fmt.Sprintf("%s on %s", action, resource) {
+			continue
+		}
+		if existing.Extra["request_id"] == requestID {
+			return true, nil
+		}
+	}
+	if err := scanner.Err(); err != nil {
+		return false, fmt.Errorf("read audit log for idempotency check: %w", err)
+	}
+	return false, nil
+}
+
+func (l *Logger) rememberAuditRequestID(requestID string) error {
+	if requestID == "" {
+		return errors.New("audit idempotency key is empty")
+	}
+	path := filepath.Join(l.logDir, "audit.log.ids")
+	cutoff := time.Now().Add(-30 * 24 * time.Hour).Unix()
+	retained := make(map[string]int64)
+	file, err := os.Open(path)
+	if err == nil {
+		scanner := bufio.NewScanner(file)
+		for scanner.Scan() {
+			atValue, id, ok := strings.Cut(scanner.Text(), "\t")
+			if !ok {
+				continue
+			}
+			at, parseErr := strconv.ParseInt(atValue, 10, 64)
+			if parseErr == nil && at > cutoff {
+				retained[id] = at
+			}
+		}
+		scanErr := scanner.Err()
+		closeErr := file.Close()
+		if scanErr != nil {
+			return errors.Join(fmt.Errorf("read audit idempotency index: %w", scanErr), closeErr)
+		}
+		if closeErr != nil {
+			return fmt.Errorf("close audit idempotency index: %w", closeErr)
+		}
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("open audit idempotency index: %w", err)
+	}
+	if _, exists := retained[requestID]; exists {
+		return nil
+	}
+	retained[requestID] = time.Now().Unix()
+	temporary, err := os.CreateTemp(l.logDir, ".audit-log-ids-*")
+	if err != nil {
+		return fmt.Errorf("create audit idempotency index: %w", err)
+	}
+	temporaryPath := temporary.Name()
+	removeTemporary := func() { _ = os.Remove(temporaryPath) }
+	if err := temporary.Chmod(0600); err != nil {
+		_ = temporary.Close()
+		removeTemporary()
+		return fmt.Errorf("protect audit idempotency index: %w", err)
+	}
+	writer := bufio.NewWriter(temporary)
+	for id, at := range retained {
+		if _, err := fmt.Fprintf(writer, "%d\t%s\n", at, id); err != nil {
+			_ = temporary.Close()
+			removeTemporary()
+			return fmt.Errorf("write audit idempotency index: %w", err)
+		}
+	}
+	if err := writer.Flush(); err != nil {
+		_ = temporary.Close()
+		removeTemporary()
+		return fmt.Errorf("flush audit idempotency index: %w", err)
+	}
+	if err := temporary.Sync(); err != nil {
+		_ = temporary.Close()
+		removeTemporary()
+		return fmt.Errorf("sync audit idempotency index: %w", err)
+	}
+	if err := temporary.Close(); err != nil {
+		removeTemporary()
+		return fmt.Errorf("close audit idempotency index: %w", err)
+	}
+	if err := os.Rename(temporaryPath, path); err != nil {
+		removeTemporary()
+		return fmt.Errorf("publish audit idempotency index: %w", err)
+	}
+	return nil
+}
+
+func (l *Logger) archiveAuditRequestIDs(path string) error {
+	file, err := os.Open(path)
+	if err != nil {
+		return fmt.Errorf("open rotated audit log for idempotency index: %w", err)
+	}
+	defer func() { _ = file.Close() }()
+	scanner := bufio.NewScanner(file)
+	scanner.Buffer(make([]byte, 4096), 1<<20)
+	for scanner.Scan() {
+		var entry LogEntry
+		if json.Unmarshal(scanner.Bytes(), &entry) != nil || entry.Level != "audit" || entry.Message != "compliance.data_deletion_completed on user_data_request" {
+			continue
+		}
+		requestID, _ := entry.Extra["request_id"].(string)
+		if requestID != "" {
+			if err := l.rememberAuditRequestID(requestID); err != nil {
+				return err
+			}
+		}
+	}
+	if err := scanner.Err(); err != nil {
+		return fmt.Errorf("read rotated audit log for idempotency index: %w", err)
+	}
+	return nil
 }
 
 // LogAuditSync appends and syncs one audit event before returning.

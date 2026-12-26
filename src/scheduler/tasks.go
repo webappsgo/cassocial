@@ -21,7 +21,7 @@ type Tasks struct {
 	blocklistUpdater     func() error
 	additionalHandlers   map[string]func() error
 	sslRenewal           func() error
-	privacyAudit         func(store.UserDataRequest, string)
+	privacyAudit         func(store.UserDataRequest, string) error
 	moderationPurgeAudit func(string)
 }
 
@@ -43,7 +43,9 @@ func (t *Tasks) SetTaskHandler(name string, handler func() error) {
 func (t *Tasks) SetSSLRenewer(renewer func() error) { t.sslRenewal = renewer }
 
 // SetPrivacyAudit connects privacy job completion events to the append-only audit log.
-func (t *Tasks) SetPrivacyAudit(audit func(store.UserDataRequest, string)) { t.privacyAudit = audit }
+func (t *Tasks) SetPrivacyAudit(audit func(store.UserDataRequest, string) error) {
+	t.privacyAudit = audit
+}
 
 func (t *Tasks) SetModerationPurgeAudit(audit func(string)) { t.moderationPurgeAudit = audit }
 
@@ -117,6 +119,24 @@ func (t *Tasks) ProcessPrivacyRequests() error {
 	if t.config == nil || t.config.DataDir == "" || len(t.config.Server.Security.EncryptionKey) != 32 {
 		return fmt.Errorf("privacy export storage is not configured")
 	}
+	now := time.Now().UTC()
+	cleanupRows, err := t.db.ListDuePrivacyCleanup(context.Background(), now, 100)
+	if err != nil {
+		return fmt.Errorf("list due privacy cleanup: %w", err)
+	}
+	var cleanupErr error
+	for _, item := range cleanupRows {
+		_, err := t.db.ProcessPrivacyCleanupItem(context.Background(), item, t.config.Server.Security.EncryptionKey, now)
+		if err != nil {
+			if cleanupErr == nil {
+				cleanupErr = err
+			}
+			continue
+		}
+	}
+	if err := t.flushPrivacyDeletionAudits(); err != nil {
+		return err
+	}
 	if _, err := t.db.RecoverAbandonedPrivacyRequests(context.Background(), time.Now().UTC()); err != nil {
 		return fmt.Errorf("recover abandoned privacy requests: %w", err)
 	}
@@ -132,17 +152,11 @@ func (t *Tasks) ProcessPrivacyRequests() error {
 	for _, request := range requests {
 		if request.Kind == store.UserDataRequestDeletion {
 			now := time.Now().UTC()
-			err := t.db.CompleteUserDataDeletion(context.Background(), request.ID, workerID, func(tx *sql.Tx) error {
-				return t.db.DeleteUserOwnedRecordsTx(tx, request.UserID, request.ID)
-			}, now)
+			err := t.db.CompleteUserDataDeletion(context.Background(), request.ID, workerID, func(tx *sql.Tx) (int64, error) {
+				return t.db.DeleteUserOwnedRecordsTxWithCount(tx, request.UserID, request.ID)
+			}, t.config.Server.Security.EncryptionKey, now)
 			if err != nil {
 				return fmt.Errorf("complete privacy deletion: %w", err)
-			}
-			request.UserID = ""
-			request.Status = store.UserDataRequestCompleted
-			request.UpdatedAt = now
-			if t.privacyAudit != nil {
-				t.privacyAudit(request, "compliance.deletion_completed")
 			}
 			continue
 		}
@@ -164,7 +178,31 @@ func (t *Tasks) ProcessPrivacyRequests() error {
 		request.FileSize = size
 		request.UpdatedAt = time.Now().UTC()
 		if t.privacyAudit != nil {
-			t.privacyAudit(request, "compliance.export_ready")
+			if err := t.privacyAudit(request, "compliance.data_export_completed"); err != nil {
+				return fmt.Errorf("audit user export completion: %w", err)
+			}
+		}
+	}
+	if err := t.flushPrivacyDeletionAudits(); err != nil {
+		return err
+	}
+	return cleanupErr
+}
+
+func (t *Tasks) flushPrivacyDeletionAudits() error {
+	if t.privacyAudit == nil {
+		return nil
+	}
+	requests, err := t.db.PendingPrivacyDeletionAudits(100)
+	if err != nil {
+		return fmt.Errorf("list pending privacy deletion audit events: %w", err)
+	}
+	for _, request := range requests {
+		if err := t.privacyAudit(request, "compliance.data_deletion_completed"); err != nil {
+			return fmt.Errorf("write privacy deletion audit event: %w", err)
+		}
+		if err := t.db.MarkPrivacyDeletionAuditComplete(context.Background(), request.ID); err != nil {
+			return err
 		}
 	}
 	return nil

@@ -1,6 +1,7 @@
 package store
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"database/sql"
@@ -64,9 +65,9 @@ func TestUserDataRequestLifecycleAndCapability(t *testing.T) {
 	if _, err := db.ExecR(`INSERT INTO breach_notifications (breach_id, user_id, status, queued_at) VALUES (?, ?, 'queued', ?)`, "breach-delete-test", userID, now.Unix()); err != nil {
 		t.Fatalf("insert queued breach notification: %v", err)
 	}
-	if err := db.CompleteUserDataDeletion(context.Background(), created.Request.ID, "worker", func(tx *sql.Tx) error {
-		return db.DeleteUserOwnedRecordsTx(tx, userID, created.Request.ID)
-	}, now.Add(25*time.Hour)); err != nil {
+	if err := db.CompleteUserDataDeletion(context.Background(), created.Request.ID, "worker", func(tx *sql.Tx) (int64, error) {
+		return db.DeleteUserOwnedRecordsTxWithCount(tx, userID, created.Request.ID)
+	}, make([]byte, 32), now.Add(25*time.Hour)); err != nil {
 		t.Fatalf("complete deletion: %v", err)
 	}
 	var deletedOwnerID sql.NullString
@@ -103,6 +104,112 @@ func TestUserDataRequestLifecycleAndCapability(t *testing.T) {
 	}
 	if _, consumed, err := db.ConsumeUserDeletionStatusCapability(context.Background(), created.Request.ID, created.Capability, now.Add(26*time.Hour)); err != nil || consumed {
 		t.Fatalf("status capability replay succeeded: consumed=%v err=%v", consumed, err)
+	}
+}
+
+func TestUserDataDeletionQueuesEncryptedAuditCleanupAndCompletesAfterAnonymization(t *testing.T) {
+	db := newTestDB(t)
+	now := time.Date(2026, 12, 5, 12, 0, 0, 0, time.UTC)
+	userID := insertComplianceTestUser(t, db, "audit-cleanup-user")
+	proof := saveComplianceTestProof(t, db, userID, "audit-cleanup-binding", now.Add(time.Hour))
+	created, err := db.RequestUserDataDeletion(context.Background(), userID, proof, "audit-cleanup-binding", now)
+	if err != nil {
+		t.Fatalf("create deletion: %v", err)
+	}
+	if _, err := db.ExecR(`INSERT INTO audit_log (id, user_id, action) VALUES (?, ?, ?)`, "audit-private-row", userID, "user.updated"); err != nil {
+		t.Fatalf("insert audit mirror row: %v", err)
+	}
+	if _, err := db.ClaimPrivacyRequests(context.Background(), "worker", now.Add(24*time.Hour), 1); err != nil {
+		t.Fatalf("claim deletion: %v", err)
+	}
+	key := bytes.Repeat([]byte{0x5a}, 32)
+	deletedAt := now.Add(25 * time.Hour)
+	if err := db.CompleteUserDataDeletion(context.Background(), created.Request.ID, "worker", func(tx *sql.Tx) (int64, error) {
+		return db.DeleteUserOwnedRecordsTxWithCount(tx, userID, created.Request.ID)
+	}, key, deletedAt); err != nil {
+		t.Fatalf("delete account and queue audit cleanup: %v", err)
+	}
+	request, err := db.GetPrivacyRequestStatusByID(created.Request.ID)
+	if err != nil || request.Status != UserDataRequestProcessing || request.UserID != "" || request.FailureCode != "" {
+		t.Fatalf("deletion request before audit cleanup = %#v, err=%v", request, err)
+	}
+	if request.DeletedCount < 1 || request.AnonymizedCount != 1 {
+		t.Fatalf("deletion counts before cleanup = deleted:%d anonymized:%d", request.DeletedCount, request.AnonymizedCount)
+	}
+	var storedReference string
+	if err := db.queryComplianceUserRow(`SELECT reference_enc FROM privacy_cleanup_outbox WHERE request_id = ?`, created.Request.ID).Scan(&storedReference); err != nil {
+		t.Fatalf("read queued encrypted audit reference: %v", err)
+	}
+	if !strings.HasPrefix(storedReference, "enc:v1:") || strings.Contains(storedReference, "audit-private-row") {
+		t.Fatalf("audit row reference is not encrypted: %q", storedReference)
+	}
+	rotatedKey := bytes.Repeat([]byte{0x3c}, 32)
+	if err := db.ReencryptPrivacyCleanupReferences(key, rotatedKey); err != nil {
+		t.Fatalf("rotate pending cleanup reference: %v", err)
+	}
+	if err := db.ReencryptPrivacyCleanupReferences(key, rotatedKey); err != nil {
+		t.Fatalf("repeat pending cleanup reference rotation: %v", err)
+	}
+	items, err := db.ListDuePrivacyCleanup(context.Background(), deletedAt, 10)
+	if err != nil || len(items) != 1 {
+		t.Fatalf("list queued cleanup rows = %d, err=%v", len(items), err)
+	}
+	badKey := bytes.Repeat([]byte{0x6b}, 32)
+	if completed, err := db.ProcessPrivacyCleanupItem(context.Background(), items[0], badKey, deletedAt); err == nil || completed {
+		t.Fatalf("invalid cleanup encryption key returned completed=%t, err=%v", completed, err)
+	}
+	if due, err := db.ListDuePrivacyCleanup(context.Background(), deletedAt.Add(time.Minute), 10); err != nil || len(due) != 1 {
+		t.Fatalf("first cleanup retry is not due after one minute: rows=%d err=%v", len(due), err)
+	}
+	if completed, err := db.ProcessPrivacyCleanupItem(context.Background(), items[0], badKey, deletedAt.Add(time.Minute)); err == nil || completed {
+		t.Fatalf("second invalid cleanup key returned completed=%t, err=%v", completed, err)
+	}
+	if completed, err := db.ProcessPrivacyCleanupItem(context.Background(), items[0], badKey, deletedAt.Add(6*time.Minute)); err == nil || completed {
+		t.Fatalf("third invalid cleanup key returned completed=%t, err=%v", completed, err)
+	}
+	request, err = db.GetPrivacyRequestStatusByID(created.Request.ID)
+	if err != nil || request.Status != UserDataRequestProcessing || request.FailureCode != "cleanup_failed" {
+		t.Fatalf("failed cleanup state = %#v, err=%v", request, err)
+	}
+	retryAt := deletedAt.Add(24*time.Hour + 6*time.Minute)
+	if due, err := db.ListDuePrivacyCleanup(context.Background(), retryAt.Add(-time.Second), 10); err != nil || len(due) != 0 {
+		t.Fatalf("daily privacy cleanup retry ran early: rows=%d err=%v", len(due), err)
+	}
+	items, err = db.ListDuePrivacyCleanup(context.Background(), retryAt, 10)
+	if err != nil || len(items) != 1 {
+		t.Fatalf("daily privacy cleanup retry is not due: rows=%d err=%v", len(items), err)
+	}
+	completed, err := db.ProcessPrivacyCleanupItem(context.Background(), items[0], rotatedKey, retryAt)
+	if err != nil || !completed {
+		t.Fatalf("process audit cleanup = completed %t, err=%v", completed, err)
+	}
+	request, err = db.GetPrivacyRequestStatusByID(created.Request.ID)
+	if err != nil || request.Status != UserDataRequestCompleted || request.FailureCode != "" {
+		t.Fatalf("deletion request after audit cleanup = %#v, err=%v", request, err)
+	}
+	if request.DeletedCount < 1 || request.AnonymizedCount != 1 {
+		t.Fatalf("deletion counts after cleanup = deleted:%d anonymized:%d", request.DeletedCount, request.AnonymizedCount)
+	}
+	pendingAudits, err := db.PendingPrivacyDeletionAudits(10)
+	if err != nil || len(pendingAudits) != 1 || pendingAudits[0].ID != created.Request.ID {
+		t.Fatalf("pending deletion audit markers = %#v, err=%v", pendingAudits, err)
+	}
+	if err := db.MarkPrivacyDeletionAuditComplete(context.Background(), created.Request.ID); err != nil {
+		t.Fatalf("mark deletion audit event complete: %v", err)
+	}
+	if pendingAudits, err = db.PendingPrivacyDeletionAudits(10); err != nil || len(pendingAudits) != 0 {
+		t.Fatalf("completed deletion audit remains pending: %#v, err=%v", pendingAudits, err)
+	}
+	var auditUserID sql.NullString
+	var subjectRef string
+	if err := db.QueryRowR(`SELECT user_id, subject_ref FROM audit_log WHERE id = ?`, "audit-private-row").Scan(&auditUserID, &subjectRef); err != nil {
+		t.Fatalf("read anonymized audit mirror row: %v", err)
+	}
+	if auditUserID.Valid || subjectRef != created.Request.SubjectID {
+		t.Fatalf("audit mirror identity was not replaced with opaque subject reference: user=%v subject=%q", auditUserID, subjectRef)
+	}
+	if completed, err := db.ProcessPrivacyCleanupItem(context.Background(), items[0], rotatedKey, retryAt.Add(time.Second)); err == nil && completed {
+		t.Fatal("removed cleanup row completed the request more than once")
 	}
 }
 
@@ -265,12 +372,12 @@ func TestUserDataDeletionCallbackRollbackMarksFailure(t *testing.T) {
 		t.Fatalf("claim deletion: jobs=%d err=%v", len(jobs), err)
 	}
 	wantErr := errors.New("delete failed")
-	err = db.CompleteUserDataDeletion(context.Background(), created.Request.ID, "worker", func(tx *sql.Tx) error {
+	err = db.CompleteUserDataDeletion(context.Background(), created.Request.ID, "worker", func(tx *sql.Tx) (int64, error) {
 		if _, err := tx.Exec(`DELETE FROM users WHERE id = ?`, userID); err != nil {
-			return err
+			return 0, err
 		}
-		return wantErr
-	}, now.Add(25*time.Hour))
+		return 0, wantErr
+	}, make([]byte, 32), now.Add(25*time.Hour))
 	if !errors.Is(err, wantErr) {
 		t.Fatalf("callback failure not returned: %v", err)
 	}

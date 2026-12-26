@@ -231,8 +231,13 @@ func TestProcessPrivacyRequestsBuildsExportAndDeletesAccount(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	audited := make(map[string]string)
-	tasks.SetPrivacyAudit(func(request store.UserDataRequest, event string) { audited[request.ID] = event })
+	audited := make(map[string]store.UserDataRequest)
+	auditEvents := make(map[string]string)
+	tasks.SetPrivacyAudit(func(request store.UserDataRequest, event string) error {
+		audited[request.ID] = request
+		auditEvents[request.ID] = event
+		return nil
+	})
 	if err := tasks.ProcessPrivacyRequests(); err != nil {
 		t.Fatalf("ProcessPrivacyRequests: %v", err)
 	}
@@ -260,8 +265,11 @@ func TestProcessPrivacyRequestsBuildsExportAndDeletesAccount(t *testing.T) {
 	if err != nil || !consumed || result == nil || result.Status != store.UserDataRequestCompleted {
 		t.Fatalf("deletion result=%#v consumed=%t err=%v", result, consumed, err)
 	}
-	if audited[export.Request.ID] != "compliance.export_ready" || audited[deletion.Request.ID] != "compliance.deletion_completed" {
-		t.Fatalf("privacy audit events=%v", audited)
+	if auditEvents[export.Request.ID] != "compliance.data_export_completed" || auditEvents[deletion.Request.ID] != "compliance.data_deletion_completed" {
+		t.Fatalf("privacy audit events=%v", auditEvents)
+	}
+	if audited[deletion.Request.ID].DeletedCount < 1 || audited[deletion.Request.ID].AnonymizedCount != 0 {
+		t.Fatalf("privacy deletion audit counts=%#v", audited[deletion.Request.ID])
 	}
 }
 

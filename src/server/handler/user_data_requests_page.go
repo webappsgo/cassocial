@@ -250,9 +250,9 @@ func (rt *Router) logUserDataRequest(request store.UserDataRequest, kind, source
 }
 
 // AuditPrivacyRequest records scheduler completion without including user content.
-func (rt *Router) AuditPrivacyRequest(request store.UserDataRequest, event string) {
+func (rt *Router) AuditPrivacyRequest(request store.UserDataRequest, event string) error {
 	if rt.logger == nil {
-		return
+		return nil
 	}
 	details := map[string]interface{}{
 		"request_id": request.ID,
@@ -260,8 +260,12 @@ func (rt *Router) AuditPrivacyRequest(request store.UserDataRequest, event strin
 		"status":     request.Status,
 		"updated_at": request.UpdatedAt,
 	}
-	if request.Kind == store.UserDataRequestExport {
-		details["export_size"] = request.FileSize
+	switch request.Kind {
+	case store.UserDataRequestExport:
+		details["file_size"] = request.FileSize
+	case store.UserDataRequestDeletion:
+		details["deleted_count"] = request.DeletedCount
+		details["anonymized_count"] = request.AnonymizedCount
 	}
-	rt.logger.LogAuditSource(request.SubjectID, event, "user_data_request", "scheduler", details)
+	return rt.logger.LogAuditSourceOnce(request.SubjectID, event, "user_data_request", "scheduler", request.ID, details)
 }

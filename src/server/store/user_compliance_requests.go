@@ -47,6 +47,8 @@ type UserDataRequest struct {
 	FailureCode     string     `json:"error_code,omitempty"`
 	FilePath        string     `json:"-"`
 	FileSize        int64      `json:"file_size,omitempty"`
+	DeletedCount    int64      `json:"-"`
+	AnonymizedCount int64      `json:"-"`
 	CreatedAt       time.Time  `json:"created_at"`
 	UpdatedAt       time.Time  `json:"updated_at"`
 	ClaimedAt       *time.Time `json:"claimed_at,omitempty"`
@@ -71,6 +73,16 @@ type UserDataRequestCreation struct {
 type ExpiredUserExport struct {
 	RequestID string
 	FilePath  string
+}
+
+type PrivacyCleanupItem struct {
+	ID           string
+	RequestID    string
+	SubjectID    string
+	TargetKind   string
+	Target       string
+	Action       string
+	ReferenceEnc string
 }
 
 // EnsureUserComplianceRequestSchema creates user-scoped privacy request state.
@@ -111,6 +123,9 @@ func (db *DB) ensureUserComplianceRequestSchemaPhase(phase schemaPhase) error {
 		status_hash TEXT,
 		status_expires_at INTEGER,
 		status_used_at INTEGER,
+		audit_pending INTEGER NOT NULL DEFAULT 0,
+		deleted_count INTEGER NOT NULL DEFAULT 0,
+		anonymized_count INTEGER NOT NULL DEFAULT 0,
 		created_at INTEGER NOT NULL,
 		updated_at INTEGER NOT NULL,
 		finished_at INTEGER
@@ -156,6 +171,18 @@ func (db *DB) ensureUserComplianceRequestSchemaPhase(phase schemaPhase) error {
 		return nil
 	}
 	if phase == schemaPhaseColumns {
+		for _, column := range []string{"audit_pending", "deleted_count", "anonymized_count"} {
+			if err := db.writeUsers(context.Background(), func(tx *sql.Tx) error {
+				exists, err := physicalColumnExistsTx(tx, db, requestTable, column)
+				if err != nil || exists {
+					return err
+				}
+				_, err = tx.Exec(db.Rebind(db.adaptSQL(fmt.Sprintf(`ALTER TABLE %s ADD %s INTEGER NOT NULL DEFAULT 0`, requestTable, column))))
+				return err
+			}); err != nil {
+				return fmt.Errorf("add privacy request %s column: %w", column, err)
+			}
+		}
 		if db.Driver == "sqlserver" {
 			outboxTable := complianceUserTable(db, "privacy_cleanup_outbox")
 			if err := db.ensureSQLServerVarcharWidth(outboxTable, "request_id", "NVARCHAR(36)", 72); err != nil {
@@ -880,21 +907,27 @@ func (db *DB) MarkUserExportReady(ctx context.Context, requestID, workerID, file
 // DeleteUserOwnedRecordsTx removes only records owned by one account using the
 // transaction supplied by CompleteUserDataDeletion.
 func (db *DB) DeleteUserOwnedRecordsTx(tx *sql.Tx, userID, requestID string) error {
+	_, err := db.DeleteUserOwnedRecordsTxWithCount(tx, userID, requestID)
+	return err
+}
+
+func (db *DB) DeleteUserOwnedRecordsTxWithCount(tx *sql.Tx, userID, requestID string) (int64, error) {
 	if tx == nil || userID == "" || requestID == "" {
-		return ErrInvalidUserDataRequest
+		return 0, ErrInvalidUserDataRequest
 	}
+	deletedCount := int64(0)
 	userIDParam, err := db.privacyUserIDParamTx(tx, userID)
 	if err != nil {
-		return fmt.Errorf("resolve privacy deletion account ID: %w", err)
+		return deletedCount, fmt.Errorf("resolve privacy deletion account ID: %w", err)
 	}
 	if exists, err := tableColumnExistsTx(tx, db, "organizations", "owner_user_id"); err != nil {
-		return err
+		return deletedCount, err
 	} else if exists {
 		var count int
 		if err := tx.QueryRow(db.Rebind(fmt.Sprintf(`SELECT COUNT(*) FROM %s WHERE owner_user_id = ?`, db.tableName("organizations"))), userIDParam).Scan(&count); err != nil {
-			return err
+			return deletedCount, err
 		} else if count > 0 {
-			return ErrUserDataRequestState
+			return deletedCount, ErrUserDataRequestState
 		}
 	}
 	for _, entry := range userPrivacyOwnershipRegistry {
@@ -904,35 +937,51 @@ func (db *DB) DeleteUserOwnedRecordsTx(tx *sql.Tx, userID, requestID string) err
 		if entry.OwnerKind == privacyOwnerRequest {
 			continue
 		}
-		if err := deletePrivacyOwnedRowsTx(tx, db, entry, userID); err != nil {
-			return err
+		count, err := deletePrivacyOwnedRowsTx(tx, db, entry, userID)
+		if err != nil {
+			return deletedCount, err
 		}
+		deletedCount += count
 	}
 	for _, entry := range userPrivacyOwnershipRegistry {
 		if entry.Table == "profiles" {
-			if err := deletePrivacyOwnedRowsTx(tx, db, entry, userID); err != nil {
-				return err
+			count, err := deletePrivacyOwnedRowsTx(tx, db, entry, userID)
+			if err != nil {
+				return deletedCount, err
 			}
+			deletedCount += count
 			break
 		}
 	}
 	requestTable := complianceUserTable(db, "privacy_requests")
-	if _, err := tx.Exec(db.Rebind(fmt.Sprintf(`DELETE FROM %s WHERE user_id = ? AND id <> ?`, requestTable)), userIDParam, requestID); err != nil {
-		return fmt.Errorf("remove other privacy request metadata: %w", err)
+	result, err := tx.Exec(db.Rebind(fmt.Sprintf(`DELETE FROM %s WHERE user_id = ? AND id <> ?`, requestTable)), userIDParam, requestID)
+	if err != nil {
+		return deletedCount, fmt.Errorf("remove other privacy request metadata: %w", err)
 	}
-	if _, err := tx.Exec(db.Rebind(fmt.Sprintf(`DELETE FROM %s WHERE id = ?`, db.tableName("users"))), userIDParam); err != nil {
-		return fmt.Errorf("delete user account: %w", err)
+	removedRequests, err := result.RowsAffected()
+	if err != nil {
+		return deletedCount, err
 	}
-	return nil
+	deletedCount += removedRequests
+	result, err = tx.Exec(db.Rebind(fmt.Sprintf(`DELETE FROM %s WHERE id = ?`, db.tableName("users"))), userIDParam)
+	if err != nil {
+		return deletedCount, fmt.Errorf("delete user account: %w", err)
+	}
+	deletedUser, err := result.RowsAffected()
+	if err != nil {
+		return deletedCount, err
+	}
+	deletedCount += deletedUser
+	return deletedCount, nil
 }
 
-func deletePrivacyOwnedRowsTx(tx *sql.Tx, db *DB, entry privacyOwnershipEntry, rawUserID string) error {
+func deletePrivacyOwnedRowsTx(tx *sql.Tx, db *DB, entry privacyOwnershipEntry, rawUserID string) (int64, error) {
 	if tx == nil || db == nil || entry.Table == "" || rawUserID == "" {
-		return ErrInvalidUserDataRequest
+		return 0, ErrInvalidUserDataRequest
 	}
 	userID, err := db.AccountIDArg("user", rawUserID)
 	if err != nil {
-		return err
+		return 0, err
 	}
 	var query string
 	var args []any
@@ -949,47 +998,47 @@ func deletePrivacyOwnedRowsTx(tx *sql.Tx, db *DB, entry privacyOwnershipEntry, r
 	case privacyOwnerTypedUser:
 		ownerID, err := db.polymorphicAccountIDArg("user", rawUserID)
 		if err != nil {
-			return err
+			return 0, err
 		}
 		query = fmt.Sprintf(`DELETE FROM %s WHERE user_type = ? AND user_id = ?`, db.tableName(entry.Table))
 		args = []any{"user", ownerID}
 	case privacyOwnerAccountKind:
 		ownerID, err := db.polymorphicAccountIDArg("user", rawUserID)
 		if err != nil {
-			return err
+			return 0, err
 		}
 		query = fmt.Sprintf(`DELETE FROM %s WHERE account_id = ? AND account_kind = ?`, db.tableName(entry.Table))
 		args = []any{ownerID, "user"}
 	case privacyOwnerTypedToken:
 		ownerID, err := db.polymorphicAccountIDArg("user", rawUserID)
 		if err != nil {
-			return err
+			return 0, err
 		}
 		query = fmt.Sprintf(`DELETE FROM %s WHERE owner_type = ? AND owner_id = ?`, db.tableName(entry.Table))
 		args = []any{"user", ownerID}
 	case privacyOwnerDomain:
 		ownerID, err := db.polymorphicAccountIDArg("user", rawUserID)
 		if err != nil {
-			return err
+			return 0, err
 		}
 		query = fmt.Sprintf(`DELETE FROM %s WHERE owner_type = 'user' AND owner_id = ?`, db.tableName(entry.Table))
 		args = []any{ownerID}
 	case privacyOwnerDomainAudit:
 		ownerID, err := db.polymorphicAccountIDArg("user", rawUserID)
 		if err != nil {
-			return err
+			return 0, err
 		}
 		query = fmt.Sprintf(`DELETE FROM %s WHERE domain_id IN (SELECT id FROM %s WHERE owner_type = 'user' AND owner_id = ?)`, db.tableName(entry.Table), db.tableName("custom_domains"))
 		args = []any{ownerID}
 	case privacyOwnerDelivery:
 		ownerID, err := db.polymorphicAccountIDArg("user", rawUserID)
 		if err != nil {
-			return err
+			return 0, err
 		}
 		query = fmt.Sprintf(`DELETE FROM %s WHERE owner_type = 'user' AND owner_id = ?`, db.tableName(entry.Table))
 		args = []any{ownerID}
 	default:
-		return fmt.Errorf("privacy ownership entry %s has unsupported owner kind %q", entry.Table, entry.OwnerKind)
+		return 0, fmt.Errorf("privacy ownership entry %s has unsupported owner kind %q", entry.Table, entry.OwnerKind)
 	}
 	ownerColumn := "user_id"
 	switch entry.OwnerKind {
@@ -1012,15 +1061,20 @@ func deletePrivacyOwnedRowsTx(tx *sql.Tx, db *DB, entry privacyOwnershipEntry, r
 	}
 	exists, err := tableColumnExistsTx(tx, db, entry.Table, ownerColumn)
 	if err != nil {
-		return err
+		return 0, err
 	}
 	if !exists {
-		return nil
+		return 0, nil
 	}
-	if _, err := tx.Exec(db.Rebind(query), args...); err != nil {
-		return fmt.Errorf("delete user-owned records from %s: %w", entry.Table, err)
+	result, err := tx.Exec(db.Rebind(query), args...)
+	if err != nil {
+		return 0, fmt.Errorf("delete user-owned records from %s: %w", entry.Table, err)
 	}
-	return nil
+	count, err := result.RowsAffected()
+	if err != nil {
+		return 0, fmt.Errorf("count deleted user-owned records from %s: %w", entry.Table, err)
+	}
+	return count, nil
 }
 
 func tableColumnExistsTx(tx *sql.Tx, db *DB, table, column string) (bool, error) {
@@ -1154,8 +1208,8 @@ func (db *DB) cancelUserDataDeletion(ctx context.Context, requestID, userID, pro
 // CompleteUserDataDeletion runs owned-record deletion and request finalization
 // in one transaction. A delete callback failure rolls back account data first,
 // then records a content-free worker failure in a separate transaction.
-func (db *DB) CompleteUserDataDeletion(ctx context.Context, requestID, workerID string, deleteOwnedRecords func(*sql.Tx) error, now time.Time) error {
-	if requestID == "" || workerID == "" || deleteOwnedRecords == nil {
+func (db *DB) CompleteUserDataDeletion(ctx context.Context, requestID, workerID string, deleteOwnedRecords func(*sql.Tx) (int64, error), encryptionKey []byte, now time.Time) error {
+	if requestID == "" || workerID == "" || deleteOwnedRecords == nil || len(encryptionKey) != 32 {
 		return ErrInvalidUserDataRequest
 	}
 	if now.IsZero() {
@@ -1165,30 +1219,93 @@ func (db *DB) CompleteUserDataDeletion(ctx context.Context, requestID, workerID 
 	}
 	table := complianceUserTable(db, "privacy_requests")
 	subjectTable := complianceUserTable(db, "privacy_subjects")
+	outboxTable := complianceUserTable(db, "privacy_cleanup_outbox")
 	var deletionErr error
-	err := db.writeUsers(ctx, func(tx *sql.Tx) error {
-		var userID, subjectID, kind, status, claimedBy string
-		if err := tx.QueryRow(db.Rebind(fmt.Sprintf(`SELECT user_id, subject_ref, kind, status, claimed_by FROM %s WHERE id = ?`, table)), requestID).Scan(&userID, &subjectID, &kind, &status, &claimedBy); err != nil {
+	var auditRowIDs []string
+	var requestUserID string
+	var subjectID string
+	auditEntry, auditEntryExists := getPrivacyOwnershipEntry("audit_log")
+	if !auditEntryExists || auditEntry.Database != "server.db" || auditEntry.ReferenceColumn != "id" || auditEntry.CleanupAction != "anonymize" {
+		return fmt.Errorf("privacy ownership registry entry for audit_log is incomplete")
+	}
+	if err := db.QueryRowR(fmt.Sprintf(`SELECT user_id, subject_ref FROM %s WHERE id = ?`, table), requestID).Scan(&requestUserID, &subjectID); err != nil {
+		return fmt.Errorf("read privacy deletion subject: %w", err)
+	}
+	accountID, err := db.AccountIDArg("user", requestUserID)
+	if err != nil {
+		return err
+	}
+	auditTable := db.tableName(auditEntry.Table)
+	rows, err := db.QueryR(fmt.Sprintf(`SELECT %s FROM %s WHERE user_id = ? ORDER BY %s`, auditEntry.ReferenceColumn, auditTable, auditEntry.ReferenceColumn), accountID)
+	if err != nil {
+		return fmt.Errorf("discover audit mirror rows for privacy deletion: %w", err)
+	}
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			_ = rows.Close()
+			return fmt.Errorf("read audit mirror reference for privacy deletion: %w", err)
+		}
+		auditRowIDs = append(auditRowIDs, id)
+	}
+	if err := rows.Err(); err != nil {
+		_ = rows.Close()
+		return fmt.Errorf("read audit mirror references for privacy deletion: %w", err)
+	}
+	if err := rows.Close(); err != nil {
+		return fmt.Errorf("close audit mirror references for privacy deletion: %w", err)
+	}
+	err = db.writeUsers(ctx, func(tx *sql.Tx) error {
+		var userID, currentSubjectID, kind, status, claimedBy string
+		if err := tx.QueryRow(db.Rebind(fmt.Sprintf(`SELECT user_id, subject_ref, kind, status, claimed_by FROM %s WHERE id = ?`, table)), requestID).Scan(&userID, &currentSubjectID, &kind, &status, &claimedBy); err != nil {
 			return err
 		}
-		if apiPrivacyKind(kind) != UserDataRequestDeletion || status != UserDataRequestProcessing || claimedBy != workerID || userID == "" {
+		if apiPrivacyKind(kind) != UserDataRequestDeletion || status != UserDataRequestProcessing || claimedBy != workerID || userID == "" || currentSubjectID != subjectID || userID != requestUserID {
 			return ErrUserDataRequestState
 		}
 		accountID, err := db.AccountIDArg("user", userID)
 		if err != nil {
 			return err
 		}
-		if err := deleteOwnedRecords(tx); err != nil {
+		deletedCount, err := deleteOwnedRecords(tx)
+		if err != nil {
 			deletionErr = err
 			return err
+		}
+		for _, auditID := range auditRowIDs {
+			encryptedReference, err := encryptTOTPSecret(auditID, encryptionKey)
+			if err != nil {
+				return fmt.Errorf("encrypt privacy cleanup reference: %w", err)
+			}
+			outboxID := NewUUID()
+			if _, err := tx.Exec(db.Rebind(fmt.Sprintf(`INSERT INTO %s (id, request_id, subject_ref, target_kind, target, action, reference_enc, next_attempt_at, created_at, updated_at)
+				VALUES (?, ?, ?, 'database', ?, ?, ?, ?, ?, ?)`, outboxTable)), outboxID, requestID, subjectID, auditEntry.Table, auditEntry.CleanupAction, encryptedReference, now.Unix(), now.Unix(), now.Unix()); err != nil {
+				return fmt.Errorf("queue audit mirror cleanup: %w", err)
+			}
 		}
 		if _, err := tx.Exec(db.Rebind(fmt.Sprintf(`DELETE FROM %s WHERE user_id = ? AND subject_ref = ?`, subjectTable)), accountID, subjectID); err != nil {
 			return fmt.Errorf("delete privacy subject mapping: %w", err)
 		}
-		result, err := tx.Exec(db.Rebind(fmt.Sprintf(`UPDATE %s SET status = ?, active_key = %s, user_id = NULL, finished_at = ?, updated_at = ?,
+		var outboxCount int
+		if err := tx.QueryRow(db.Rebind(fmt.Sprintf(`SELECT COUNT(*) FROM %s WHERE request_id = ?`, outboxTable)), requestID).Scan(&outboxCount); err != nil {
+			return fmt.Errorf("count pending privacy cleanup: %w", err)
+		}
+		statusAfterDelete := UserDataRequestCompleted
+		activeKey := subjectID + ":" + storedPrivacyKind(UserDataRequestDeletion) + ":" + requestID
+		auditPending := 1
+		var terminalAt any = now.Unix()
+		var expiry any = now.Add(30 * 24 * time.Hour).Unix()
+		if outboxCount > 0 {
+			statusAfterDelete = UserDataRequestProcessing
+			activeKey = subjectID + ":" + storedPrivacyKind(UserDataRequestDeletion)
+			auditPending = 0
+			terminalAt = nil
+			expiry = nil
+		}
+		result, err := tx.Exec(db.Rebind(fmt.Sprintf(`UPDATE %s SET status = ?, active_key = ?, user_id = NULL, finished_at = ?, updated_at = ?, error_code = NULL, audit_pending = ?, deleted_count = ?, anonymized_count = ?,
 			claimed_at = NULL, claimed_by = '', status_expires_at = ?
-			WHERE id = ? AND kind = ? AND status = ? AND claimed_by = ?`, table, terminalActiveKeyExpression(db))),
-			UserDataRequestCompleted, now.Unix(), now.Unix(), now.Add(30*24*time.Hour).Unix(),
+			WHERE id = ? AND kind = ? AND status = ? AND claimed_by = ?`, table)),
+			statusAfterDelete, activeKey, terminalAt, now.Unix(), auditPending, deletedCount, len(auditRowIDs), expiry,
 			requestID, storedPrivacyKind(UserDataRequestDeletion), UserDataRequestProcessing, workerID)
 		if err != nil {
 			return err
@@ -1209,6 +1326,258 @@ func (db *DB) CompleteUserDataDeletion(ctx context.Context, requestID, workerID 
 		return errors.Join(fmt.Errorf("delete user data: %w", deletionErr), fmt.Errorf("record deletion failure: %w", failErr))
 	}
 	return fmt.Errorf("delete user data: %w", deletionErr)
+}
+
+func (db *DB) ListDuePrivacyCleanup(ctx context.Context, now time.Time, limit int) ([]PrivacyCleanupItem, error) {
+	if limit < 1 || limit > 1000 {
+		return nil, ErrInvalidUserDataRequest
+	}
+	if now.IsZero() {
+		now = time.Now().UTC()
+	}
+	table := complianceUserTable(db, "privacy_cleanup_outbox")
+	query := fmt.Sprintf(`SELECT id, request_id, subject_ref, target_kind, target, action, reference_enc FROM %s WHERE next_attempt_at <= ? ORDER BY next_attempt_at, created_at, id LIMIT ?`, table)
+	args := []any{now.UTC().Unix(), limit}
+	if db.Driver == "sqlserver" {
+		query = fmt.Sprintf(`SELECT TOP (?) id, request_id, subject_ref, target_kind, target, action, reference_enc FROM %s WHERE next_attempt_at <= ? ORDER BY next_attempt_at, created_at, id`, table)
+		args = []any{limit, now.UTC().Unix()}
+	}
+	rows, err := db.QueryR(query, args...)
+	if err != nil {
+		return nil, fmt.Errorf("list due privacy cleanup rows: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+	items := make([]PrivacyCleanupItem, 0)
+	for rows.Next() {
+		var item PrivacyCleanupItem
+		if err := rows.Scan(&item.ID, &item.RequestID, &item.SubjectID, &item.TargetKind, &item.Target, &item.Action, &item.ReferenceEnc); err != nil {
+			return nil, fmt.Errorf("scan privacy cleanup row: %w", err)
+		}
+		items = append(items, item)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("read due privacy cleanup rows: %w", err)
+	}
+	return items, nil
+}
+
+func (db *DB) AnonymizeAuditMirrorReference(ctx context.Context, auditID, subjectID string) error {
+	if auditID == "" || subjectID == "" {
+		return ErrInvalidUserDataRequest
+	}
+	query := fmt.Sprintf(`UPDATE %s SET user_id = NULL, subject_ref = ? WHERE id = ? AND user_id IS NOT NULL`, db.tableName("audit_log"))
+	if err := db.Write(ctx, func(tx *sql.Tx) error {
+		_, err := tx.Exec(db.Rebind(query), subjectID, auditID)
+		return err
+	}); err != nil {
+		return fmt.Errorf("anonymize audit mirror row: %w", err)
+	}
+	return nil
+}
+
+func (db *DB) CompletePrivacyCleanupItem(ctx context.Context, itemID, requestID string, now time.Time) (bool, error) {
+	if itemID == "" || requestID == "" || now.IsZero() {
+		return false, ErrInvalidUserDataRequest
+	}
+	outboxTable := complianceUserTable(db, "privacy_cleanup_outbox")
+	requestTable := complianceUserTable(db, "privacy_requests")
+	requestCompleted := false
+	err := db.writeUsers(ctx, func(tx *sql.Tx) error {
+		if _, err := tx.Exec(db.Rebind(fmt.Sprintf(`DELETE FROM %s WHERE id = ? AND request_id = ?`, outboxTable)), itemID, requestID); err != nil {
+			return fmt.Errorf("remove completed privacy cleanup row: %w", err)
+		}
+		var remaining int
+		if err := tx.QueryRow(db.Rebind(fmt.Sprintf(`SELECT COUNT(*) FROM %s WHERE request_id = ?`, outboxTable)), requestID).Scan(&remaining); err != nil {
+			return fmt.Errorf("count remaining privacy cleanup rows: %w", err)
+		}
+		if remaining != 0 {
+			return nil
+		}
+		activeKey := ""
+		if err := tx.QueryRow(db.Rebind(fmt.Sprintf(`SELECT subject_ref FROM %s WHERE id = ?`, requestTable)), requestID).Scan(&activeKey); err != nil {
+			return fmt.Errorf("read privacy cleanup subject reference: %w", err)
+		}
+		activeKey += ":" + storedPrivacyKind(UserDataRequestDeletion) + ":" + requestID
+		result, err := tx.Exec(db.Rebind(fmt.Sprintf(`UPDATE %s SET status = ?, active_key = ?, error_code = NULL, audit_pending = 1, finished_at = ?, updated_at = ?, status_expires_at = ?
+			WHERE id = ? AND kind = ? AND status = ? AND user_id IS NULL`, requestTable)),
+			UserDataRequestCompleted, activeKey, now.UTC().Unix(), now.UTC().Unix(), now.UTC().Add(30*24*time.Hour).Unix(), requestID, storedPrivacyKind(UserDataRequestDeletion), UserDataRequestProcessing)
+		if err != nil {
+			return fmt.Errorf("complete privacy deletion after cleanup: %w", err)
+		}
+		changed, err := result.RowsAffected()
+		if err != nil {
+			return err
+		}
+		requestCompleted = changed == 1
+		return nil
+	})
+	return requestCompleted, err
+}
+
+func (db *DB) PendingPrivacyDeletionAudits(limit int) ([]UserDataRequest, error) {
+	if limit < 1 || limit > 1000 {
+		return nil, ErrInvalidUserDataRequest
+	}
+	table := complianceUserTable(db, "privacy_requests")
+	query := fmt.Sprintf(`SELECT %s FROM %s WHERE kind = ? AND status = ? AND audit_pending = 1 ORDER BY finished_at, id LIMIT ?`, complianceRequestColumns, table)
+	args := []any{storedPrivacyKind(UserDataRequestDeletion), UserDataRequestCompleted, limit}
+	if db.Driver == "sqlserver" {
+		query = fmt.Sprintf(`SELECT TOP (?) %s FROM %s WHERE kind = ? AND status = ? AND audit_pending = 1 ORDER BY finished_at, id`, complianceRequestColumns, table)
+		args = []any{limit, storedPrivacyKind(UserDataRequestDeletion), UserDataRequestCompleted}
+	}
+	rows, err := db.queryComplianceUsers(query, args...)
+	if err != nil {
+		return nil, fmt.Errorf("list pending privacy deletion audit events: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+	requests := make([]UserDataRequest, 0)
+	for rows.Next() {
+		request, err := scanUserDataRequest(rows)
+		if err != nil {
+			return nil, fmt.Errorf("scan pending privacy deletion audit event: %w", err)
+		}
+		requests = append(requests, request)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("read pending privacy deletion audit events: %w", err)
+	}
+	return requests, nil
+}
+
+func (db *DB) MarkPrivacyDeletionAuditComplete(ctx context.Context, requestID string) error {
+	if strings.TrimSpace(requestID) == "" {
+		return ErrInvalidUserDataRequest
+	}
+	table := complianceUserTable(db, "privacy_requests")
+	result, err := db.execComplianceUsers(ctx, fmt.Sprintf(`UPDATE %s SET audit_pending = 0, updated_at = ? WHERE id = ? AND kind = ? AND status = ? AND audit_pending = 1`, table), time.Now().UTC().Unix(), requestID, storedPrivacyKind(UserDataRequestDeletion), UserDataRequestCompleted)
+	if err != nil {
+		return fmt.Errorf("mark privacy deletion audit event complete: %w", err)
+	}
+	count, err := result.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if count > 1 {
+		return ErrUserDataRequestState
+	}
+	return nil
+}
+
+func (db *DB) ProcessPrivacyCleanupItem(ctx context.Context, item PrivacyCleanupItem, encryptionKey []byte, now time.Time) (bool, error) {
+	if item.ID == "" || item.RequestID == "" || item.SubjectID == "" || len(encryptionKey) != 32 {
+		return false, ErrInvalidUserDataRequest
+	}
+	reference, err := decryptTOTPSecret(item.ReferenceEnc, encryptionKey)
+	if err == nil {
+		if item.TargetKind != "database" || item.Target != "audit_log" || item.Action != "anonymize" {
+			err = fmt.Errorf("unsupported privacy cleanup target %s/%s/%s", item.TargetKind, item.Target, item.Action)
+		} else {
+			err = db.AnonymizeAuditMirrorReference(ctx, reference, item.SubjectID)
+		}
+	}
+	if err != nil {
+		if recordErr := db.RecordPrivacyCleanupFailure(ctx, item.ID, item.RequestID, now); recordErr != nil {
+			return false, errors.Join(fmt.Errorf("privacy cleanup failed for %s: %w", item.Target, err), recordErr)
+		}
+		return false, fmt.Errorf("privacy cleanup failed for %s", item.Target)
+	}
+	completed, err := db.CompletePrivacyCleanupItem(ctx, item.ID, item.RequestID, now)
+	if err != nil {
+		return false, err
+	}
+	return completed, nil
+}
+
+func (db *DB) ReencryptPrivacyCleanupReferences(oldKey, newKey []byte) error {
+	if len(oldKey) != 32 || len(newKey) != 32 {
+		return errors.New("privacy cleanup key rotation requires two 32-byte keys")
+	}
+	table := complianceUserTable(db, "privacy_cleanup_outbox")
+	rows, err := db.queryComplianceUsers(fmt.Sprintf(`SELECT id, reference_enc FROM %s ORDER BY id`, table))
+	if err != nil {
+		return fmt.Errorf("read privacy cleanup references for key rotation: %w", err)
+	}
+	type encryptedReference struct {
+		id  string
+		enc string
+	}
+	references := make([]encryptedReference, 0)
+	for rows.Next() {
+		var item encryptedReference
+		if err := rows.Scan(&item.id, &item.enc); err != nil {
+			_ = rows.Close()
+			return fmt.Errorf("read privacy cleanup reference for key rotation: %w", err)
+		}
+		references = append(references, item)
+	}
+	if err := rows.Err(); err != nil {
+		_ = rows.Close()
+		return fmt.Errorf("read privacy cleanup references for key rotation: %w", err)
+	}
+	if err := rows.Close(); err != nil {
+		return fmt.Errorf("close privacy cleanup references for key rotation: %w", err)
+	}
+	for _, item := range references {
+		if _, err := decryptTOTPSecret(item.enc, newKey); err == nil {
+			continue
+		}
+		plain, err := decryptTOTPSecret(item.enc, oldKey)
+		if err != nil {
+			return fmt.Errorf("decrypt privacy cleanup reference %s for key rotation: %w", item.id, err)
+		}
+		rotated, err := encryptTOTPSecret(plain, newKey)
+		if err != nil {
+			return fmt.Errorf("encrypt privacy cleanup reference %s for key rotation: %w", item.id, err)
+		}
+		result, err := db.execComplianceUsers(context.Background(), fmt.Sprintf(`UPDATE %s SET reference_enc = ? WHERE id = ? AND reference_enc = ?`, table), rotated, item.id, item.enc)
+		if err != nil {
+			return fmt.Errorf("update privacy cleanup reference %s for key rotation: %w", item.id, err)
+		}
+		if count, err := result.RowsAffected(); err != nil || count != 1 {
+			if err != nil {
+				return fmt.Errorf("verify privacy cleanup reference %s key rotation: %w", item.id, err)
+			}
+			return fmt.Errorf("privacy cleanup reference %s changed during key rotation", item.id)
+		}
+	}
+	return nil
+}
+
+func (db *DB) GetPrivacyRequestStatusByID(requestID string) (*UserDataRequest, error) {
+	if strings.TrimSpace(requestID) == "" {
+		return nil, ErrInvalidUserDataRequest
+	}
+	return db.getUserDataRequest("id = ?", requestID)
+}
+
+func (db *DB) RecordPrivacyCleanupFailure(ctx context.Context, itemID, requestID string, now time.Time) error {
+	if itemID == "" || requestID == "" || now.IsZero() {
+		return ErrInvalidUserDataRequest
+	}
+	outboxTable := complianceUserTable(db, "privacy_cleanup_outbox")
+	requestTable := complianceUserTable(db, "privacy_requests")
+	return db.writeUsers(ctx, func(tx *sql.Tx) error {
+		var attempts int
+		if err := tx.QueryRow(db.Rebind(fmt.Sprintf(`SELECT attempts FROM %s WHERE id = ? AND request_id = ?`, outboxTable)), itemID, requestID).Scan(&attempts); err != nil {
+			return err
+		}
+		attempts++
+		delay := time.Minute
+		if attempts == 2 {
+			delay = 5 * time.Minute
+		} else if attempts >= 3 {
+			delay = 24 * time.Hour
+		}
+		if _, err := tx.Exec(db.Rebind(fmt.Sprintf(`UPDATE %s SET attempts = ?, next_attempt_at = ?, last_error_code = ?, updated_at = ? WHERE id = ? AND request_id = ?`, outboxTable)), attempts, now.UTC().Add(delay).Unix(), "cleanup_failed", now.UTC().Unix(), itemID, requestID); err != nil {
+			return fmt.Errorf("record privacy cleanup failure: %w", err)
+		}
+		if attempts >= 3 {
+			if _, err := tx.Exec(db.Rebind(fmt.Sprintf(`UPDATE %s SET error_code = ?, updated_at = ? WHERE id = ? AND status = ? AND user_id IS NULL`, requestTable)), "cleanup_failed", now.UTC().Unix(), requestID, UserDataRequestProcessing); err != nil {
+				return fmt.Errorf("record privacy cleanup request failure: %w", err)
+			}
+		}
+		return nil
+	})
 }
 
 // ConsumeUserDeletionStatusCapability verifies and consumes the form-submitted
@@ -1336,7 +1705,7 @@ func (db *DB) DeleteTerminalUserDataRequests(ctx context.Context, now time.Time)
 	return result.RowsAffected()
 }
 
-const complianceRequestColumns = `id, user_id, subject_ref, kind, status, error_code, file_path, file_size,
+const complianceRequestColumns = `id, user_id, subject_ref, kind, status, error_code, file_path, file_size, deleted_count, anonymized_count,
 	created_at, updated_at, claimed_at, claimed_by, attempts, run_after, finished_at`
 
 func (db *DB) getUserDataRequest(where string, args ...any) (*UserDataRequest, error) {
@@ -1451,9 +1820,9 @@ func ensureComplianceSubject(tx *sql.Tx, db *DB, table string, userID any, now t
 func scanUserDataRequest(row interface{ Scan(...any) error }) (UserDataRequest, error) {
 	var id, subject, kind, status string
 	var user, failure, path, claimed sql.NullString
-	var size, attempts sql.NullInt64
+	var size, deletedCount, anonymizedCount, attempts sql.NullInt64
 	var created, updated, claimedAt, runAfter, finished any
-	if err := row.Scan(&id, &user, &subject, &kind, &status, &failure, &path, &size, &created, &updated, &claimedAt, &claimed, &attempts, &runAfter, &finished); err != nil {
+	if err := row.Scan(&id, &user, &subject, &kind, &status, &failure, &path, &size, &deletedCount, &anonymizedCount, &created, &updated, &claimedAt, &claimed, &attempts, &runAfter, &finished); err != nil {
 		return UserDataRequest{}, err
 	}
 	createdAt, err := legacyUnix(created)
@@ -1476,7 +1845,7 @@ func scanUserDataRequest(row interface{ Scan(...any) error }) (UserDataRequest, 
 	if err != nil {
 		return UserDataRequest{}, err
 	}
-	request := UserDataRequest{ID: id, UserID: user.String, SubjectID: subject, Kind: apiPrivacyKind(kind), Status: status, FailureCode: failure.String, FilePath: path.String, FileSize: size.Int64, CreatedAt: time.Unix(createdAt, 0).UTC(), UpdatedAt: time.Unix(updatedAt, 0).UTC(), ClaimedBy: claimed.String, Attempts: int(attempts.Int64), ClaimedAt: unixTimePointer(claimedTime), CoolingOffUntil: unixTimePointer(runAfterSec), TerminalAt: unixTimePointer(finishedSec)}
+	request := UserDataRequest{ID: id, UserID: user.String, SubjectID: subject, Kind: apiPrivacyKind(kind), Status: status, FailureCode: failure.String, FilePath: path.String, FileSize: size.Int64, DeletedCount: deletedCount.Int64, AnonymizedCount: anonymizedCount.Int64, CreatedAt: time.Unix(createdAt, 0).UTC(), UpdatedAt: time.Unix(updatedAt, 0).UTC(), ClaimedBy: claimed.String, Attempts: int(attempts.Int64), ClaimedAt: unixTimePointer(claimedTime), CoolingOffUntil: unixTimePointer(runAfterSec), TerminalAt: unixTimePointer(finishedSec)}
 	if finishedSec != nil && (status == UserDataRequestReady || status == UserDataRequestExpired) {
 		expiry := time.Unix(*finishedSec, 0).UTC().Add(7 * 24 * time.Hour)
 		request.ExpiresAt = &expiry
