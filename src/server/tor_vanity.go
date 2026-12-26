@@ -473,11 +473,12 @@ func (t *TorService) VanitySearchStatus() TorVanityStatus {
 	t.mu.RLock()
 	job := t.vanity
 	t.mu.RUnlock()
-	status := TorVanityStatus{State: "idle", Candidates: t.listVanityCandidates()}
-	if len(status.Candidates) > 0 {
-		status.State = "found"
-	}
+	status := TorVanityStatus{State: "idle"}
 	if job == nil {
+		status.Candidates = t.listVanityCandidates()
+		if len(status.Candidates) > 0 {
+			status.State = "found"
+		}
 		return status
 	}
 	job.mu.RLock()
@@ -490,6 +491,7 @@ func (t *TorService) VanitySearchStatus() TorVanityStatus {
 	}
 	status.State = job.state
 	job.mu.RUnlock()
+	status.Candidates = t.listVanityCandidates()
 	return status
 }
 
