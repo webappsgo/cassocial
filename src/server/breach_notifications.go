@@ -66,7 +66,7 @@ func (s *Server) deliverQueuedBreachNotifications(ctx context.Context, mailer *s
 			return fmt.Errorf("record breach notification delivery: %w", err)
 		}
 		if deliveryErr != nil {
-			log.Printf("WARN: breach notification delivery failed for breach %s; retry will run on the next scheduler interval", recipient.BreachID)
+			log.Printf("WARN: breach notification delivery failed for breach %s; automatic retry is disabled", recipient.BreachID)
 		}
 	}
 	return nil

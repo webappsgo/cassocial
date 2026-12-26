@@ -483,7 +483,7 @@ func (db *DB) ListQueuedBreachNotifications(limit int) ([]BreachNotificationReci
 	query := `SELECT n.breach_id, n.user_id, u.username,
 		CASE WHEN u.notification_email_verified = ? AND TRIM(COALESCE(u.notification_email, '')) <> '' THEN u.notification_email ELSE u.email END
 		FROM breach_notifications AS n JOIN users AS u ON u.id = n.user_id
-		WHERE n.status IN ('queued', 'failed') AND u.status = 'active' AND u.account_status = 'active' AND u.enabled = ?
+		WHERE n.status = 'queued' AND u.status = 'active' AND u.account_status = 'active' AND u.enabled = ?
 		AND ((u.notification_email_verified = ? AND TRIM(COALESCE(u.notification_email, '')) <> '')
 			OR (u.email_verified = ? AND TRIM(COALESCE(u.email, '')) <> ''))
 		ORDER BY n.queued_at, n.breach_id, n.user_id LIMIT ?`
@@ -544,7 +544,7 @@ func (db *DB) RecordBreachNotificationAttempt(ctx context.Context, breachID, use
 	table := db.tableName("breach_notifications")
 	var affected int64
 	err := db.writeUsers(ctx, func(tx *sql.Tx) error {
-		result, err := tx.Exec(db.Rebind(fmt.Sprintf(`UPDATE %s SET status = ?, sent_at = ?, error = ? WHERE breach_id = ? AND user_id = ? AND status IN ('queued', 'failed')`, table)), status, sentAt, errorCode, breachID, userID)
+		result, err := tx.Exec(db.Rebind(fmt.Sprintf(`UPDATE %s SET status = ?, sent_at = ?, error = ? WHERE breach_id = ? AND user_id = ? AND status = 'queued'`, table)), status, sentAt, errorCode, breachID, userID)
 		if err != nil {
 			return err
 		}

@@ -268,10 +268,10 @@ func TestSnapshotBreachNotificationsQueuesOnlyActiveVerifiedRecipientsOnce(t *te
 		t.Fatalf("notification worker recipients = %#v", addresses)
 	}
 	deadline := now.Add(24 * time.Hour)
-	var retryUser string
+	var failedUser string
 	for _, recipient := range recipients {
 		if recipient.Email == "verified@example.invalid" {
-			retryUser = recipient.UserID
+			failedUser = recipient.UserID
 			if err := db.RecordBreachNotificationAttempt(context.Background(), recipient.BreachID, recipient.UserID, errors.New("mail unavailable"), now.Add(time.Hour)); err != nil {
 				t.Fatalf("record failed notification: %v", err)
 			}
@@ -282,15 +282,19 @@ func TestSnapshotBreachNotificationsQueuesOnlyActiveVerifiedRecipientsOnce(t *te
 		}
 	}
 	recipients, err = db.ListQueuedBreachNotifications(100)
-	if err != nil || len(recipients) != 1 || recipients[0].UserID != retryUser {
-		t.Fatalf("retry recipient list = %#v, %v", recipients, err)
-	}
-	if err := db.RecordBreachNotificationAttempt(context.Background(), recipients[0].BreachID, recipients[0].UserID, nil, deadline.Add(2*time.Minute)); err != nil {
-		t.Fatalf("record retried notification: %v", err)
+	if err != nil || len(recipients) != 0 {
+		t.Fatalf("queued recipients after terminal failure = %#v, %v", recipients, err)
 	}
 	summary, err := db.GetBreachAffectedSummary("breach-notify-1")
-	if err != nil || summary.Notifications != (BreachNotificationCounts{Sent: 2}) {
+	if err != nil || summary.Notifications != (BreachNotificationCounts{Sent: 1, Failed: 1}) {
 		t.Fatalf("delivered notification aggregate = %#v, %v", summary, err)
+	}
+	if err := db.RecordBreachNotificationAttempt(context.Background(), "breach-notify-1", failedUser, nil, deadline.Add(2*time.Minute)); err != nil {
+		t.Fatalf("ignore a repeated attempt after terminal failure: %v", err)
+	}
+	summary, err = db.GetBreachAffectedSummary("breach-notify-1")
+	if err != nil || summary.Notifications != (BreachNotificationCounts{Sent: 1, Failed: 1}) {
+		t.Fatalf("notification aggregate changed after terminal failure = %#v, %v", summary, err)
 	}
 	breach, err := db.GetBreach("breach-notify-1")
 	if err != nil || breach.NotifiedAt == nil || !breach.NotifiedAt.Equal(deadline.Add(time.Second)) {
