@@ -1785,7 +1785,7 @@ func (rt *Router) SetupRoutes() http.Handler {
 		rt.h("POST "+prefix+"/backup/test", rt.middleware.RequireAdmin(http.HandlerFunc(rt.testBackupAPI)))
 		rt.h("GET "+prefix+"/backup/{id}", rt.middleware.RequireAdmin(http.HandlerFunc(rt.getBackupAPI)))
 		rt.h("DELETE "+prefix+"/backup/{id}", rt.middleware.RequireAdmin(http.HandlerFunc(rt.deleteBackupAPI)))
-		rt.h("GET "+prefix+"/backup/{id}/download", rt.middleware.RequireAdmin(http.HandlerFunc(rt.downloadBackupAPI)))
+		rt.h("GET "+prefix+"/backup/{id}/download", rt.protectBackupDownload(http.HandlerFunc(rt.downloadBackupAPI)))
 		rt.h("POST "+prefix+"/backup/restore", rt.middleware.RequireAdmin(http.HandlerFunc(rt.restoreBackupAPI)))
 		rt.h("GET "+prefix+"/settings",
 			rt.middleware.RequireAdmin(http.HandlerFunc(rt.adminHandlers.GetSettings)))

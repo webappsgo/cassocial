@@ -1,6 +1,8 @@
 package handler
 
 import (
+	"database/sql"
+	"errors"
 	"net/http"
 	"strconv"
 	"strings"
@@ -28,6 +30,9 @@ func (rt *Router) downloadUserDataExport(w http.ResponseWriter, r *http.Request)
 	}
 	request, err := rt.db.GetUserDataRequest(requestID, userID)
 	if err != nil || request == nil || request.Kind != store.UserDataRequestExport {
+		if errors.Is(err, sql.ErrNoRows) || request != nil && request.Kind != store.UserDataRequestExport {
+			rt.recordFileAccessAnomaly(r)
+		}
 		rt.userDataExportError(w, r, http.StatusNotFound)
 		return
 	}

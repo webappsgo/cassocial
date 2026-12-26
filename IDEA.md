@@ -40,6 +40,7 @@ maintainer_email:    casjay@yahoo.com
 - Compliance breach management: incident reports, append-only timelines, forward-only lifecycle, aggregate-only impact summaries, user notices, admin alerts, and downloadable authority report drafts
 - Compliance standards assessment: deterministic per-standard scores and findings with immutable downloadable reports
 - Browser-session anomaly detection: invalidate sessions used from a different network address, record a high-severity breach, and notify the account and Server Admins
+- Backup and user-export file-access checks: block unauthenticated backup downloads and user exports without a ready, owner-matched request, then alert Server Admins
 - PGP security key lifecycle: encrypted key generation/import, rotation/revocation metadata, and keyserver publication tracking
 - SMTP email for registration verification, password reset, and admin notifications
 - Maintenance mode (system-wide or per-profile) with a bypass token
@@ -303,5 +304,6 @@ defined by AI.md are inventoried there.
 | Malicious link URLs (phishing) | Links are presented as-is; the platform does not warrant link safety. Moderation tools allow admins to review and remove flagged links |
 | Stored XSS via custom CSS | User styling cannot execute scripts, escape its profile, or expose visitors to stored cross-site scripting |
 | Session hijacking | Sessions are protected from script access and cross-site request abuse, their lifetime is configurable, and sessions used from a different network address are invalidated and reported |
+| Unrequested backup or export access | Backup downloads require Server Admin authentication; export downloads require a ready request owned by the authenticated account. Denied requests raise a critical breach for Server Admin review |
 | Path traversal in static file serving | User-controlled paths cannot expose private files or application data |
 | Denial of service on analytics writes | Analytics collection is best-effort and may drop events under overload without interrupting profile access |

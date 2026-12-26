@@ -9,22 +9,19 @@ import (
 	"time"
 
 	"github.com/go-chi/chi/v5"
-	"github.com/webappsgo/cassocial/src/config"
 	"github.com/webappsgo/cassocial/src/server/service"
 	"github.com/webappsgo/cassocial/src/server/store"
 )
 
 func TestDownloadUserDataExportIsOwnerScopedAndRequiresReadyState(t *testing.T) {
-	db, err := store.Connect("sqlite", ":memory:")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = db.Close() })
-	if err := db.EnsureSchema(); err != nil {
-		t.Fatal(err)
-	}
+	rt := newTestRouter(t)
+	db := rt.db
 	userID := createTestUser(t, db, "privacy-download", "privacy-download@example.invalid")
 	otherID := createTestUser(t, db, "privacy-download-other", "privacy-download-other@example.invalid")
+	admin := &store.ServerAdmin{ID: "file-access-admin", Username: "fileaccessadmin", Email: "file-access-admin@example.invalid"}
+	if err := db.CreateServerAdmin(admin); err != nil {
+		t.Fatal(err)
+	}
 	_, binding := saveUserDataRequestProof(t, db, userID)
 	creation, err := db.RequestUserDataExportBound(context.Background(), userID, binding, time.Now().UTC())
 	if err != nil {
@@ -34,8 +31,8 @@ func TestDownloadUserDataExportIsOwnerScopedAndRequiresReadyState(t *testing.T) 
 	if err != nil || len(claimed) != 1 {
 		t.Fatalf("ClaimPrivacyRequests: claimed=%d err=%v", len(claimed), err)
 	}
-	dataDir := t.TempDir()
-	key := []byte("0123456789abcdef0123456789abcdef")
+	dataDir := rt.cfg.DataDir
+	key := rt.cfg.Server.Security.EncryptionKey
 	payload := []byte(`{"format":1,"account":{"username":"privacy-download"}}`)
 	path, size, err := service.WriteEncryptedUserPrivacyExport(dataDir, key, creation.Request.ID, payload)
 	if err != nil {
@@ -44,7 +41,6 @@ func TestDownloadUserDataExportIsOwnerScopedAndRequiresReadyState(t *testing.T) 
 	if err := db.MarkUserExportReady(context.Background(), creation.Request.ID, "download-test", path, size, time.Now().UTC()); err != nil {
 		t.Fatal(err)
 	}
-	rt := &Router{db: db, cfg: &config.Config{DataDir: dataDir, Server: config.ServerConfig{Security: config.SecurityConfig{EncryptionKey: key}}}}
 	request := httptest.NewRequest(http.MethodGet, "/users/data/export/"+creation.Request.ID, nil)
 	request = withExportRouteID(request, creation.Request.ID)
 	request = withUserID(request, userID)
@@ -64,6 +60,14 @@ func TestDownloadUserDataExportIsOwnerScopedAndRequiresReadyState(t *testing.T) 
 	if foreignResponse.Code != http.StatusNotFound {
 		t.Fatalf("foreign download status=%d body=%s", foreignResponse.Code, foreignResponse.Body.String())
 	}
+	breaches, err := db.ListBreaches(store.BreachListFilter{Limit: 10})
+	if err != nil || len(breaches) != 1 || breaches[0].Type != "file_access_anomaly" || breaches[0].Severity != store.SeverityCritical {
+		t.Fatalf("foreign export request breaches = %#v, %v", breaches, err)
+	}
+	alerts, err := db.ListAdminNotifications(admin.ID, false, 10)
+	if err != nil || len(alerts) != 1 || !strings.Contains(alerts[0].Message, "file_access_anomaly") {
+		t.Fatalf("file-access admin alerts = %#v, %v", alerts, err)
+	}
 	proof, binding := saveUserDataRequestProof(t, db, userID)
 	queued, err := db.RequestUserDataExport(context.Background(), userID, proof, binding, time.Now().UTC())
 	if err != nil {
@@ -76,6 +80,10 @@ func TestDownloadUserDataExportIsOwnerScopedAndRequiresReadyState(t *testing.T) 
 	rt.downloadUserDataExport(notReadyResponse, notReady)
 	if notReadyResponse.Code != http.StatusGone {
 		t.Fatalf("queued download status=%d body=%s", notReadyResponse.Code, notReadyResponse.Body.String())
+	}
+	breaches, err = db.ListBreaches(store.BreachListFilter{Limit: 10})
+	if err != nil || len(breaches) != 1 {
+		t.Fatalf("valid but not-ready export request created another breach: %#v, %v", breaches, err)
 	}
 }
 
