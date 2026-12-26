@@ -95,6 +95,14 @@ func TestRegisterValidUser(t *testing.T) {
 	if rr.Code != http.StatusCreated {
 		t.Errorf("Register with valid body returned %d, want %d; body: %s",
 			rr.Code, http.StatusCreated, rr.Body.String())
+		return
+	}
+	var response map[string]string
+	if err := json.NewDecoder(rr.Body).Decode(&response); err != nil {
+		t.Fatalf("decode registration response: %v", err)
+	}
+	if len(response) != 1 || response["status"] != "active" {
+		t.Fatalf("registration response = %#v; want only status active", response)
 	}
 }
 
@@ -114,6 +122,14 @@ func TestRegisterURLFormCreatesUserSession(t *testing.T) {
 	cookie := response.Result().Cookies()
 	if len(cookie) != 1 {
 		t.Errorf("SMTP-disabled auto-verified registration should create one session cookie, got %#v", cookie)
+	}
+	user, err := h.auth.GetUserByUsername("formuser")
+	if err != nil {
+		t.Fatalf("load browser-registered user: %v", err)
+	}
+	tokens, err := h.db.ListUserAPITokens(user.ID)
+	if err != nil || len(tokens) != 0 {
+		t.Fatalf("browser registration created API tokens: count=%d err=%v", len(tokens), err)
 	}
 }
 
@@ -347,13 +363,61 @@ func TestRegisterDuplicateUsername(t *testing.T) {
 			rr1.Code, http.StatusCreated, rr1.Body.String())
 	}
 
-	// Second registration with the same username must fail.
+	// A duplicate registration must use the generic response.
 	body["email"] = "different@cassocial.invalid"
 	rr2 := postJSON(t, h.Register, "/api/auth/register", body)
 
-	if rr2.Code != http.StatusConflict && rr2.Code != http.StatusBadRequest {
-		t.Errorf("duplicate username Register returned %d, want 409 or 400; body: %s",
+	if rr2.Code != http.StatusUnprocessableEntity || !strings.Contains(rr2.Body.String(), "Unable to complete registration.") {
+		t.Errorf("duplicate username Register returned %d, want generic 422; body: %s",
 			rr2.Code, rr2.Body.String())
+	}
+}
+
+func TestRegisterVerificationRequiresOriginBeforeCreatingAccount(t *testing.T) {
+	h := newTestAuthHandlers(t)
+	h.auth.SetEmailVerificationRequired(true)
+	h.publicURL = func(*http.Request, string) string { return "" }
+	response := postJSON(t, h.Register, "/api/auth/register", map[string]string{
+		"username": "nooriginuser", "email": "noorigin@cassocial.invalid", "password": "ValidPass1",
+	})
+	if response.Code != http.StatusServiceUnavailable {
+		t.Fatalf("registration without verification origin returned %d, want 503", response.Code)
+	}
+	if _, err := h.auth.GetUserByUsername("nooriginuser"); err == nil {
+		t.Fatal("registration created an account without an origin")
+	}
+}
+
+func TestRegisterVerificationReturnsPendingStatus(t *testing.T) {
+	h := newTestAuthHandlersEnabled(t)
+	h.ConfigureEmailVerification(true)
+	h.publicURL = func(*http.Request, string) string { return "https://cassocial.invalid/server/auth/verify/" }
+	response := postJSON(t, h.Register, "/api/auth/register", map[string]string{
+		"username": "pendinguser", "email": "pending@cassocial.invalid", "password": "ValidPass1",
+	})
+	if response.Code != http.StatusCreated || !strings.Contains(response.Body.String(), `"status":"pending_verification"`) {
+		t.Fatalf("verification registration returned %d; want pending status", response.Code)
+	}
+	if strings.Contains(response.Body.String(), `"token"`) || strings.Contains(response.Body.String(), `"user"`) {
+		t.Fatal("registration response disclosed an account or credential")
+	}
+}
+
+func TestRegisterVerificationDoesNotEnumerateDuplicateAccounts(t *testing.T) {
+	h := newTestAuthHandlers(t)
+	if _, err := h.auth.Register("enumreguser", "enumreg@cassocial.invalid", "ValidPass1"); err != nil {
+		t.Fatalf("create existing registration: %v", err)
+	}
+	h.auth.SetEmailVerificationRequired(true)
+	h.publicURL = func(*http.Request, string) string { return "https://cassocial.invalid/server/auth/verify/" }
+	response := postJSON(t, h.Register, "/api/auth/register", map[string]string{
+		"username": "enumreguser", "email": "different@cassocial.invalid", "password": "ValidPass1",
+	})
+	if response.Code != http.StatusCreated || !strings.Contains(response.Body.String(), `"status":"pending_verification"`) {
+		t.Fatalf("duplicate registration returned %d; want generic pending status", response.Code)
+	}
+	if strings.Contains(response.Body.String(), "enumreguser") || strings.Contains(response.Body.String(), "different@cassocial.invalid") {
+		t.Fatal("duplicate registration response exposed account details")
 	}
 }
 

@@ -643,8 +643,8 @@ func TestAuthHandlers_Register_EmailExists(t *testing.T) {
 		"password": "ValidPass1",
 	})
 
-	if rr2.Code != http.StatusConflict {
-		t.Errorf("Register duplicate email returned %d, want 409; body: %s", rr2.Code, rr2.Body.String())
+	if rr2.Code != http.StatusUnprocessableEntity || !strings.Contains(rr2.Body.String(), "Unable to complete registration.") {
+		t.Errorf("Register duplicate email returned %d, want generic 422 registration failure", rr2.Code)
 	}
 }
 

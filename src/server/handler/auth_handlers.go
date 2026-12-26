@@ -178,21 +178,51 @@ func (h *AuthHandlers) Register(w http.ResponseWriter, r *http.Request) {
 		}
 		return
 	}
+	verificationRequired := h.auth.EmailVerificationRequired()
+	verificationURLBase := ""
+	if verificationRequired {
+		verificationURLBase = h.requestPublicURL(r, h.authBase()+"/verify/")
+		if verificationURLBase == "" {
+			log.Printf("WARN: registration requires email verification but no absolute public origin resolved")
+			if !isJSONRequest(r) {
+				h.renderAuthFormError(w, r, "register", http.StatusServiceUnavailable, "Registration is temporarily unavailable")
+			} else {
+				respondError(w, http.StatusServiceUnavailable, "registration is temporarily unavailable")
+			}
+			return
+		}
+	}
 
 	// Create user
 	user, err := h.auth.Register(req.Username, req.Email, req.Password)
 	if err != nil {
+		if errors.Is(err, server.ErrUsernameExists) || errors.Is(err, server.ErrEmailExists) {
+			if verificationRequired {
+				if _, hashErr := server.HashPassword(req.Password); hashErr != nil {
+					respondError(w, http.StatusInternalServerError, "failed to create user")
+					return
+				}
+				if !isJSONRequest(r) {
+					http.Redirect(w, r, h.authBase()+"/login?registered=1", http.StatusSeeOther)
+					return
+				}
+				respondJSON(w, http.StatusCreated, map[string]string{"status": "pending_verification"})
+				return
+			}
+			if !isJSONRequest(r) {
+				h.renderAuthFormError(w, r, "register", http.StatusUnprocessableEntity, "Unable to complete registration.")
+			} else {
+				respondError(w, http.StatusUnprocessableEntity, "Unable to complete registration.")
+			}
+			return
+		}
 		if !isJSONRequest(r) {
 			h.renderAuthFormError(w, r, "register", http.StatusBadRequest, err.Error())
 			return
 		}
 		switch err {
-		case server.ErrUsernameExists:
-			respondError(w, http.StatusConflict, "username already exists")
 		case server.ErrInvalidUsername:
 			respondError(w, http.StatusBadRequest, "invalid username")
-		case server.ErrEmailExists:
-			respondError(w, http.StatusConflict, "email already exists")
 		case server.ErrInvalidEmail:
 			respondError(w, http.StatusBadRequest, "invalid email")
 		case server.ErrWeakPassword:
@@ -203,16 +233,6 @@ func (h *AuthHandlers) Register(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Generate token if user is active
-	var token string
-	if user.CanLogin() {
-		var tokenErr error
-		token, tokenErr = h.auth.GenerateToken(user)
-		if tokenErr != nil {
-			log.Printf("failed to generate registration token for user %s: %v", user.ID, tokenErr)
-		}
-	}
-
 	// Send the welcome email (with an email-verification link when the new
 	// user isn't already auto-verified). Per AI.md PART 18, no SMTP means no
 	// email is attempted at all — mailer.IsEnabled() already reflects a live
@@ -220,15 +240,10 @@ func (h *AuthHandlers) Register(w http.ResponseWriter, r *http.Request) {
 	if h.mailer.IsEnabled() {
 		verificationURL := ""
 		if !user.EmailVerified {
-			verificationPath := h.authBase() + "/verify/"
-			if publicURL := h.requestPublicURL(r, verificationPath); publicURL != "" {
-				if vToken, terr := h.auth.GenerateEmailVerificationToken(user.ID); terr == nil {
-					verificationURL = publicURL + url.PathEscape(vToken)
-				} else {
-					log.Printf("failed to generate email verification token for %s: %v", user.Email, terr)
-				}
+			if vToken, terr := h.auth.GenerateEmailVerificationToken(user.ID); terr == nil {
+				verificationURL = verificationURLBase + url.PathEscape(vToken)
 			} else {
-				log.Printf("unable to send email verification for %s: public URL is unresolved", user.Email)
+				log.Printf("failed to generate email verification token for %s: %v", user.Email, terr)
 			}
 		}
 		if err := h.mailer.SendWelcome(user.Email, user.Username, verificationURL); err != nil {
@@ -237,7 +252,7 @@ func (h *AuthHandlers) Register(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if !isJSONRequest(r) {
-		if token != "" {
+		if user.CanLogin() {
 			session, err := h.createBrowserSession(r, user.ID, user.Username, user.Role, false)
 			if err != nil {
 				h.renderAuthFormError(w, r, "register", http.StatusInternalServerError, "Could not start a browser session")
@@ -251,16 +266,11 @@ func (h *AuthHandlers) Register(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, h.userBase()+"/", http.StatusSeeOther)
 		return
 	}
-	responseUser, err := userJSON(h.db, user)
-	if err != nil {
-		respondError(w, http.StatusInternalServerError, "could not encode account ID")
-		return
+	status := "active"
+	if !user.CanLogin() {
+		status = "pending_verification"
 	}
-	respondJSON(w, http.StatusCreated, map[string]interface{}{
-		"user":    responseUser,
-		"token":   token,
-		"message": "user created successfully",
-	})
+	respondJSON(w, http.StatusCreated, map[string]string{"status": status})
 }
 
 // Login handles user login

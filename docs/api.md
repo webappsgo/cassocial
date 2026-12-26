@@ -191,6 +191,12 @@ sets no cookie and returns a one-time opaque Bearer token: `adm_` for a Server
 Admin or `usr_` for a Regular User. It is stored by hash as a
 `login-{8 lowercase hex}` token, expires after 24 hours, and can be revoked
 through API logout or token management.
+JSON registration returns only `{"status":"active"}` or
+`{"status":"pending_verification"}` and never returns an API token. When
+email verification is required, Cassocial must resolve an absolute origin
+before creating the account; otherwise registration returns `503`. Duplicate
+usernames or email addresses return the same pending status while verification
+is required, and a generic `422` otherwise.
 When the password is correct but a second factor is required, login returns
 `requires_2fa: true` and a single-use `partial_token`; submit it with `code` to
 `POST /api/{api_version}/server/auth/2fa`, or use one recovery key at

@@ -610,9 +610,8 @@ func TestRegister_DuplicateUsername(t *testing.T) {
 		"email":    "dupuser2@cassocial.invalid",
 		"password": "ValidPass1",
 	})
-	if rr.Code != http.StatusConflict {
-		t.Errorf("Register with duplicate username returned %d, want %d; body: %s",
-			rr.Code, http.StatusConflict, rr.Body.String())
+	if rr.Code != http.StatusUnprocessableEntity || !strings.Contains(rr.Body.String(), "Unable to complete registration.") {
+		t.Errorf("Register with duplicate username returned %d, want generic 422 registration failure", rr.Code)
 	}
 }
 
@@ -633,9 +632,8 @@ func TestRegister_DuplicateEmail(t *testing.T) {
 		"email":    "dupemail@cassocial.invalid",
 		"password": "ValidPass1",
 	})
-	if rr.Code != http.StatusConflict {
-		t.Errorf("Register with duplicate email returned %d, want %d; body: %s",
-			rr.Code, http.StatusConflict, rr.Body.String())
+	if rr.Code != http.StatusUnprocessableEntity || !strings.Contains(rr.Body.String(), "Unable to complete registration.") {
+		t.Errorf("Register with duplicate email returned %d, want generic 422 registration failure", rr.Code)
 	}
 }
 
@@ -763,6 +761,7 @@ func TestLogin_UserNotActive(t *testing.T) {
 
 func TestLogin_EmailNotVerified(t *testing.T) {
 	h := newTestAuthHandlers(t)
+	h.publicURL = func(*http.Request, string) string { return "https://cassocial.invalid/server/auth/verify/" }
 
 	// Enable email verification requirement.
 	h.auth.SetEmailVerificationRequired(true)
