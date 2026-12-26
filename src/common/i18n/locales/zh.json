@@ -1454,6 +1454,7 @@
   "errors.password_policy": "密码不符合当前要求。",
   "errors.password_status_unavailable": "密码状态不可用。",
   "admin.announcements.title": "公告",
+  "admin.announcements.add": "添加公告",
   "admin.announcements.description": "安排向所有网站访客显示的消息。",
   "admin.announcements.enabled": "启用公告",
   "admin.announcements.item": "公告",

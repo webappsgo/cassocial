@@ -1454,6 +1454,7 @@
   "errors.password_policy": "Das Passwort erfüllt die aktuellen Anforderungen nicht.",
   "errors.password_status_unavailable": "Der Passwortstatus ist nicht verfügbar.",
   "admin.announcements.title": "Ankündigungen",
+  "admin.announcements.add": "Ankündigung hinzufügen",
   "admin.announcements.description": "Nachrichten planen, die allen Websitebesuchern angezeigt werden.",
   "admin.announcements.enabled": "Ankündigungen aktivieren",
   "admin.announcements.item": "Ankündigung",

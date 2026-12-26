@@ -1766,22 +1766,40 @@ type AnnouncementMessage struct {
 	Dismissible bool   `yaml:"dismissible" json:"dismissible"`
 }
 
-var announcementIDPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$`)
+var announcementIDPattern = regexp.MustCompile(`^[a-z0-9-]{1,64}$`)
+var invalidAnnouncementIDWarnings sync.Map
+
+// ValidAnnouncementID reports whether an announcement ID matches the public contract.
+func ValidAnnouncementID(id string) bool {
+	return announcementIDPattern.MatchString(id)
+}
 
 func (c AnnouncementConfig) Validate() error {
-	if len(c.Messages) > 20 {
-		return fmt.Errorf("web.announcements.messages cannot contain more than 20 entries")
-	}
+	return c.validate(false)
+}
+
+// ValidateRuntime allows malformed hand-edited IDs to be skipped by banner rendering.
+func (c AnnouncementConfig) ValidateRuntime() error {
+	return c.validate(true)
+}
+
+func (c AnnouncementConfig) validate(allowInvalidIDs bool) error {
 	seen := make(map[string]struct{}, len(c.Messages))
 	for i, message := range c.Messages {
-		id := strings.TrimSpace(message.ID)
-		if id != message.ID || !announcementIDPattern.MatchString(id) {
+		if !ValidAnnouncementID(message.ID) {
+			if allowInvalidIDs {
+				warningKey := fmt.Sprintf("%d:%s", i, message.ID)
+				if _, warned := invalidAnnouncementIDWarnings.LoadOrStore(warningKey, struct{}{}); !warned {
+					log.Printf("WARN: web.announcements.messages[%d].id is invalid and will not be shown", i+1)
+				}
+				continue
+			}
 			return fmt.Errorf("web.announcements.messages[%d].id has an invalid format", i)
 		}
-		if _, exists := seen[id]; exists {
-			return fmt.Errorf("web.announcements.messages contains duplicate id %q", id)
+		if _, exists := seen[message.ID]; exists {
+			return fmt.Errorf("web.announcements.messages contains duplicate id %q", message.ID)
 		}
-		seen[id] = struct{}{}
+		seen[message.ID] = struct{}{}
 		if message.Type != "warning" && message.Type != "info" && message.Type != "error" && message.Type != "success" {
 			return fmt.Errorf("web.announcements.messages[%d].type is invalid", i)
 		}
@@ -1792,9 +1810,6 @@ func (c AnnouncementConfig) Validate() error {
 		end, err := time.Parse(time.RFC3339, message.End)
 		if err != nil || !strings.HasSuffix(message.End, "Z") || !end.After(start) {
 			return fmt.Errorf("web.announcements.messages[%d].end must be ISO 8601 and after start", i)
-		}
-		if strings.TrimSpace(message.Title) == "" || len(message.Title) > 160 || strings.TrimSpace(message.Message) == "" || len(message.Message) > 2000 {
-			return fmt.Errorf("web.announcements.messages[%d] requires a title of at most 160 characters and a message of at most 2000 characters", i)
 		}
 	}
 	return nil
@@ -3958,7 +3973,7 @@ func (cfg *Config) Validate() error {
 	if err := ValidatePrivacySettings(cfg.Server.Privacy); err != nil {
 		return err
 	}
-	if err := cfg.Web.Announcements.Validate(); err != nil {
+	if err := cfg.Web.Announcements.ValidateRuntime(); err != nil {
 		return err
 	}
 	if cfg.Web.Reports.RateLimitPerMinute < 1 || cfg.Web.Reports.RateLimitPerMinute > 10000 || cfg.Web.Reports.RateLimitPerIPBurst < 1 || cfg.Web.Reports.RateLimitPerIPBurst > 10000 {

@@ -122,6 +122,47 @@ func TestComplianceReportOpenAPIContract(t *testing.T) {
 	}
 }
 
+func TestAnnouncementsOpenAPIContract(t *testing.T) {
+	spec := NewSourceHandlerWithServerURL("/api/v1").Spec()
+	path := spec.Paths["/server/{admin_path}/announcements"]
+	if path.Get == nil || path.Get.OperationID != "getAdminAnnouncements" || path.Patch == nil || path.Patch.OperationID != "updateAdminAnnouncements" {
+		t.Fatalf("announcement operations = %#v", path)
+	}
+	update := path.Patch
+	if update.RequestBody == nil || !update.RequestBody.Required {
+		t.Fatal("announcement update body is not required")
+	}
+	request := update.RequestBody.Content["application/json"].Schema
+	web := request.Properties["web"]
+	announcements := web.Properties["announcements"]
+	messages := announcements.Properties["messages"]
+	if messages.Items == nil {
+		t.Fatal("announcement message array has no item schema")
+	}
+	message := *messages.Items
+	id := message.Properties["id"]
+	if id.Pattern != `^[a-z0-9-]{1,64}$` || id.MinLength != 1 || id.MaxLength != 64 || !message.DisallowAdditionalProperties {
+		t.Fatalf("announcement ID/message schema = %#v / %#v", id, message)
+	}
+	if len(message.Required) != 4 || len(announcements.Required) != 2 || len(request.Required) != 1 {
+		t.Fatalf("announcement required fields = request:%v config:%v message:%v", request.Required, announcements.Required, message.Required)
+	}
+	if message.Properties["start"].Pattern != `Z$` || message.Properties["end"].Pattern != `Z$` {
+		t.Fatalf("announcement timestamps do not require UTC: %#v", message.Properties)
+	}
+	if _, exists := update.Responses["422"]; !exists {
+		t.Fatal("announcement update is missing its validation response")
+	}
+	getSchema := path.Get.Responses["200"].Content["application/json"].Schema
+	if _, exists := getSchema.Properties["web"]; !exists {
+		t.Fatalf("announcement GET response does not contain web configuration: %#v", getSchema)
+	}
+	getMessage := getSchema.Properties["web"].Properties["announcements"].Properties["messages"].Items
+	if getMessage == nil || len(getMessage.Required) != 7 {
+		t.Fatalf("announcement GET response message fields = %#v", getMessage)
+	}
+}
+
 func TestRouterSetupStatusDocumentsFiveStepResponse(t *testing.T) {
 	handler := NewSourceHandlerWithServerURL("/api/v1")
 	handler.AddRouterRoutes([]string{"GET /api/v1/server/administration/setup"}, "/api/v1", "administration")

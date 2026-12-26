@@ -1454,6 +1454,7 @@
   "errors.password_policy": "Password does not meet the current requirements.",
   "errors.password_status_unavailable": "Password status is unavailable.",
   "admin.announcements.title": "Announcements",
+  "admin.announcements.add": "Add announcement",
   "admin.announcements.description": "Schedule messages shown to every site visitor.",
   "admin.announcements.enabled": "Enable announcements",
   "admin.announcements.item": "Announcement",

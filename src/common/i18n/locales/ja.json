@@ -1454,6 +1454,7 @@
   "errors.password_policy": "パスワードが現在の要件を満たしていません。",
   "errors.password_status_unavailable": "パスワードの状態を確認できません。",
   "admin.announcements.title": "お知らせ",
+  "admin.announcements.add": "お知らせを追加",
   "admin.announcements.description": "サイトのすべての訪問者に表示するメッセージを予約します。",
   "admin.announcements.enabled": "お知らせを有効にする",
   "admin.announcements.item": "お知らせ",

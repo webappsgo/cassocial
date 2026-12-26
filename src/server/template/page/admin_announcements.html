@@ -10,19 +10,28 @@
 <form method="post" action="{{.AdminBase}}/announcements">
   <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
   <div class="form-group"><label><input class="check-box" type="checkbox" name="enabled"{{if .Announcements.Enabled}} checked{{end}}> {{t "admin.announcements.enabled"}}</label></div>
-  {{range $i, $item := .Announcements.Messages}}
-  <section class="section-card" aria-labelledby="announcement-heading-{{$i}}">
-    <h2 id="announcement-heading-{{$i}}">{{t "admin.announcements.item"}} {{$i}}</h2>
-    <div class="form-group"><label for="announcement-id-{{$i}}">{{t "admin.announcements.id"}}</label><input class="input" id="announcement-id-{{$i}}" name="messages[{{$i}}].id" value="{{$item.ID}}" maxlength="128"></div>
-    <div class="form-group"><label for="announcement-type-{{$i}}">{{t "admin.announcements.type"}}</label><select class="input" id="announcement-type-{{$i}}" name="messages[{{$i}}].type"><option value="info"{{if eq $item.Type "info"}} selected{{end}}>{{t "admin.announcements.type.info"}}</option><option value="warning"{{if eq $item.Type "warning"}} selected{{end}}>{{t "admin.announcements.type.warning"}}</option><option value="error"{{if eq $item.Type "error"}} selected{{end}}>{{t "admin.announcements.type.error"}}</option><option value="success"{{if eq $item.Type "success"}} selected{{end}}>{{t "admin.announcements.type.success"}}</option></select></div>
-    <div class="form-group"><label for="announcement-title-{{$i}}">{{t "admin.announcements.message_title"}}</label><input class="input" id="announcement-title-{{$i}}" name="messages[{{$i}}].title" value="{{$item.Title}}" maxlength="160"></div>
-    <div class="form-group"><label for="announcement-message-{{$i}}">{{t "admin.announcements.message"}}</label><textarea class="input" id="announcement-message-{{$i}}" name="messages[{{$i}}].message" rows="4" maxlength="2000">{{$item.Message}}</textarea></div>
-    <div class="form-group"><label for="announcement-start-{{$i}}">{{t "admin.announcements.start"}}</label><input class="input" type="datetime-local" id="announcement-start-{{$i}}" name="messages[{{$i}}].start" value="{{announcementTime $item.Start}}"></div>
-    <div class="form-group"><label for="announcement-end-{{$i}}">{{t "admin.announcements.end"}}</label><input class="input" type="datetime-local" id="announcement-end-{{$i}}" name="messages[{{$i}}].end" value="{{announcementTime $item.End}}"></div>
-    <div class="form-group"><label><input class="check-box" type="checkbox" name="messages[{{$i}}].dismissible"{{if $item.Dismissible}} checked{{end}}> {{t "admin.announcements.dismissible"}}</label></div>
-    {{if $item.ID}}<div class="form-group"><label><input class="check-box" type="checkbox" name="messages[{{$i}}].delete"> {{t "admin.announcements.delete"}}</label></div>{{end}}
-  </section>
-  {{end}}
+  <div class="table-wrapper">
+    <table class="data-table">
+      <caption>{{t "admin.announcements.title"}}</caption>
+      <thead><tr><th scope="col">{{t "admin.announcements.item"}}</th><th scope="col">{{t "admin.announcements.id"}}</th><th scope="col">{{t "admin.announcements.type"}}</th><th scope="col">{{t "admin.announcements.message_title"}}</th><th scope="col">{{t "admin.announcements.message"}}</th><th scope="col">{{t "admin.announcements.start"}}</th><th scope="col">{{t "admin.announcements.end"}}</th><th scope="col">{{t "admin.announcements.dismissible"}}</th><th scope="col">{{t "admin.announcements.delete"}}</th></tr></thead>
+      <tbody>
+        {{range $i, $item := .Announcements.Messages}}
+        <tr>
+          <th scope="row">{{t "admin.announcements.item"}} {{$i}}<input type="hidden" name="messages[{{$i}}].existing" value="true"></th>
+          <td><label for="announcement-id-{{$i}}">{{t "admin.announcements.id"}}</label><input class="input" id="announcement-id-{{$i}}" name="messages[{{$i}}].id" value="{{$item.ID}}" maxlength="64" pattern="[a-z0-9-]{1,64}"></td>
+          <td><label for="announcement-type-{{$i}}">{{t "admin.announcements.type"}}</label><select class="input" id="announcement-type-{{$i}}" name="messages[{{$i}}].type"><option value="info"{{if eq $item.Type "info"}} selected{{end}}>{{t "admin.announcements.type.info"}}</option><option value="warning"{{if eq $item.Type "warning"}} selected{{end}}>{{t "admin.announcements.type.warning"}}</option><option value="error"{{if eq $item.Type "error"}} selected{{end}}>{{t "admin.announcements.type.error"}}</option><option value="success"{{if eq $item.Type "success"}} selected{{end}}>{{t "admin.announcements.type.success"}}</option></select></td>
+          <td><label for="announcement-title-{{$i}}">{{t "admin.announcements.message_title"}}</label><input class="input" id="announcement-title-{{$i}}" name="messages[{{$i}}].title" value="{{$item.Title}}"></td>
+          <td><label for="announcement-message-{{$i}}">{{t "admin.announcements.message"}}</label><textarea class="input" id="announcement-message-{{$i}}" name="messages[{{$i}}].message" rows="4">{{$item.Message}}</textarea></td>
+          <td><label for="announcement-start-{{$i}}">{{t "admin.announcements.start"}}</label><input class="input" type="datetime-local" id="announcement-start-{{$i}}" name="messages[{{$i}}].start" value="{{announcementTime $item.Start}}"></td>
+          <td><label for="announcement-end-{{$i}}">{{t "admin.announcements.end"}}</label><input class="input" type="datetime-local" id="announcement-end-{{$i}}" name="messages[{{$i}}].end" value="{{announcementTime $item.End}}"></td>
+          <td><label><input class="check-box" type="checkbox" name="messages[{{$i}}].dismissible"{{if $item.Dismissible}} checked{{end}}> {{t "admin.announcements.dismissible"}}</label></td>
+          <td>{{if $item.ID}}<button class="btn btn-danger" type="submit" name="messages[{{$i}}].delete" value="on">{{t "admin.announcements.delete"}}</button>{{end}}</td>
+        </tr>
+        {{end}}
+      </tbody>
+    </table>
+  </div>
+  <button class="btn btn-secondary" type="submit" name="action" value="add">{{t "admin.announcements.add"}}</button>
   <button class="btn btn-primary" type="submit">{{t "admin.announcements.save"}}</button>
 </form>
 {{end}}

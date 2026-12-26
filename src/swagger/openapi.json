@@ -3170,11 +3170,11 @@
     },
     "/server/{admin_path}/announcements": {
       "get": {
-        "summary": "GET /server/{admin_path}/announcements",
-        "description": "API operation registered by the server router.",
-        "operationId": "getServerByAdminPathAnnouncements",
+        "summary": "Get site announcements",
+        "description": "Request and response fields follow the project API route contract in IDEA.md.",
+        "operationId": "getAdminAnnouncements",
         "tags": [
-          "server"
+          "server-admin"
         ],
         "parameters": [
           {
@@ -3188,10 +3188,90 @@
         ],
         "responses": {
           "200": {
-            "description": "Operation completed",
+            "description": "Current site announcement configuration",
             "content": {
               "application/json": {
                 "schema": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "web": {
+                      "additionalProperties": false,
+                      "properties": {
+                        "announcements": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "enabled": {
+                              "type": "boolean"
+                            },
+                            "messages": {
+                              "type": "array",
+                              "items": {
+                                "additionalProperties": false,
+                                "properties": {
+                                  "dismissible": {
+                                    "type": "boolean"
+                                  },
+                                  "end": {
+                                    "type": "string",
+                                    "format": "date-time",
+                                    "pattern": "Z$"
+                                  },
+                                  "id": {
+                                    "type": "string",
+                                    "pattern": "^[a-z0-9-]{1,64}$",
+                                    "minLength": 1,
+                                    "maxLength": 64
+                                  },
+                                  "message": {
+                                    "type": "string"
+                                  },
+                                  "start": {
+                                    "type": "string",
+                                    "format": "date-time",
+                                    "pattern": "Z$"
+                                  },
+                                  "title": {
+                                    "type": "string"
+                                  },
+                                  "type": {
+                                    "type": "string",
+                                    "enum": [
+                                      "warning",
+                                      "info",
+                                      "error",
+                                      "success"
+                                    ]
+                                  }
+                                },
+                                "required": [
+                                  "id",
+                                  "type",
+                                  "title",
+                                  "message",
+                                  "start",
+                                  "end",
+                                  "dismissible"
+                                ],
+                                "type": "object"
+                              }
+                            }
+                          },
+                          "required": [
+                            "enabled",
+                            "messages"
+                          ],
+                          "type": "object"
+                        }
+                      },
+                      "required": [
+                        "announcements"
+                      ],
+                      "type": "object"
+                    }
+                  },
+                  "required": [
+                    "web"
+                  ],
                   "type": "object"
                 }
               }
@@ -3207,8 +3287,21 @@
               }
             }
           },
+          "401": {
+            "description": "Bearer token required"
+          },
           "404": {
             "description": "Resource not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Request values failed validation",
             "content": {
               "application/json": {
                 "schema": {
@@ -3225,11 +3318,11 @@
         ]
       },
       "patch": {
-        "summary": "PATCH /server/{admin_path}/announcements",
-        "description": "API operation registered by the server router.",
-        "operationId": "patchServerByAdminPathAnnouncements",
+        "summary": "Replace site announcements",
+        "description": "Replaces web.announcements. Message IDs are unique lowercase letters, digits, or hyphens, 1 to 64 characters.",
+        "operationId": "updateAdminAnnouncements",
         "tags": [
-          "server"
+          "server-admin"
         ],
         "parameters": [
           {
@@ -3242,10 +3335,87 @@
           }
         ],
         "requestBody": {
-          "required": false,
+          "required": true,
           "content": {
             "application/json": {
               "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "web": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "announcements": {
+                        "additionalProperties": false,
+                        "properties": {
+                          "enabled": {
+                            "type": "boolean"
+                          },
+                          "messages": {
+                            "type": "array",
+                            "items": {
+                              "additionalProperties": false,
+                              "properties": {
+                                "dismissible": {
+                                  "type": "boolean"
+                                },
+                                "end": {
+                                  "type": "string",
+                                  "format": "date-time",
+                                  "pattern": "Z$"
+                                },
+                                "id": {
+                                  "type": "string",
+                                  "pattern": "^[a-z0-9-]{1,64}$",
+                                  "minLength": 1,
+                                  "maxLength": 64
+                                },
+                                "message": {
+                                  "type": "string"
+                                },
+                                "start": {
+                                  "type": "string",
+                                  "format": "date-time",
+                                  "pattern": "Z$"
+                                },
+                                "title": {
+                                  "type": "string"
+                                },
+                                "type": {
+                                  "type": "string",
+                                  "enum": [
+                                    "warning",
+                                    "info",
+                                    "error",
+                                    "success"
+                                  ]
+                                }
+                              },
+                              "required": [
+                                "id",
+                                "type",
+                                "start",
+                                "end"
+                              ],
+                              "type": "object"
+                            }
+                          }
+                        },
+                        "required": [
+                          "enabled",
+                          "messages"
+                        ],
+                        "type": "object"
+                      }
+                    },
+                    "required": [
+                      "announcements"
+                    ],
+                    "type": "object"
+                  }
+                },
+                "required": [
+                  "web"
+                ],
                 "type": "object"
               }
             }
@@ -3253,31 +3423,169 @@
         },
         "responses": {
           "200": {
-            "description": "Operation completed",
+            "description": "Stored site announcement configuration",
             "content": {
               "application/json": {
                 "schema": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "web": {
+                      "additionalProperties": false,
+                      "properties": {
+                        "announcements": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "enabled": {
+                              "type": "boolean"
+                            },
+                            "messages": {
+                              "type": "array",
+                              "items": {
+                                "additionalProperties": false,
+                                "properties": {
+                                  "dismissible": {
+                                    "type": "boolean"
+                                  },
+                                  "end": {
+                                    "type": "string",
+                                    "format": "date-time",
+                                    "pattern": "Z$"
+                                  },
+                                  "id": {
+                                    "type": "string",
+                                    "pattern": "^[a-z0-9-]{1,64}$",
+                                    "minLength": 1,
+                                    "maxLength": 64
+                                  },
+                                  "message": {
+                                    "type": "string"
+                                  },
+                                  "start": {
+                                    "type": "string",
+                                    "format": "date-time",
+                                    "pattern": "Z$"
+                                  },
+                                  "title": {
+                                    "type": "string"
+                                  },
+                                  "type": {
+                                    "type": "string",
+                                    "enum": [
+                                      "warning",
+                                      "info",
+                                      "error",
+                                      "success"
+                                    ]
+                                  }
+                                },
+                                "required": [
+                                  "id",
+                                  "type",
+                                  "title",
+                                  "message",
+                                  "start",
+                                  "end",
+                                  "dismissible"
+                                ],
+                                "type": "object"
+                              }
+                            }
+                          },
+                          "required": [
+                            "enabled",
+                            "messages"
+                          ],
+                          "type": "object"
+                        }
+                      },
+                      "required": [
+                        "announcements"
+                      ],
+                      "type": "object"
+                    }
+                  },
+                  "required": [
+                    "web"
+                  ],
                   "type": "object"
                 }
               }
             }
           },
-          "400": {
-            "description": "Invalid request",
+          "401": {
+            "description": "Server Admin authorization required",
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "object"
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    },
+                    "ok": {
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "error",
+                    "message"
+                  ]
                 }
               }
             }
           },
-          "404": {
-            "description": "Resource not found",
+          "422": {
+            "description": "Announcement fields failed validation",
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "object"
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    },
+                    "ok": {
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "error",
+                    "message"
+                  ]
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Announcement configuration could not be saved",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    },
+                    "ok": {
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "error",
+                    "message"
+                  ]
                 }
               }
             }

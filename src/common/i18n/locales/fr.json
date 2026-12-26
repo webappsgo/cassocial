@@ -1454,6 +1454,7 @@
   "errors.password_policy": "Le mot de passe ne respecte pas les exigences actuelles.",
   "errors.password_status_unavailable": "L’état du mot de passe est indisponible.",
   "admin.announcements.title": "Annonces",
+  "admin.announcements.add": "Ajouter une annonce",
   "admin.announcements.description": "Programmez les messages affichés à tous les visiteurs du site.",
   "admin.announcements.enabled": "Activer les annonces",
   "admin.announcements.item": "Annonce",

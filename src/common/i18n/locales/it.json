@@ -1454,6 +1454,7 @@
   "errors.password_policy": "La password non soddisfa i requisiti attuali.",
   "errors.password_status_unavailable": "Lo stato della password non è disponibile.",
   "admin.announcements.title": "Annunci",
+  "admin.announcements.add": "Aggiungi annuncio",
   "admin.announcements.description": "Programma i messaggi mostrati a tutti i visitatori del sito.",
   "admin.announcements.enabled": "Attiva gli annunci",
   "admin.announcements.item": "Annuncio",

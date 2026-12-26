@@ -30,6 +30,8 @@ var projectRoutes = []projectRoute{
 	{method: "GET", path: "/api/{api_version}/server/{admin_path}/compliance/breaches/{breach_id}/affected", summary: "Get aggregate breach impact", operationID: "getComplianceBreachAffectedSummary", tag: "server-admin", authenticated: true},
 	{method: "GET", path: "/api/{api_version}/server/{admin_path}/compliance/breaches/{breach_id}/timeline", summary: "Get a breach timeline", operationID: "getComplianceBreachTimeline", tag: "server-admin", authenticated: true},
 	{method: "GET", path: "/api/{api_version}/server/{admin_path}/compliance/breaches/{breach_id}/report", summary: "Download an authority report draft", operationID: "getComplianceBreachAuthorityReport", tag: "server-admin", authenticated: true, queryParameters: []string{"authority", "format"}},
+	{method: "GET", path: "/api/{api_version}/server/{admin_path}/announcements", summary: "Get site announcements", operationID: "getAdminAnnouncements", tag: "server-admin", authenticated: true},
+	{method: "PATCH", path: "/api/{api_version}/server/{admin_path}/announcements", summary: "Replace site announcements", operationID: "updateAdminAnnouncements", tag: "server-admin", authenticated: true},
 	{method: "PATCH", path: "/api/{api_version}/users", summary: "Update the authenticated user's settings", operationID: "updateCurrentUserSettings", tag: "users", authenticated: true},
 	{method: "POST", path: "/api/{api_version}/server/auth/password/forgot", summary: "Request a one-time password reset link", operationID: "requestPasswordReset", tag: "auth"},
 	{method: "POST", path: "/api/{api_version}/server/auth/username/forgot", summary: "Request a username reminder for a verified email address", operationID: "requestUsernameReminder", tag: "auth"},
@@ -233,6 +235,16 @@ func projectRouteOperation(route projectRoute) *Operation {
 			"404": {Description: "Breach not found", Content: map[string]MediaType{"application/json": {Schema: apiErrorEnvelopeSchema()}}},
 			"422": {Description: "Authority is not enabled or format is invalid", Content: map[string]MediaType{"application/json": {Schema: apiErrorEnvelopeSchema()}}},
 		}
+	case "getAdminAnnouncements":
+		operation.Responses["200"] = Response{Description: "Current site announcement configuration", Content: map[string]MediaType{"application/json": {Schema: announcementConfigEnvelopeSchema()}}}
+	case "updateAdminAnnouncements":
+		operation.Description = "Replaces web.announcements. Message IDs are unique lowercase letters, digits, or hyphens, 1 to 64 characters."
+		operation.Responses = map[string]Response{
+			"200": {Description: "Stored site announcement configuration", Content: map[string]MediaType{"application/json": {Schema: announcementConfigEnvelopeSchema()}}},
+			"401": {Description: "Server Admin authorization required", Content: map[string]MediaType{"application/json": {Schema: apiErrorEnvelopeSchema()}}},
+			"422": {Description: "Announcement fields failed validation", Content: map[string]MediaType{"application/json": {Schema: apiErrorEnvelopeSchema()}}},
+			"500": {Description: "Announcement configuration could not be saved", Content: map[string]MediaType{"application/json": {Schema: apiErrorEnvelopeSchema()}}},
+		}
 	}
 	if (route.method == "POST" || route.method == "PUT" || route.method == "PATCH") && !moderationBodylessOperation(route.operationID) && !strings.HasSuffix(route.operationID, "ComplianceBreach") && route.operationID != "updateComplianceStandard" && route.operationID != "createComplianceReport" {
 		operation.RequestBody = &RequestBody{
@@ -246,6 +258,9 @@ func projectRouteOperation(route projectRoute) *Operation {
 		operation.RequestBody = &RequestBody{Required: true, Content: map[string]MediaType{
 			"application/json": {Schema: userAccountSettingsRequestSchema()},
 		}}
+	}
+	if route.operationID == "updateAdminAnnouncements" {
+		operation.RequestBody = &RequestBody{Required: true, Content: map[string]MediaType{"application/json": {Schema: projectRequestSchema(route.operationID)}}}
 	}
 	if route.method == "DELETE" && route.operationID != "deleteModerationUser" {
 		delete(operation.Responses, "200")
@@ -480,6 +495,8 @@ func projectRequestSchema(operationID string) Schema {
 				}},
 			}},
 		}, Required: []string{"settings"}}
+	case "updateAdminAnnouncements":
+		return announcementConfigRequestSchema()
 	case "patchServerNodeIdentitySettings":
 		return Schema{Type: "object", Properties: map[string]Schema{
 			"id":           {Type: "string", Pattern: `^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$`},
@@ -606,6 +623,33 @@ func apiErrorEnvelopeSchema() Schema {
 	return Schema{Type: "object", Properties: map[string]Schema{
 		"ok": {Type: "boolean"}, "error": {Type: "string"}, "message": {Type: "string"},
 	}, Required: []string{"ok", "error", "message"}}
+}
+
+func announcementConfigRequestSchema() Schema {
+	return announcementConfigSchema([]string{"id", "type", "start", "end"})
+}
+
+func announcementConfigEnvelopeSchema() Schema {
+	return announcementConfigSchema([]string{"id", "type", "title", "message", "start", "end", "dismissible"})
+}
+
+func announcementConfigSchema(requiredMessageFields []string) Schema {
+	message := Schema{Type: "object", Properties: map[string]Schema{
+		"id":          {Type: "string", Pattern: `^[a-z0-9-]{1,64}$`, MinLength: 1, MaxLength: 64},
+		"type":        {Type: "string", Enum: []string{"warning", "info", "error", "success"}},
+		"title":       {Type: "string"},
+		"message":     {Type: "string"},
+		"start":       {Type: "string", Format: "date-time", Pattern: `Z$`},
+		"end":         {Type: "string", Format: "date-time", Pattern: `Z$`},
+		"dismissible": {Type: "boolean"},
+	}, Required: requiredMessageFields, DisallowAdditionalProperties: true}
+	announcements := Schema{Type: "object", Properties: map[string]Schema{
+		"enabled":  {Type: "boolean"},
+		"messages": {Type: "array", Items: ptrSchema(message)},
+	}, Required: []string{"enabled", "messages"}, DisallowAdditionalProperties: true}
+	return Schema{Type: "object", Properties: map[string]Schema{
+		"web": {Type: "object", Properties: map[string]Schema{"announcements": announcements}, Required: []string{"announcements"}, DisallowAdditionalProperties: true},
+	}, Required: []string{"web"}, DisallowAdditionalProperties: true}
 }
 
 func projectPathParameters(path, operationID string) []Parameter {

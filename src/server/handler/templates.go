@@ -941,6 +941,9 @@ func newBaseData(rt *Router, r *http.Request) BaseTemplateData {
 	if rt.cfg.Web.Announcements.Enabled {
 		now := time.Now().UTC()
 		for _, item := range rt.cfg.Web.Announcements.Messages {
+			if !config.ValidAnnouncementID(item.ID) {
+				continue
+			}
 			start, startErr := time.Parse(time.RFC3339, item.Start)
 			end, endErr := time.Parse(time.RFC3339, item.End)
 			if startErr == nil && endErr == nil && !now.Before(start) && now.Before(end) && !dismissed[item.ID] {

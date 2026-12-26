@@ -1454,6 +1454,7 @@
   "errors.password_policy": "كلمة المرور لا تستوفي المتطلبات الحالية.",
   "errors.password_status_unavailable": "حالة كلمة المرور غير متاحة.",
   "admin.announcements.title": "الإعلانات",
+  "admin.announcements.add": "إضافة إعلان",
   "admin.announcements.description": "جدولة الرسائل التي تظهر لجميع زوار الموقع.",
   "admin.announcements.enabled": "تفعيل الإعلانات",
   "admin.announcements.item": "الإعلان",

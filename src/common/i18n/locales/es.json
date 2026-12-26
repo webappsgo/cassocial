@@ -1454,6 +1454,7 @@
   "errors.password_policy": "La contraseña no cumple los requisitos actuales.",
   "errors.password_status_unavailable": "El estado de la contraseña no está disponible.",
   "admin.announcements.title": "Anuncios",
+  "admin.announcements.add": "Añadir anuncio",
   "admin.announcements.description": "Programa mensajes que se muestran a todos los visitantes.",
   "admin.announcements.enabled": "Activar anuncios",
   "admin.announcements.item": "Anuncio",
