@@ -84,6 +84,7 @@ func (t *Tasks) RegisterAllTasks(scheduler TaskRegistrar) error {
 		{"token_cleanup", "@every 15m", "local", t.CleanupTokens, false, true},
 		{"privacy_request_cleanup", "45 3 * * *", "global", t.CleanupPrivacyRequests, false, true},
 		{"privacy_request_worker", "@every 1m", "global", t.ProcessPrivacyRequests, false, true},
+		{"compliance_report_worker", "@every 1m", "global", t.additionalHandlers["compliance_report_worker"], false, t.additionalHandlers["compliance_report_worker"] != nil},
 		{"notification_queue", "@every 1m", "global", t.additionalHandlers["notification_queue"], false, true},
 		{"public_ip_refresh", "@every 12h", "global", t.additionalHandlers["public_ip_refresh"], true, true},
 		{"custom_domain_ssl_renewal", "0 4 * * *", "global", t.additionalHandlers["custom_domain_ssl_renewal"], true, t.additionalHandlers["custom_domain_ssl_renewal"] != nil},
@@ -386,6 +387,9 @@ func (t *Tasks) CleanupPrivacyRequests() error {
 // CleanupSecurityReports removes disclosed or rejected reports after the
 // configured retention period; open reports are never purged.
 func (t *Tasks) CleanupSecurityReports() error {
+	if _, err := t.db.DeleteExpiredComplianceReports(context.Background(), time.Now().UTC()); err != nil {
+		return fmt.Errorf("failed to cleanup expired compliance reports: %w", err)
+	}
 	if err := t.db.CleanupPremigrationSnapshots(time.Now().UTC()); err != nil {
 		return fmt.Errorf("failed to cleanup pre-migration snapshots: %w", err)
 	}

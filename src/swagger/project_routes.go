@@ -14,6 +14,11 @@ type projectRoute struct {
 }
 
 var projectRoutes = []projectRoute{
+	{method: "GET", path: "/api/{api_version}/server/{admin_path}/compliance", summary: "Get compliance status", operationID: "getComplianceStatus", tag: "server-admin", authenticated: true},
+	{method: "GET", path: "/api/{api_version}/server/{admin_path}/compliance/standards", summary: "Get compliance standards", operationID: "getComplianceStandards", tag: "server-admin", authenticated: true},
+	{method: "PATCH", path: "/api/{api_version}/server/{admin_path}/compliance/standards", summary: "Update a compliance standard", operationID: "updateComplianceStandard", tag: "server-admin", authenticated: true},
+	{method: "POST", path: "/api/{api_version}/server/{admin_path}/compliance/report", summary: "Generate a compliance report", operationID: "createComplianceReport", tag: "server-admin", authenticated: true},
+	{method: "GET", path: "/api/{api_version}/server/{admin_path}/compliance/report/{report_id}", summary: "Get a compliance report", operationID: "getComplianceReport", tag: "server-admin", authenticated: true},
 	{method: "GET", path: "/api/{api_version}/server/{admin_path}/compliance/breaches", summary: "List compliance breaches", operationID: "listComplianceBreaches", tag: "server-admin", authenticated: true, queryParameters: []string{"status", "limit", "offset"}},
 	{method: "POST", path: "/api/{api_version}/server/{admin_path}/compliance/breaches", summary: "Report a compliance breach", operationID: "createComplianceBreach", tag: "server-admin", authenticated: true},
 	{method: "GET", path: "/api/{api_version}/server/{admin_path}/compliance/breaches/{breach_id}", summary: "Get a compliance breach", operationID: "getComplianceBreach", tag: "server-admin", authenticated: true},
@@ -166,6 +171,35 @@ func projectRouteOperation(route projectRoute) *Operation {
 		}
 	}
 	switch route.operationID {
+	case "getComplianceStatus":
+		operation.Responses["200"] = Response{Description: "Current compliance scores and findings", Content: map[string]MediaType{"application/json": {Schema: complianceSnapshotEnvelopeSchema()}}}
+	case "getComplianceStandards":
+		operation.Responses["200"] = Response{Description: "Every supported compliance standard and its enabled state", Content: map[string]MediaType{"application/json": {Schema: complianceStandardsEnvelopeSchema()}}}
+	case "updateComplianceStandard":
+		operation.RequestBody = &RequestBody{Required: true, Content: map[string]MediaType{"application/json": {Schema: complianceStandardUpdateSchema()}}}
+		operation.Responses = map[string]Response{
+			"200": {Description: "Current standard states", Content: map[string]MediaType{"application/json": {Schema: complianceStandardsEnvelopeSchema()}}},
+			"401": {Description: "Server Admin authorization required", Content: map[string]MediaType{"application/json": {Schema: apiErrorEnvelopeSchema()}}},
+			"422": {Description: "Unknown standard or malformed request", Content: map[string]MediaType{"application/json": {Schema: apiErrorEnvelopeSchema()}}},
+			"500": {Description: "Standard could not be saved", Content: map[string]MediaType{"application/json": {Schema: apiErrorEnvelopeSchema()}}},
+		}
+	case "createComplianceReport":
+		operation.RequestBody = &RequestBody{Content: map[string]MediaType{"application/json": {Schema: complianceReportCreateSchema()}}}
+		operation.Responses = map[string]Response{
+			"202": {Description: "Compliance report queued", Content: map[string]MediaType{"application/json": {Schema: complianceReportQueuedEnvelopeSchema()}}},
+			"401": {Description: "Server Admin authorization required", Content: map[string]MediaType{"application/json": {Schema: apiErrorEnvelopeSchema()}}},
+			"409": {Description: "A compliance report is already being generated", Content: map[string]MediaType{"application/json": {Schema: apiErrorEnvelopeSchema()}}},
+			"422": {Description: "Unknown standard or malformed request", Content: map[string]MediaType{"application/json": {Schema: apiErrorEnvelopeSchema()}}},
+			"500": {Description: "Compliance report could not be queued", Content: map[string]MediaType{"application/json": {Schema: apiErrorEnvelopeSchema()}}},
+		}
+	case "getComplianceReport":
+		operation.Responses = map[string]Response{
+			"200": {Description: "Immutable compliance snapshot", Content: map[string]MediaType{"application/json": {Schema: complianceSnapshotEnvelopeSchema()}}},
+			"202": {Description: "Report queued or running", Content: map[string]MediaType{"application/json": {Schema: complianceReportQueuedEnvelopeSchema()}}},
+			"401": {Description: "Server Admin authorization required", Content: map[string]MediaType{"application/json": {Schema: apiErrorEnvelopeSchema()}}},
+			"404": {Description: "Report not found or expired", Content: map[string]MediaType{"application/json": {Schema: apiErrorEnvelopeSchema()}}},
+			"500": {Description: "Report generation failed", Content: map[string]MediaType{"application/json": {Schema: apiErrorEnvelopeSchema()}}},
+		}
 	case "listComplianceBreaches":
 		operation.Responses["200"] = Response{Description: "Compliance breach records", Content: map[string]MediaType{"application/json": {Schema: Schema{Type: "object", Properties: map[string]Schema{"data": {Type: "array", Items: ptrSchema(complianceBreachSchema())}}, Required: []string{"data"}}}}}
 	case "createComplianceBreach":
@@ -200,7 +234,7 @@ func projectRouteOperation(route projectRoute) *Operation {
 			"422": {Description: "Authority is not enabled or format is invalid", Content: map[string]MediaType{"application/json": {Schema: apiErrorEnvelopeSchema()}}},
 		}
 	}
-	if (route.method == "POST" || route.method == "PUT" || route.method == "PATCH") && !moderationBodylessOperation(route.operationID) && !strings.HasSuffix(route.operationID, "ComplianceBreach") {
+	if (route.method == "POST" || route.method == "PUT" || route.method == "PATCH") && !moderationBodylessOperation(route.operationID) && !strings.HasSuffix(route.operationID, "ComplianceBreach") && route.operationID != "updateComplianceStandard" && route.operationID != "createComplianceReport" {
 		operation.RequestBody = &RequestBody{
 			Required: route.method == "POST",
 			Content: map[string]MediaType{

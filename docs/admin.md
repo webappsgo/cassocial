@@ -95,6 +95,8 @@ The current browser administration interface includes these pages:
 | `/server/{admin_path}/domains` | Review custom domains, verification and certificate state; suspend or restore a domain, force certificate renewal, or delete it after typed-name confirmation |
 | `/server/{admin_path}/tracking` | Configure consent-gated analytics providers and test configured endpoints |
 | `/server/{admin_path}/privacy` | Configure consent text, data handling disclosures, cookie categories, retention, and third-party services; preview both sold and not-sold variants |
+| `/server/{admin_path}/compliance` | Review enabled standards, assessed scores and issues, active data requests, breach history, scheduled compliance/certificate tasks, and generate or download immutable reports |
+| `/server/{admin_path}/compliance/breaches` | Record, investigate, notify, and resolve data breaches |
 | `/server/{admin_path}/announcements` | Schedule site-wide messages, edit active windows, and allow visitor dismissal |
 | `/server/{admin_path}/footer` | Edit the localized custom footer HTML, preview raw and sanitized markup, and reset to the built-in footer |
 | `/server/{admin_path}/backup` | Configure daily full and differential backups, optional hourly differentials, encryption, retention, and restore limits; create and test backups, review the inventory, and download archives |

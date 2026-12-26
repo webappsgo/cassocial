@@ -310,6 +310,15 @@ CREATE TABLE IF NOT EXISTS compliance_reports (
     error TEXT
 )
 `},
+	{name: "compliance report queue lock", sql: `
+CREATE TABLE IF NOT EXISTS compliance_report_lock (
+    id INTEGER PRIMARY KEY CHECK (id = 1),
+    revision BIGINT NOT NULL DEFAULT 0
+)
+`},
+	{name: "compliance report queue lock row", sql: `
+INSERT OR IGNORE INTO compliance_report_lock (id, revision) VALUES (1, 0)
+`},
 	{name: "security PGP key metadata", sql: `
 CREATE TABLE IF NOT EXISTS security_pgp_key_metadata (
     id INTEGER PRIMARY KEY CHECK (id = 1),
@@ -561,7 +570,7 @@ CREATE TABLE IF NOT EXISTS audit_log (
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 )
 `},
-{name: "audit subject references", sql: `ALTER TABLE audit_log ADD COLUMN subject_ref TEXT`},
+	{name: "audit subject references", sql: `ALTER TABLE audit_log ADD COLUMN subject_ref TEXT`},
 	{name: "application secrets", sql: `
 CREATE TABLE IF NOT EXISTS app_secrets (
     name VARCHAR(255) PRIMARY KEY,

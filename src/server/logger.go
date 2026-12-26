@@ -457,7 +457,7 @@ func (l *Logger) archiveAuditRequestIDs(path string) error {
 	scanner.Buffer(make([]byte, 4096), 1<<20)
 	for scanner.Scan() {
 		var entry LogEntry
-		if json.Unmarshal(scanner.Bytes(), &entry) != nil || entry.Level != "audit" || entry.Message != "compliance.data_deletion_completed on user_data_request" {
+		if json.Unmarshal(scanner.Bytes(), &entry) != nil || entry.Level != "audit" {
 			continue
 		}
 		requestID, _ := entry.Extra["request_id"].(string)

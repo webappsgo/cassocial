@@ -88,6 +88,40 @@ func TestAddRouterRoutesBuildsOpenAPIFromRegisteredVersionedRoutes(t *testing.T)
 	}
 }
 
+func TestComplianceReportOpenAPIContract(t *testing.T) {
+	spec := NewSourceHandlerWithServerURL("/api/v1").Spec()
+	standards := spec.Paths["/server/{admin_path}/compliance/standards"]
+	if standards.Get == nil || standards.Get.OperationID != "getComplianceStandards" || standards.Patch == nil || standards.Patch.OperationID != "updateComplianceStandard" {
+		t.Fatalf("compliance standards operations = %#v", standards)
+	}
+	if standards.Patch.RequestBody == nil || !standards.Patch.RequestBody.Required {
+		t.Fatal("compliance standard update body is not required")
+	}
+	update := standards.Patch.RequestBody.Content["application/json"].Schema
+	if len(update.Required) != 2 || update.Properties["enabled"].Type != "boolean" || len(update.Properties["standard"].Enum) != 11 || !update.DisallowAdditionalProperties {
+		t.Fatalf("compliance standard update schema = %#v", update)
+	}
+	report := spec.Paths["/server/{admin_path}/compliance/report"]
+	if report.Post == nil || report.Post.OperationID != "createComplianceReport" || report.Post.RequestBody == nil || report.Post.RequestBody.Required {
+		t.Fatalf("compliance report create operation = %#v", report.Post)
+	}
+	if _, ok := report.Post.Responses["202"]; !ok {
+		t.Fatalf("compliance report create responses = %#v", report.Post.Responses)
+	}
+	if _, ok := report.Post.Responses["409"]; !ok {
+		t.Fatalf("compliance report create responses = %#v", report.Post.Responses)
+	}
+	status := spec.Paths["/server/{admin_path}/compliance/report/{report_id}"].Get
+	if status == nil || status.OperationID != "getComplianceReport" {
+		t.Fatalf("compliance report status operation = %#v", status)
+	}
+	for _, code := range []string{"200", "202", "404", "500"} {
+		if _, ok := status.Responses[code]; !ok {
+			t.Errorf("compliance report status is missing %s response", code)
+		}
+	}
+}
+
 func TestRouterSetupStatusDocumentsFiveStepResponse(t *testing.T) {
 	handler := NewSourceHandlerWithServerURL("/api/v1")
 	handler.AddRouterRoutes([]string{"GET /api/v1/server/administration/setup"}, "/api/v1", "administration")

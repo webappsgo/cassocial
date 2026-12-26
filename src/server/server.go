@@ -47,13 +47,14 @@ type RestoreRequest struct {
 
 // Server represents the HTTP server
 type Server struct {
-	config               *config.Config
-	handlerCloser        interface{ Close() error }
-	handlerWorkerStopper interface{ StopWorkers() error }
-	runtimeLimits        atomic.Pointer[config.LimitConfig]
-	runtimeLimitApplier  interface{ SetRuntimeLimits(config.LimitConfig) }
-	runtimeTorApplier    interface{ SetRuntimeTorConfig(config.TorConfig) }
-	runtimeURLApplier    interface {
+	config                 *config.Config
+	handlerCloser          interface{ Close() error }
+	handlerWorkerStopper   interface{ StopWorkers() error }
+	complianceReportWorker interface{ ProcessComplianceReports() error }
+	runtimeLimits          atomic.Pointer[config.LimitConfig]
+	runtimeLimitApplier    interface{ SetRuntimeLimits(config.LimitConfig) }
+	runtimeTorApplier      interface{ SetRuntimeTorConfig(config.TorConfig) }
+	runtimeURLApplier      interface {
 		SetRuntimeURLConfig(string, config.URLDetectionConfig)
 	}
 	runtimeConfigManager     *runtimeLimitConfigManager
@@ -167,6 +168,9 @@ func New(cfg *config.Config, db *store.DB, h http.Handler, version string) (*Ser
 	}
 	if workerStopper, ok := h.(interface{ StopWorkers() error }); ok {
 		s.handlerWorkerStopper = workerStopper
+	}
+	if reportWorker, ok := h.(interface{ ProcessComplianceReports() error }); ok {
+		s.complianceReportWorker = reportWorker
 	}
 	if torAware, ok := h.(interface{ SetRuntimeTorConfig(config.TorConfig) }); ok {
 		s.runtimeTorApplier = torAware
@@ -565,6 +569,9 @@ func (s *Server) StartWithListenersAndSignals(listener, httpsListener net.Listen
 		return fmt.Errorf("configure scheduler persistence: %w", err)
 	}
 	tasks := scheduler.NewTasks(s.config, s.db)
+	if s.complianceReportWorker != nil {
+		tasks.SetTaskHandler("compliance_report_worker", s.complianceReportWorker.ProcessComplianceReports)
+	}
 	mailURL, _ := config.BuildStartupURL(s.config, "")
 	breachMailer := NewMailerFromConfig(s.config, s.config.Cassocial.SiteName, strings.TrimRight(mailURL, "/"))
 	tasks.SetTaskHandler("notification_queue", func() error {

@@ -3806,6 +3806,213 @@
         ]
       }
     },
+    "/server/{admin_path}/compliance": {
+      "get": {
+        "summary": "Get compliance status",
+        "description": "Request and response fields follow the project API route contract in IDEA.md.",
+        "operationId": "getComplianceStatus",
+        "tags": [
+          "server-admin"
+        ],
+        "parameters": [
+          {
+            "name": "admin_path",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Current compliance scores and findings",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "findings": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "control_id": {
+                                "type": "string"
+                              },
+                              "evidence": {
+                                "type": "string"
+                              },
+                              "evidence_source": {
+                                "type": "string"
+                              },
+                              "remediation": {
+                                "type": "string"
+                              },
+                              "requirement": {
+                                "type": "string"
+                              },
+                              "severity": {
+                                "type": "string",
+                                "enum": [
+                                  "medium",
+                                  "high"
+                                ]
+                              },
+                              "standard": {
+                                "type": "string",
+                                "enum": [
+                                  "gdpr",
+                                  "hipaa",
+                                  "soc2",
+                                  "pci_dss",
+                                  "ccpa",
+                                  "iso27001",
+                                  "fedramp",
+                                  "lgpd",
+                                  "pipeda",
+                                  "appi",
+                                  "pdpa"
+                                ]
+                              },
+                              "status": {
+                                "type": "string",
+                                "enum": [
+                                  "partial",
+                                  "fail"
+                                ]
+                              }
+                            },
+                            "required": [
+                              "control_id",
+                              "standard",
+                              "requirement",
+                              "status",
+                              "severity",
+                              "evidence_source",
+                              "evidence",
+                              "remediation"
+                            ]
+                          }
+                        },
+                        "generated_at": {
+                          "type": "string",
+                          "format": "date-time"
+                        },
+                        "id": {
+                          "type": "string"
+                        },
+                        "scores": {
+                          "type": "object",
+                          "additionalProperties": {
+                            "type": "object",
+                            "properties": {
+                              "fail": {
+                                "type": "integer"
+                              },
+                              "not_assessed": {
+                                "type": "integer"
+                              },
+                              "partial": {
+                                "type": "integer"
+                              },
+                              "pass": {
+                                "type": "integer"
+                              },
+                              "score": {
+                                "type": "integer",
+                                "nullable": true
+                              }
+                            },
+                            "required": [
+                              "score",
+                              "pass",
+                              "partial",
+                              "fail",
+                              "not_assessed"
+                            ]
+                          }
+                        },
+                        "standards": {
+                          "type": "array",
+                          "items": {
+                            "type": "string",
+                            "enum": [
+                              "gdpr",
+                              "hipaa",
+                              "soc2",
+                              "pci_dss",
+                              "ccpa",
+                              "iso27001",
+                              "fedramp",
+                              "lgpd",
+                              "pipeda",
+                              "appi",
+                              "pdpa"
+                            ]
+                          }
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "generated_at",
+                        "standards",
+                        "scores",
+                        "findings"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Bearer token required"
+          },
+          "404": {
+            "description": "Resource not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Request values failed validation",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
+      }
+    },
     "/server/{admin_path}/compliance/breaches": {
       "get": {
         "summary": "List compliance breaches",
@@ -5662,6 +5869,785 @@
               "application/json": {
                 "schema": {
                   "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
+      }
+    },
+    "/server/{admin_path}/compliance/report": {
+      "post": {
+        "summary": "Generate a compliance report",
+        "description": "Request and response fields follow the project API route contract in IDEA.md.",
+        "operationId": "createComplianceReport",
+        "tags": [
+          "server-admin"
+        ],
+        "parameters": [
+          {
+            "name": "admin_path",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "standard": {
+                    "type": "string",
+                    "enum": [
+                      "gdpr",
+                      "hipaa",
+                      "soc2",
+                      "pci_dss",
+                      "ccpa",
+                      "iso27001",
+                      "fedramp",
+                      "lgpd",
+                      "pipeda",
+                      "appi",
+                      "pdpa"
+                    ]
+                  }
+                },
+                "type": "object"
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "Compliance report queued",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "report_id": {
+                          "type": "string"
+                        },
+                        "state": {
+                          "type": "string",
+                          "enum": [
+                            "queued",
+                            "running"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "report_id"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Server Admin authorization required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    },
+                    "ok": {
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "error",
+                    "message"
+                  ]
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "A compliance report is already being generated",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    },
+                    "ok": {
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "error",
+                    "message"
+                  ]
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Unknown standard or malformed request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    },
+                    "ok": {
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "error",
+                    "message"
+                  ]
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Compliance report could not be queued",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    },
+                    "ok": {
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "error",
+                    "message"
+                  ]
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
+      }
+    },
+    "/server/{admin_path}/compliance/report/{report_id}": {
+      "get": {
+        "summary": "Get a compliance report",
+        "description": "Request and response fields follow the project API route contract in IDEA.md.",
+        "operationId": "getComplianceReport",
+        "tags": [
+          "server-admin"
+        ],
+        "parameters": [
+          {
+            "name": "admin_path",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "report_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Immutable compliance snapshot",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "findings": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "control_id": {
+                                "type": "string"
+                              },
+                              "evidence": {
+                                "type": "string"
+                              },
+                              "evidence_source": {
+                                "type": "string"
+                              },
+                              "remediation": {
+                                "type": "string"
+                              },
+                              "requirement": {
+                                "type": "string"
+                              },
+                              "severity": {
+                                "type": "string",
+                                "enum": [
+                                  "medium",
+                                  "high"
+                                ]
+                              },
+                              "standard": {
+                                "type": "string",
+                                "enum": [
+                                  "gdpr",
+                                  "hipaa",
+                                  "soc2",
+                                  "pci_dss",
+                                  "ccpa",
+                                  "iso27001",
+                                  "fedramp",
+                                  "lgpd",
+                                  "pipeda",
+                                  "appi",
+                                  "pdpa"
+                                ]
+                              },
+                              "status": {
+                                "type": "string",
+                                "enum": [
+                                  "partial",
+                                  "fail"
+                                ]
+                              }
+                            },
+                            "required": [
+                              "control_id",
+                              "standard",
+                              "requirement",
+                              "status",
+                              "severity",
+                              "evidence_source",
+                              "evidence",
+                              "remediation"
+                            ]
+                          }
+                        },
+                        "generated_at": {
+                          "type": "string",
+                          "format": "date-time"
+                        },
+                        "id": {
+                          "type": "string"
+                        },
+                        "scores": {
+                          "type": "object",
+                          "additionalProperties": {
+                            "type": "object",
+                            "properties": {
+                              "fail": {
+                                "type": "integer"
+                              },
+                              "not_assessed": {
+                                "type": "integer"
+                              },
+                              "partial": {
+                                "type": "integer"
+                              },
+                              "pass": {
+                                "type": "integer"
+                              },
+                              "score": {
+                                "type": "integer",
+                                "nullable": true
+                              }
+                            },
+                            "required": [
+                              "score",
+                              "pass",
+                              "partial",
+                              "fail",
+                              "not_assessed"
+                            ]
+                          }
+                        },
+                        "standards": {
+                          "type": "array",
+                          "items": {
+                            "type": "string",
+                            "enum": [
+                              "gdpr",
+                              "hipaa",
+                              "soc2",
+                              "pci_dss",
+                              "ccpa",
+                              "iso27001",
+                              "fedramp",
+                              "lgpd",
+                              "pipeda",
+                              "appi",
+                              "pdpa"
+                            ]
+                          }
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "generated_at",
+                        "standards",
+                        "scores",
+                        "findings"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "202": {
+            "description": "Report queued or running",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "report_id": {
+                          "type": "string"
+                        },
+                        "state": {
+                          "type": "string",
+                          "enum": [
+                            "queued",
+                            "running"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "report_id"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Server Admin authorization required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    },
+                    "ok": {
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "error",
+                    "message"
+                  ]
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Report not found or expired",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    },
+                    "ok": {
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "error",
+                    "message"
+                  ]
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Report generation failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    },
+                    "ok": {
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "error",
+                    "message"
+                  ]
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
+      }
+    },
+    "/server/{admin_path}/compliance/standards": {
+      "get": {
+        "summary": "Get compliance standards",
+        "description": "Request and response fields follow the project API route contract in IDEA.md.",
+        "operationId": "getComplianceStandards",
+        "tags": [
+          "server-admin"
+        ],
+        "parameters": [
+          {
+            "name": "admin_path",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Every supported compliance standard and its enabled state",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "array",
+                      "items": {
+                        "additionalProperties": false,
+                        "properties": {
+                          "enabled": {
+                            "type": "boolean"
+                          },
+                          "standard": {
+                            "type": "string",
+                            "enum": [
+                              "gdpr",
+                              "hipaa",
+                              "soc2",
+                              "pci_dss",
+                              "ccpa",
+                              "iso27001",
+                              "fedramp",
+                              "lgpd",
+                              "pipeda",
+                              "appi",
+                              "pdpa"
+                            ]
+                          }
+                        },
+                        "required": [
+                          "standard",
+                          "enabled"
+                        ],
+                        "type": "object"
+                      }
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Bearer token required"
+          },
+          "404": {
+            "description": "Resource not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Request values failed validation",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
+      },
+      "patch": {
+        "summary": "Update a compliance standard",
+        "description": "Request and response fields follow the project API route contract in IDEA.md.",
+        "operationId": "updateComplianceStandard",
+        "tags": [
+          "server-admin"
+        ],
+        "parameters": [
+          {
+            "name": "admin_path",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "enabled": {
+                    "type": "boolean"
+                  },
+                  "standard": {
+                    "type": "string",
+                    "enum": [
+                      "gdpr",
+                      "hipaa",
+                      "soc2",
+                      "pci_dss",
+                      "ccpa",
+                      "iso27001",
+                      "fedramp",
+                      "lgpd",
+                      "pipeda",
+                      "appi",
+                      "pdpa"
+                    ]
+                  }
+                },
+                "required": [
+                  "standard",
+                  "enabled"
+                ],
+                "type": "object"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Current standard states",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "array",
+                      "items": {
+                        "additionalProperties": false,
+                        "properties": {
+                          "enabled": {
+                            "type": "boolean"
+                          },
+                          "standard": {
+                            "type": "string",
+                            "enum": [
+                              "gdpr",
+                              "hipaa",
+                              "soc2",
+                              "pci_dss",
+                              "ccpa",
+                              "iso27001",
+                              "fedramp",
+                              "lgpd",
+                              "pipeda",
+                              "appi",
+                              "pdpa"
+                            ]
+                          }
+                        },
+                        "required": [
+                          "standard",
+                          "enabled"
+                        ],
+                        "type": "object"
+                      }
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Server Admin authorization required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    },
+                    "ok": {
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "error",
+                    "message"
+                  ]
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Unknown standard or malformed request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    },
+                    "ok": {
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "error",
+                    "message"
+                  ]
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Standard could not be saved",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    },
+                    "ok": {
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "error",
+                    "message"
+                  ]
                 }
               }
             }

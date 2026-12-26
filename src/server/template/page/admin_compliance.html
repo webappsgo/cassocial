@@ -1,0 +1,60 @@
+{{template "admin" .}}
+
+{{define "content"}}
+<header class="page-header"><h1 class="page-title">{{t "admin.compliance.title"}}</h1></header>
+{{if .FlashError}}<p class="alert alert-error" role="alert">{{.FlashError}}</p>{{end}}
+{{if .FlashSuccess}}<p class="alert alert-success" role="status">{{.FlashSuccess}}</p>{{end}}
+
+<section class="section-card" aria-labelledby="compliance-standards-heading">
+  <h2 id="compliance-standards-heading">{{t "admin.compliance.enabled_standards"}}</h2>
+  <ul class="list-reset">
+    {{range .Standards}}
+    <li class="cluster"><span>{{t (printf "admin.compliance.standard_%s" .ID)}}</span>
+      <form method="post" action="{{$.AdminBase}}/compliance/standards">
+        <input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
+        <input type="hidden" name="standard" value="{{.ID}}">
+        <input type="hidden" name="enabled" value="{{if .Enabled}}false{{else}}true{{end}}">
+        <button class="btn btn-secondary" type="submit">{{if .Enabled}}{{t "admin.compliance.disable"}}{{else}}{{t "admin.compliance.enable"}}{{end}}</button>
+      </form>
+    </li>
+    {{end}}
+  </ul>
+</section>
+
+<section class="section-card" aria-labelledby="compliance-scores-heading">
+  <h2 id="compliance-scores-heading">{{t "admin.compliance.scores"}}</h2>
+  <dl class="detail-list">{{range .Standards}}<dt>{{t (printf "admin.compliance.standard_%s" .ID)}}</dt><dd>{{if not .Enabled}}{{t "admin.compliance.disabled"}}{{else}}{{.Score}}{{end}}</dd>{{end}}</dl>
+</section>
+
+<section class="section-card" aria-labelledby="compliance-issues-heading">
+  <h2 id="compliance-issues-heading">{{t "admin.compliance.issues"}}</h2>
+  {{if .Findings}}<ul>{{range .Findings}}<li><strong>{{.Severity}}</strong> — {{.ID}}: {{.Requirement}} ({{.Status}}). {{.Remediation}}</li>{{end}}</ul>{{else}}<p>{{t "admin.compliance.no_issues"}}</p>{{end}}
+</section>
+
+<section class="section-card" aria-labelledby="compliance-requests-heading">
+  <h2 id="compliance-requests-heading">{{t "admin.compliance.data_requests"}}</h2>
+  <p>{{.ActiveRequests}}</p>
+</section>
+
+<section class="section-card" aria-labelledby="compliance-breaches-heading">
+  <h2 id="compliance-breaches-heading">{{t "admin.compliance.breach_log"}}</h2>
+  <p><a href="{{.AdminBase}}/compliance/breaches">{{t "admin.compliance.manage_breaches"}}</a></p>
+  {{if .Breaches}}<ul>{{range .Breaches}}<li><a href="{{$.AdminBase}}/compliance/breaches/{{.ID}}">{{.Summary}}</a> — {{.Status}}</li>{{end}}</ul>{{else}}<p>{{t "admin.compliance.no_breaches"}}</p>{{end}}
+</section>
+
+<section class="section-card" aria-labelledby="compliance-reports-heading">
+  <h2 id="compliance-reports-heading">{{t "admin.compliance.reports"}}</h2>
+  <form method="post" action="{{.AdminBase}}/compliance/report">
+    <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+    <label for="compliance-report-standard">{{t "admin.compliance.report_standard"}}</label>
+    <select id="compliance-report-standard" name="standard"><option value="">{{t "admin.compliance.all_enabled"}}</option>{{range .Standards}}<option value="{{.ID}}">{{t (printf "admin.compliance.standard_%s" .ID)}}</option>{{end}}</select>
+    <button class="btn btn-primary" type="submit">{{t "admin.compliance.generate_report"}}</button>
+  </form>
+  {{if .Reports}}<ul>{{range .Reports}}<li>{{.ID}} — {{.State}}{{if eq .State "ready"}} — <a href="{{$.AdminBase}}/compliance/report/{{.ID}}">{{t "admin.compliance.download_report"}}</a>{{end}}</li>{{end}}</ul>{{else}}<p>{{t "admin.compliance.no_reports"}}</p>{{end}}
+</section>
+
+<section class="section-card" aria-labelledby="compliance-upcoming-heading">
+  <h2 id="compliance-upcoming-heading">{{t "admin.compliance.upcoming"}}</h2>
+  {{if .Upcoming}}<ul>{{range .Upcoming}}<li>{{t (printf "admin.compliance.task_%s" .Name)}} — {{formatDateTime .NextRun $.AdminDateFormat $.AdminTimeFormat}}</li>{{end}}</ul>{{else}}<p>{{t "admin.compliance.no_upcoming"}}</p>{{end}}
+</section>
+{{end}}

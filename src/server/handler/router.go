@@ -1806,6 +1806,7 @@ func (rt *Router) SetupRoutes() http.Handler {
 		rt.h("PUT "+prefix+"/notifications/preferences",
 			rt.middleware.RequireAdmin(http.HandlerFunc(rt.adminHandlers.UpdateNotificationPreferences)))
 	}
+	rt.registerComplianceReportAPIRoutes(adminAPI + "/compliance/report")
 	rt.registerBreachAPIRoutes(adminAPI + "/compliance/breaches")
 
 	// ── Link click redirect ────────────────────────────────────────────────────
@@ -2092,6 +2093,10 @@ func (rt *Router) SetupRoutes() http.Handler {
 	rt.h("GET "+adminWeb+"/security/reports", rt.middleware.RequireAdminSession(http.HandlerFunc(rt.serveAdminSecurityReports)))
 	rt.h("GET "+adminWeb+"/security/reports/{tracking_id}", rt.middleware.RequireAdminSession(http.HandlerFunc(rt.serveAdminSecurityReport)))
 	rt.h("POST "+adminWeb+"/security/reports/{tracking_id}", rt.middleware.RequireAdminSession(http.HandlerFunc(rt.updateAdminSecurityReport)))
+	rt.h("GET "+adminWeb+"/compliance", rt.middleware.RequireAdminSession(http.HandlerFunc(rt.serveAdminComplianceDashboard)))
+	rt.h("POST "+adminWeb+"/compliance/standards", rt.middleware.RequireAdminSession(http.HandlerFunc(rt.updateAdminComplianceStandardForm)))
+	rt.h("POST "+adminWeb+"/compliance/report", rt.middleware.RequireAdminSession(http.HandlerFunc(rt.createAdminComplianceReportForm)))
+	rt.h("GET "+adminWeb+"/compliance/report/{report_id}", rt.middleware.RequireAdminSession(http.HandlerFunc(rt.downloadAdminComplianceReport)))
 	rt.h("GET "+adminWeb+"/compliance/breaches/{breach_id}/report", rt.middleware.RequireAdminSession(http.HandlerFunc(rt.breachAuthorityReportAPI)))
 	rt.h("GET "+adminWeb+"/compliance/breaches", rt.middleware.RequireAdminSession(http.HandlerFunc(rt.serveAdminBreaches)))
 	rt.h("POST "+adminWeb+"/compliance/breaches", rt.middleware.RequireAdminSession(http.HandlerFunc(rt.createAdminBreachForm)))

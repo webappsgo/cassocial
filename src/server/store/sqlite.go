@@ -708,7 +708,7 @@ var serverTables = map[string]bool{
 	"health_request_hours": true, "admin_sessions": true, "app_secrets": true,
 	"captcha_challenges": true, "security_reports": true, "security_thanks": true,
 	"delivery_views": true, "security_allowlist": true, "security_pgp_key_metadata": true,
-	"compliance_breaches": true, "compliance_breach_events": true, "compliance_reports": true,
+	"compliance_breaches": true, "compliance_breach_events": true, "compliance_reports": true, "compliance_report_lock": true,
 	"agents": true, "agent_metrics": true, "agent_instructions": true,
 	"ip_allowlist": true, "blocked_patterns": true, "reported_content": true,
 	"app_secret_revocations": true,
