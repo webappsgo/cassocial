@@ -233,6 +233,7 @@ cookie does not authorize API requests.
 | `GET` | `/api/{api_version}/users` | Regular User | Read the caller's account summary |
 | `GET`, `POST` | `/api/{api_version}/users/domains` | Regular User | List owned custom domains or add one and receive its random TXT ownership token plus routing instructions |
 | `GET`, `DELETE` | `/api/{api_version}/users/domains/{domain}` | Regular User | Read or remove an owned custom domain |
+| `POST` | `/api/{api_version}/users/domains/{domain}/target` | Regular User | Set the domain target to the owner's main namespace (`{"target":null}`) or one of their public profiles (`{"target":{"type":"profile","id":"…"}}`) |
 | `POST` | `/api/{api_version}/users/domains/{domain}/verify` | Regular User | Check the `_verify.{domain}` TXT record and activate the verified domain |
 | `GET` | `/api/{api_version}/users/domains/{domain}/dns` | Regular User | Read ownership and routing DNS instructions |
 | `GET`, `POST` | `/api/{api_version}/users/domains/{domain}/ssl` | Regular User | Read SSL status or configure and issue a certificate with HTTP-01, TLS-ALPN-01, or DNS-01 |
@@ -241,8 +242,7 @@ cookie does not authorize API requests.
 | `GET` | `/api/{api_version}/users/profiles/new` | Regular User | Describe the profile creation form, POST action, and field constraints |
 | `GET`, `PATCH`, `DELETE` | `/api/{api_version}/users/profiles/{profile_id}` | Regular User | Read or update an owned profile; DELETE returns `204` |
 | `POST` | `/api/{api_version}/users/profiles/{id}/duplicate` | Regular User | Duplicate an owned profile |
-| `GET` | `/api/{api_version}/users/profiles/{id}/qr` | Regular User | Generate a QR image for an owned profile; uses its verified custom domain or the validated request origin, returns `503` when neither resolves, and accepts the documented `format` and `size` options |
-| `POST` | `/api/{api_version}/users/profiles/{id}/verify-domain` | Regular User | Verify ownership of a custom domain for an owned profile |
+| `GET` | `/api/{api_version}/users/profiles/{id}/qr` | Regular User | Generate a QR image for an owned profile; uses the earliest verified active web domain targeting that profile or the validated request origin, returns `503` when neither resolves, and accepts the documented `format` and `size` options |
 | `GET`, `POST` | `/api/{api_version}/users/profiles/{profile_id}/links` | Regular User | List or add links to an owned profile |
 | `POST` | `/api/{api_version}/users/profiles/{profile_id}/links/order` | Regular User | Reorder links for an owned profile |
 | `POST` | `/api/{api_version}/users/profiles/import` | Regular User | Start an import for the caller |
@@ -257,6 +257,15 @@ cookie does not authorize API requests.
 Profile create and update requests use `visibility` with the value `public` or
 `private`. Existing clients may continue sending the boolean `is_public` alias;
 when both fields are supplied, they must agree.
+
+Each owned custom domain serves the account's public profile by default. Send
+`POST /api/{api_version}/users/domains/{domain}/target` with
+`{"target":{"type":"profile","id":"<profile-id>"}}` to serve one of
+the owner's public profiles at `/`, or `{"target":null}` to return to the
+account profile. The profile ID is the opaque string ID returned by the profile
+API. A target owned by another account or a private profile returns `404`.
+Changes apply immediately and are recorded in the domain audit history. If the
+selected profile is deleted, its domains return to the account profile.
 | `PATCH` | `/api/{api_version}/users` | Regular User | Update the same five account fields as `PATCH /users/settings`; returns the full account settings object, rejects unknown fields with `400`, and rejects `email` with `422` |
 | `GET`, `PATCH` | `/api/{api_version}/users/settings` | Regular User | Read or update the flat account fields (`display_name`, `bio`, `location`, `website`, `timezone`) |
 | `GET`, `PATCH` | `/api/{api_version}/users/settings/privacy` | Regular User | Read or update profile visibility and privacy preferences, including nullable `use_tor_network` when the server allows overrides |
@@ -295,7 +304,7 @@ when both fields are supplied, they must agree.
 | `GET` | `/api/{api_version}/users/{username}.txt` | Optional | Read the same public account profile as plain text |
 | `GET` | `/api/{api_version}/profiles/{slug}` | Optional | Read public display fields (`slug`, `display_name`, `bio`, `avatar_url`, `header_image_url`, and `show_usernames`); private profiles return 404 to other users |
 | `GET` | `/api/{api_version}/profiles/{slug}/links` | Optional | Read active public card fields (`title`, `username`, `url`, icon/colors, and display order); owner IDs, service IDs, and analytics counters are omitted |
-| `GET` | `/api/{api_version}/profiles/{slug}/qr` | Optional | Generate a profile QR image; uses its verified custom domain or the validated request origin, returns `503` when neither resolves, and accepts `format=png` (default) or `format=svg`, and `size=128`, `256` (default), `512`, or `1024` |
+| `GET` | `/api/{api_version}/profiles/{slug}/qr` | Optional | Generate a profile QR image; uses the earliest verified active web domain targeting that profile or the validated request origin, returns `503` when neither resolves, and accepts `format=png` (default) or `format=svg`, and `size=128`, `256` (default), `512`, or `1024` |
 | `GET` | `/api/{api_version}/services` | None | List the service catalog |
 | `GET` | `/api/{api_version}/services/search` | None | Search the service catalog |
 | `GET` | `/api/{api_version}/services/categories` | None | List service categories |
