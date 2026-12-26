@@ -36,7 +36,7 @@ maintainer_email:    casjay@yahoo.com
 - Per-profile analytics: view count, click count, geographic breakdown (GeoIP), device type
 - Import/export of profile link data (JSON)
 - First-run setup wizard that creates the initial admin account and persists settings to the database
-- Admin panel: user management (create, list, suspend, delete), system settings, backup, aggregate stats, cache clearing under `cache`, and service catalog administration under `services`
+- Admin panel: user management (create, list, suspend, delete), system settings, backup, aggregate stats, cache clearing under `cache`, service catalog administration under `services`, and scheduled site-wide announcements visitors can dismiss
 - Compliance breach management: incident reports, append-only timelines, forward-only lifecycle, aggregate-only impact summaries, user notices, admin alerts, and downloadable authority report drafts
 - Compliance standards assessment: deterministic per-standard scores and findings with immutable downloadable reports
 - Browser-session anomaly detection: invalidate sessions used from a different network address, record a high-severity breach, and notify the account and Server Admins

@@ -29,6 +29,7 @@ Cassocial is a self-hosted link aggregator and social profile platform. It lets 
 - Separate Regular User and Server Admin accounts
 - Optional custom profile domains
 - Server-rendered pages with progressive enhancement
+- Scheduled site-wide announcements with accessible visitor dismissal
 - REST API with OpenAPI/Swagger and an anonymous, read-only GraphQL API with GraphiQL
 - Authenticated MCP endpoint with token-scoped API tools for compatible clients
 - Companion `cassocial-cli` client
