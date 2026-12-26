@@ -5,6 +5,7 @@ import (
 	"io"
 	"net/http"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 )
@@ -49,7 +50,7 @@ func TestRemoteSourceURLsDoNotReturnGoneStatuses(t *testing.T) {
 	for _, candidate := range sources {
 		candidate := candidate
 		t.Run(candidate.id, func(t *testing.T) {
-			status, err := checkRemoteSourceURL(client, candidate.url)
+			status, err := checkRemoteSourceURLWithRetry(client, candidate.url)
 			if err != nil {
 				failures = append(failures, remoteSourceProbeFailure{id: candidate.id, url: candidate.url, err: err})
 				return
@@ -69,6 +70,21 @@ func TestRemoteSourceURLsDoNotReturnGoneStatuses(t *testing.T) {
 	}
 }
 
+func checkRemoteSourceURLWithRetry(client *http.Client, rawURL string) (int, error) {
+	var status int
+	var err error
+	for attempt := 0; attempt < 3; attempt++ {
+		status, err = checkRemoteSourceURL(client, rawURL)
+		if err == nil {
+			return status, nil
+		}
+		if attempt < 2 {
+			time.Sleep(250 * time.Millisecond)
+		}
+	}
+	return status, err
+}
+
 func classifyRemoteSourceProbeResults(verified int, failures []remoteSourceProbeFailure) (bool, []remoteSourceProbeFailure) {
 	if verified == 0 {
 		return true, nil
@@ -85,6 +101,27 @@ func TestRemoteSourceProbeFailsUnverifiedSourcesAfterConnectivity(t *testing.T) 
 	skip, failures = classifyRemoteSourceProbeResults(0, want)
 	if !skip || failures != nil {
 		t.Fatalf("probe result without connectivity = skip %t, failures %#v; want a network-unavailable skip", skip, failures)
+	}
+}
+
+type remoteSourceProbeRoundTripper func(*http.Request) (*http.Response, error)
+
+func (roundTrip remoteSourceProbeRoundTripper) RoundTrip(request *http.Request) (*http.Response, error) {
+	return roundTrip(request)
+}
+
+func TestRemoteSourceProbeRetriesTransientTransportErrors(t *testing.T) {
+	attempts := 0
+	client := &http.Client{Transport: remoteSourceProbeRoundTripper(func(request *http.Request) (*http.Response, error) {
+		attempts++
+		if attempts == 1 {
+			return nil, context.DeadlineExceeded
+		}
+		return &http.Response{StatusCode: http.StatusOK, Header: make(http.Header), Body: io.NopCloser(strings.NewReader("")), Request: request}, nil
+	})}
+	status, err := checkRemoteSourceURLWithRetry(client, "https://source.example/data")
+	if err != nil || status != http.StatusOK || attempts != 2 {
+		t.Fatalf("probe returned status %d, error %v after %d attempts; want HTTP 200 after one retry", status, err, attempts)
 	}
 }
 
