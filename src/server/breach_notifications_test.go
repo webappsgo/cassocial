@@ -1,12 +1,24 @@
 package server
 
 import (
+	"bufio"
+	"context"
+	"fmt"
+	"io"
+	"mime"
+	"mime/multipart"
+	"mime/quotedprintable"
+	"net"
+	"net/mail"
 	"strings"
 	"testing"
 	"time"
 
 	commonI18n "github.com/webappsgo/cassocial/src/common/i18n"
+	"github.com/webappsgo/cassocial/src/config"
+	"github.com/webappsgo/cassocial/src/server/model"
 	"github.com/webappsgo/cassocial/src/server/store"
+	"github.com/webappsgo/cassocial/src/service"
 )
 
 func TestBreachNotificationContentUsesTranslatedActionsAndLateDeadline(t *testing.T) {
@@ -71,4 +83,151 @@ func TestBreachNotificationContentFormatsEverySupportedLocale(t *testing.T) {
 			t.Errorf("locale %s has a malformed email template: title=%q body=%q", language, title, body)
 		}
 	}
+}
+
+func TestDeliverQueuedBreachNotificationsOverSMTP(t *testing.T) {
+	auth := newTestAuth(t)
+	user := registerTestUser(t, auth, "breach-smtp-user", "breach-smtp@example.invalid", "StrongPass123!")
+	if _, err := auth.db.ExecR(`UPDATE users SET email_verified = ? WHERE id = ?`, true, user.ID); err != nil {
+		t.Fatalf("verify test user's email: %v", err)
+	}
+	listener, messages := startBreachTestSMTP(t)
+	address, ok := listener.Addr().(*net.TCPAddr)
+	if !ok {
+		t.Fatalf("SMTP listener address type = %T, want *net.TCPAddr", listener.Addr())
+	}
+	now := time.Now().UTC()
+	breach, err := auth.db.CreateBreach(context.Background(), store.CreateBreachInput{
+		Severity: store.SeverityHigh, Type: "data_exposure", Summary: "Unexpected account access",
+		Description: "A test incident requiring a user notice.", OccurredAt: now, DiscoveredAt: now,
+		DetectedBy: "integration test", DetectionMethod: "manual", AffectedData: []string{"email"},
+		AffectedCount: 1, NotifyDeadline: now.Add(24 * time.Hour),
+	})
+	if err != nil {
+		t.Fatalf("create breach: %v", err)
+	}
+	if queued, err := auth.db.SnapshotBreachNotifications(context.Background(), breach.ID, now); err != nil || queued != 1 {
+		t.Fatalf("snapshot breach notification recipients = %d, err=%v; want one queued notice", queued, err)
+	}
+	cfg := &config.Config{
+		Cassocial: config.CassocialConfig{SiteName: "Cassocial"},
+		Server: config.ServerConfig{
+			I18N:          config.I18NConfig{DefaultLanguage: "en"},
+			Notifications: config.NotificationsConfig{Email: config.EmailNotificationsConfig{Events: map[string]bool{"breach_notification": true}}},
+			Contact:       config.ContactConfig{Security: config.ContactRoleConfig{Email: "security@example.invalid"}},
+		},
+	}
+	app := &Server{config: cfg, db: auth.db}
+	mailer, err := service.NewMailer(&model.SMTPConfig{
+		FQDN: "cassocial.invalid", Host: "127.0.0.1", Port: address.Port, Security: "none",
+		FromAddress: "notices@cassocial.invalid", Enabled: true,
+	}, cfg.Cassocial.SiteName, "https://cassocial.invalid")
+	if err != nil || !mailer.IsEnabled() {
+		t.Fatalf("create enabled test mailer: enabled=%t err=%v", mailer != nil && mailer.IsEnabled(), err)
+	}
+	if err := app.deliverQueuedBreachNotifications(context.Background(), mailer, "https://cassocial.invalid"); err != nil {
+		t.Fatalf("deliver queued breach notification: %v", err)
+	}
+	select {
+	case message := <-messages:
+		if !strings.Contains(message, "To: breach-smtp@example.invalid") {
+			t.Fatalf("delivered SMTP message is missing the recipient: %s", message)
+		}
+		body, err := decodeBreachSMTPMessage(message)
+		if err != nil {
+			t.Fatalf("decode delivered SMTP message: %v", err)
+		}
+		if !strings.Contains(body, breach.ID) || !strings.Contains(body, "https://cassocial.invalid/users/security/2fa") {
+			t.Fatalf("delivered SMTP message is missing recipient or breach content: %s", message)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("SMTP server did not receive the breach notification")
+	}
+	summary, err := auth.db.GetBreachAffectedSummary(breach.ID)
+	if err != nil || summary.Notifications.Sent != 1 || summary.Notifications.Queued != 0 || summary.Notifications.Failed != 0 {
+		t.Fatalf("persisted breach notification result = %#v, err=%v", summary, err)
+	}
+}
+
+func decodeBreachSMTPMessage(raw string) (string, error) {
+	message, err := mail.ReadMessage(strings.NewReader(raw))
+	if err != nil {
+		return "", err
+	}
+	mediaType, params, err := mime.ParseMediaType(message.Header.Get("Content-Type"))
+	if err != nil {
+		return "", err
+	}
+	if !strings.HasPrefix(mediaType, "multipart/") {
+		body, err := io.ReadAll(quotedprintable.NewReader(message.Body))
+		return string(body), err
+	}
+	reader := multipart.NewReader(message.Body, params["boundary"])
+	var body strings.Builder
+	for {
+		part, err := reader.NextPart()
+		if err == io.EOF {
+			return body.String(), nil
+		}
+		if err != nil {
+			return "", err
+		}
+		decoded, err := io.ReadAll(quotedprintable.NewReader(part))
+		_ = part.Close()
+		if err != nil {
+			return "", err
+		}
+		body.Write(decoded)
+	}
+}
+
+func startBreachTestSMTP(t *testing.T) (net.Listener, <-chan string) {
+	t.Helper()
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("listen for test SMTP: %v", err)
+	}
+	t.Cleanup(func() { _ = listener.Close() })
+	messages := make(chan string, 1)
+	go func() {
+		connection, err := listener.Accept()
+		if err != nil {
+			return
+		}
+		defer func() { _ = connection.Close() }()
+		_, _ = fmt.Fprint(connection, "220 cassocial test SMTP\r\n")
+		reader := bufio.NewScanner(connection)
+		var message strings.Builder
+		readingData := false
+		for reader.Scan() {
+			line := reader.Text()
+			if readingData {
+				if line == "." {
+					readingData = false
+					messages <- message.String()
+					message.Reset()
+					_, _ = fmt.Fprint(connection, "250 message accepted\r\n")
+					continue
+				}
+				message.WriteString(line + "\r\n")
+				continue
+			}
+			command := strings.ToUpper(strings.SplitN(line, " ", 2)[0])
+			switch command {
+			case "EHLO":
+				_, _ = fmt.Fprint(connection, "250-cassocial test SMTP\r\n250 8BITMIME\r\n")
+			case "HELO", "MAIL", "RCPT", "RSET", "NOOP":
+				_, _ = fmt.Fprint(connection, "250 command accepted\r\n")
+			case "DATA":
+				readingData = true
+				_, _ = fmt.Fprint(connection, "354 send message data\r\n")
+			case "QUIT":
+				_, _ = fmt.Fprint(connection, "221 goodbye\r\n")
+				return
+			default:
+				_, _ = fmt.Fprint(connection, "500 unsupported command\r\n")
+			}
+		}
+	}()
+	return listener, messages
 }
