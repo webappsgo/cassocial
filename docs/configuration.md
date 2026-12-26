@@ -442,6 +442,9 @@ web:
 Announcements may be stored in `server.yml` or an operator drop-in. Each message has a
 stable `id`, a `type` (`warning`, `info`, `error`, or `success`), a `title`, a
 `message`, ISO 8601 `start` and `end` timestamps, and a `dismissible` flag.
+IDs must be unique and contain 1 to 64 lowercase letters, digits, or hyphens.
+Invalid IDs in hand-edited configuration are skipped with one warning that names
+the message position. No message-count or title/message length limit is imposed.
 Visitors see active messages in configuration order; dismissals are stored in
 the `dismissed_announcements` cookie until its expiry. Changing an ID shows
 that announcement again.
