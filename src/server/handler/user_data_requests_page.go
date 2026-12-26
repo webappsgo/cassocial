@@ -90,6 +90,9 @@ func (rt *Router) handleUserDataRequestPage(w http.ResponseWriter, r *http.Reque
 		rt.renderHTTPError(w, r, http.StatusInternalServerError)
 		return
 	}
+	if kind == store.UserDataRequestExport && !creation.Reused {
+		rt.detectMassUserDataExport(r, creation.Request)
+	}
 	rt.logUserDataRequest(creation.Request, kind, "web")
 	if kind != store.UserDataRequestDeletion || creation.Capability == "" {
 		http.Redirect(w, r, "/users/data/export?requested=1", http.StatusSeeOther)

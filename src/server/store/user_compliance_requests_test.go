@@ -284,6 +284,29 @@ func TestUserDataDeletionCallbackRollbackMarksFailure(t *testing.T) {
 	}
 }
 
+func TestCountUserDataExportsSinceUsesAccountAndTimeWindow(t *testing.T) {
+	db := newTestDB(t)
+	now := time.Date(2026, 12, 4, 12, 0, 0, 0, time.UTC)
+	userID := insertComplianceTestUser(t, db, "export-count-user")
+	otherID := insertComplianceTestUser(t, db, "export-count-other")
+	for i, row := range []struct {
+		userID string
+		at     time.Time
+	}{
+		{userID, now.Add(-time.Hour + time.Second)},
+		{userID, now.Add(-time.Hour - time.Second)},
+		{otherID, now},
+	} {
+		if _, err := db.ExecR(`INSERT INTO privacy_requests (id, user_id, subject_ref, kind, status, active_key, run_after, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`, fmt.Sprintf("export-count-%d", i), row.userID, "subject", storedPrivacyKind(UserDataRequestExport), UserDataRequestCompleted, fmt.Sprintf("active-%d", i), row.at.Unix(), row.at.Unix(), row.at.Unix()); err != nil {
+			t.Fatalf("insert export row %d: %v", i, err)
+		}
+	}
+	count, err := db.CountUserDataExportsSince(userID, now.Add(-time.Hour))
+	if err != nil || count != 1 {
+		t.Fatalf("recent export count = %d, err=%v; want 1", count, err)
+	}
+}
+
 func insertComplianceTestUser(t *testing.T, db *DB, userID string) string {
 	t.Helper()
 	return createAccountIDTestUser(t, db, userID, userID, userID+"@example.invalid", "hash")

@@ -3,6 +3,7 @@ package handler
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -58,6 +59,36 @@ func TestCreateUserDataRequestRequiresAndConsumesBoundProof(t *testing.T) {
 	rt.getUserDataRequestAPI(getResponse, get)
 	if getResponse.Code != http.StatusNotFound {
 		t.Fatalf("foreign request status=%d body=%s, want 404", getResponse.Code, getResponse.Body.String())
+	}
+}
+
+func TestEleventhUserExportRequestCreatesMassExportBreach(t *testing.T) {
+	rt := newTestRouter(t)
+	userID := createTestUser(t, rt.db, "mass-export-user", "mass-export@example.invalid")
+	now := time.Now().UTC()
+	for i := 0; i < 10; i++ {
+		id := fmt.Sprintf("mass-export-seed-%02d", i)
+		if _, err := rt.db.ExecR(`INSERT INTO privacy_requests (id, user_id, subject_ref, kind, status, active_key, run_after, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`, id, userID, "mass-export-subject", store.UserDataRequestExport, store.UserDataRequestCompleted, "mass-export-active-"+id, now.Add(-time.Minute).Unix(), now.Add(-time.Minute).Unix(), now.Add(-time.Minute).Unix()); err != nil {
+			t.Fatalf("seed export request %d: %v", i, err)
+		}
+	}
+	_, _ = saveUserDataRequestProof(t, rt.db, userID)
+	response := httptest.NewRecorder()
+	rt.createUserDataExportAPI(response, userDataRequestRequest(userID, http.MethodPost, "/api/v1/users/data/export", `{}`))
+	if response.Code != http.StatusAccepted {
+		t.Fatalf("eleventh export status=%d body=%s", response.Code, response.Body.String())
+	}
+	breaches, err := rt.db.ListBreaches(store.BreachListFilter{Limit: 10})
+	if err != nil || len(breaches) != 1 {
+		t.Fatalf("mass-export breaches=%+v err=%v", breaches, err)
+	}
+	if breaches[0].Severity != store.SeverityHigh || breaches[0].Type != "Mass Data Export" {
+		t.Fatalf("mass-export breach=%+v", breaches[0])
+	}
+	rt.detectMassUserDataExport(userDataRequestRequest(userID, http.MethodPost, "/users/data/export", ""), store.UserDataRequest{UserID: userID, CreatedAt: now})
+	breaches, err = rt.db.ListBreaches(store.BreachListFilter{Limit: 10})
+	if err != nil || len(breaches) != 1 {
+		t.Fatalf("repeated detector pass created duplicate breaches: breaches=%+v err=%v", breaches, err)
 	}
 }
 

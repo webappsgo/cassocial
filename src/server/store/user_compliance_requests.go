@@ -693,6 +693,25 @@ func (db *DB) ListUserDataRequests(userID string) ([]UserDataRequest, error) {
 	return requests, nil
 }
 
+// CountUserDataExportsSince returns the durable export-request count for one
+// account in the supplied UTC time window.
+func (db *DB) CountUserDataExportsSince(userID string, since time.Time) (int, error) {
+	if userID == "" || since.IsZero() {
+		return 0, ErrInvalidUserDataRequest
+	}
+	accountID, err := db.AccountIDArg("user", userID)
+	if err != nil {
+		return 0, err
+	}
+	table := complianceUserTable(db, "privacy_requests")
+	var count int
+	err = db.queryComplianceUserRow(fmt.Sprintf(`SELECT COUNT(*) FROM %s WHERE user_id = ? AND kind = ? AND created_at >= ?`, table), accountID, storedPrivacyKind(UserDataRequestExport), since.UTC().Unix()).Scan(&count)
+	if err != nil {
+		return 0, fmt.Errorf("count user data exports: %w", err)
+	}
+	return count, nil
+}
+
 // UserOwnsOrganization checks optional organization ownership without assuming that the feature is enabled.
 func (db *DB) UserOwnsOrganization(userID string) (bool, error) {
 	if userID == "" {

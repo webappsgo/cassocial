@@ -77,6 +77,9 @@ func (rt *Router) createUserDataRequestAPI(w http.ResponseWriter, r *http.Reques
 		respondError(w, http.StatusInternalServerError, "unable to create data request")
 		return
 	}
+	if kind == store.UserDataRequestExport && !creation.Reused {
+		rt.detectMassUserDataExport(r, creation.Request)
+	}
 	if rt.logger != nil {
 		event := "compliance.export_requested"
 		if kind == store.UserDataRequestDeletion {
