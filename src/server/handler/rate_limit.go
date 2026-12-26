@@ -81,17 +81,34 @@ func (rt *Router) allowRequestWithConfig(limits config.RateLimitConfig, method, 
 }
 
 func (rt *Router) allowRequestWithConfigUntil(limits config.RateLimitConfig, method, path, rateIdentity, clientIP, ownerIdentity string) (bool, time.Time) {
-	if limits.GlobalBurst > 0 {
-		allowed, resetAt := rt.allowRate("global", rateIdentity, limits.GlobalBurst, time.Minute)
+	allowed, resetAt, _ := rt.allowRequestWithConfigSource(limits, method, path, rateIdentity, clientIP, ownerIdentity)
+	return allowed, resetAt
+}
+
+type rateLimitBucket struct {
+	group    string
+	identity string
+	limit    int
+	window   time.Duration
+}
+
+func (rt *Router) allowRequestWithConfigSource(limits config.RateLimitConfig, method, path, rateIdentity, clientIP, ownerIdentity string) (bool, time.Time, *rateLimitBucket) {
+	for _, bucket := range requestRateLimitBuckets(limits, method, path, rateIdentity, clientIP, ownerIdentity) {
+		allowed, resetAt := rt.allowRate(bucket.group, bucket.identity, bucket.limit, bucket.window)
 		if !allowed {
-			return false, resetAt
+			return false, resetAt, &bucket
 		}
 	}
+	return true, time.Time{}, nil
+}
+
+func requestRateLimitBuckets(limits config.RateLimitConfig, method, path, rateIdentity, clientIP, ownerIdentity string) []rateLimitBucket {
+	buckets := make([]rateLimitBucket, 0, 3)
+	if limits.GlobalBurst > 0 {
+		buckets = append(buckets, rateLimitBucket{group: "global", identity: rateIdentity, limit: limits.GlobalBurst, window: time.Minute})
+	}
 	if isStrictRateLimitRequest(method, path) {
-		allowed, resetAt := rt.allowRate("strict", ownerIdentity, limits.Strict.Requests, time.Duration(limits.Strict.Window)*time.Second)
-		if !allowed {
-			return false, resetAt
-		}
+		buckets = append(buckets, rateLimitBucket{group: "strict", identity: ownerIdentity, limit: limits.Strict.Requests, window: time.Duration(limits.Strict.Window) * time.Second})
 	}
 	rule := limits.Read
 	group := "read"
@@ -109,22 +126,42 @@ func (rt *Router) allowRequestWithConfigUntil(limits config.RateLimitConfig, met
 	}
 	if authRule := authRateLimitRule(path, limits.Auth); authRule != nil {
 		rule = *authRule
-		group := "auth:" + path
-		allowed, resetAt := rt.allowRate(group, rateIdentity, rule.Requests, time.Duration(rule.Window)*time.Second)
-		if !allowed {
-			return false, resetAt
-		}
-		return true, time.Time{}
+		group = "auth:" + path
 	}
 	identity := rateIdentity
 	if group == "file_upload" {
 		identity = ownerIdentity + "\x00" + clientIP
 	}
-	allowed, resetAt := rt.allowRate(group, identity, rule.Requests, time.Duration(rule.Window)*time.Second)
-	if !allowed {
-		return false, resetAt
+	buckets = append(buckets, rateLimitBucket{group: group, identity: identity, limit: rule.Requests, window: time.Duration(rule.Window) * time.Second})
+	return buckets
+}
+
+func (rt *Router) rateLimitCount(bucket rateLimitBucket) float64 {
+	rt.cacheMu.RLock()
+	cache := rt.cache
+	rt.cacheMu.RUnlock()
+	if cache != nil && cache.External() {
+		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+		count, _, err := cache.RateLimitState(ctx, bucket.group+":"+bucket.identity, bucket.window)
+		cancel()
+		if err == nil {
+			rt.cacheFallbackWarned.Store(false)
+			return float64(count) + rt.localRateLimitCount(bucket)
+		}
+		if !rt.cacheFallbackWarned.Swap(true) {
+			log.Printf("WARN: external cache rate-limit state unavailable; using local counters")
+		}
 	}
-	return true, time.Time{}
+	limiter := rt.localRateLimiter(bucket.group, bucket.identity, bucket.limit, bucket.window)
+	return limiter.GetCount(bucket.identity)
+}
+
+func (rt *Router) localRateLimitCount(bucket rateLimitBucket) float64 {
+	if !rt.hasLocalRateCounter(bucket.group, bucket.identity) {
+		return 0
+	}
+	limiter := rt.localRateLimiter(bucket.group, bucket.identity, bucket.limit, bucket.window)
+	return limiter.GetCount(bucket.identity)
 }
 
 func isFileUploadRequest(path string) bool {

@@ -207,6 +207,19 @@ func (rl *RateLimiter) GetRemaining(identifier string) int {
 	return remaining
 }
 
+// GetCount returns the weighted request count in the active sliding window.
+func (rl *RateLimiter) GetCount(identifier string) float64 {
+	rl.mu.Lock()
+	defer rl.mu.Unlock()
+	entry := rl.requests[identifier]
+	if entry == nil || rl.window <= 0 {
+		return 0
+	}
+	now := time.Now()
+	rl.advance(entry, now)
+	return rl.weightedCount(entry, now)
+}
+
 // GetResetTime returns the end of the current fixed window.
 func (rl *RateLimiter) GetResetTime(identifier string) time.Time {
 	rl.mu.Lock()

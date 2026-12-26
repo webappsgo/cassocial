@@ -43,6 +43,12 @@ A valid `usr_` token sent to a Server Admin API endpoint is denied, revoked,
 recorded as a critical automated privilege-escalation breach, and reported to
 Server Admins. Invalid or unknown tokens do not create breach records.
 
+API requests over their configured rate limit receive `429` responses. When a
+single API rate-limit bucket reaches ten times its configured request limit
+within that bucket's window, Cassocial records one medium automated API-abuse
+breach and queues an alert for Server Admins. Requests continue to be throttled
+while the limit is exceeded.
+
 ## CSRF protection
 
 Frontend forms receive a double-submit CSRF token in the `csrf_token` cookie

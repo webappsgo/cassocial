@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"os"
 	"testing"
 	"time"
 
@@ -68,6 +69,58 @@ func TestMemoryRateLimitDoesNotExtendWindowForRejectedRequests(t *testing.T) {
 	time.Sleep(70 * time.Millisecond)
 	if allowed, _, err := backend.AllowRate(context.Background(), "auth:192.0.2.2", 1, window); err != nil || !allowed {
 		t.Fatalf("request after the original event expired = %t, %v; want allowed", allowed, err)
+	}
+}
+
+func TestMemoryRateLimitStateCountsRejectedRequestsUpToAbuseThreshold(t *testing.T) {
+	backend, err := NewCacheBackend(testCacheConfig("memory"), t.TempDir())
+	if err != nil {
+		t.Fatalf("NewCacheBackend: %v", err)
+	}
+	t.Cleanup(func() { _ = backend.Close() })
+	key := "api:192.0.2.3"
+	window := time.Minute
+	for attempt := 1; attempt <= 15; attempt++ {
+		allowed, _, err := backend.AllowRate(context.Background(), key, 1, window)
+		if err != nil {
+			t.Fatalf("AllowRate attempt %d: %v", attempt, err)
+		}
+		if allowed != (attempt == 1) {
+			t.Fatalf("AllowRate attempt %d = %t", attempt, allowed)
+		}
+	}
+	count, resetAt, err := backend.RateLimitState(context.Background(), key, window)
+	if err != nil || count != 10 || resetAt.IsZero() {
+		t.Fatalf("RateLimitState = count:%d reset:%v err:%v; want capped count 10", count, resetAt, err)
+	}
+}
+
+func TestRedisRateLimitStateCountsRejectedRequestsUpToAbuseThreshold(t *testing.T) {
+	redisURL := os.Getenv("CASSOCIAL_TEST_REDIS_URL")
+	if redisURL == "" {
+		t.Skip("CASSOCIAL_TEST_REDIS_URL is not configured")
+	}
+	cfg := testCacheConfig("redis")
+	cfg.URL = redisURL
+	backend, err := NewCacheBackend(cfg, t.TempDir())
+	if err != nil {
+		t.Fatalf("NewCacheBackend: %v", err)
+	}
+	t.Cleanup(func() { _ = backend.Close() })
+	key := "api-abuse-test-" + time.Now().UTC().Format("20060102T150405.000000000")
+	window := time.Minute
+	for attempt := 1; attempt <= 15; attempt++ {
+		allowed, _, err := backend.AllowRate(context.Background(), key, 1, window)
+		if err != nil {
+			t.Fatalf("AllowRate attempt %d: %v", attempt, err)
+		}
+		if allowed != (attempt == 1) {
+			t.Fatalf("AllowRate attempt %d = %t", attempt, allowed)
+		}
+	}
+	count, resetAt, err := backend.RateLimitState(context.Background(), key, window)
+	if err != nil || count != 10 || resetAt.IsZero() {
+		t.Fatalf("RateLimitState = count:%d reset:%v err:%v; want capped count 10", count, resetAt, err)
 	}
 }
 

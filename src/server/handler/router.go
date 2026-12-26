@@ -670,8 +670,12 @@ func (rt *Router) registerRoute(declaration Route) {
 				}
 			}
 			if !server.IsAllowlisted(r.Context()) {
-				if allowed, resetAt := rt.allowRequestWithConfigUntil(rateLimits, method, path, rateIdentity, clientIP, ownerIdentity); !allowed {
-					_ = rt.applyAutomaticIPBlock(r, clientIP, "rate_limit")
+				if allowed, resetAt, bucket := rt.allowRequestWithConfigSource(rateLimits, method, path, rateIdentity, clientIP, ownerIdentity); !allowed {
+					if bucket != nil && strings.HasPrefix(path, "/api/") {
+						rt.detectAPIAbuse(r, *bucket)
+					} else {
+						_ = rt.applyAutomaticIPBlock(r, clientIP, "rate_limit")
+					}
 					writeRateLimitResponse(w, resetAt)
 					return
 				}

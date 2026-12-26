@@ -452,7 +452,7 @@ func (b *CacheBackend) Health(ctx context.Context) (healthErr error) {
 	return nil
 }
 
-// AllowRate atomically consumes one event from a sliding window.
+// AllowRate atomically applies a sliding-window limit and retains bounded denied counts.
 func (b *CacheBackend) AllowRate(ctx context.Context, key string, limit int, window time.Duration) (bool, time.Time, error) {
 	if b == nil || b.config.Type == "none" {
 		return false, time.Time{}, ErrCacheDisabled
@@ -461,6 +461,7 @@ func (b *CacheBackend) AllowRate(ctx context.Context, key string, limit int, win
 		return false, time.Time{}, fmt.Errorf("rate limit and window must be positive")
 	}
 	key = b.Key("rate:" + key)
+	rejectedKey := b.Key("rate-rejected:" + key)
 	now := time.Now()
 	cutoff := now.Add(-window).UnixMilli()
 	if b.client != nil {
@@ -468,28 +469,28 @@ func (b *CacheBackend) AllowRate(ctx context.Context, key string, limit int, win
 		if err != nil {
 			return false, time.Time{}, err
 		}
-		result, err := redisRateLimitScript.Run(ctx, b.client, []string{key}, cutoff, now.UnixMilli(), member, window.Milliseconds(), limit).Slice()
+		result, err := redisRateLimitScript.Run(ctx, b.client, []string{key, rejectedKey}, cutoff, now.UnixMilli(), member, window.Milliseconds(), limit, limit*10).Slice()
 		if err != nil {
 			b.fallback.Store(true)
 			return false, time.Time{}, err
 		}
-		if len(result) != 2 {
+		if len(result) != 3 {
 			b.fallback.Store(true)
 			return false, time.Time{}, fmt.Errorf("cache returned an invalid rate limit result")
 		}
-		count, countErr := redisInt64(result[0])
-		oldest, oldestErr := redisInt64(result[1])
-		if countErr != nil || oldestErr != nil {
+		allowed, allowedErr := redisInt64(result[0])
+		oldest, oldestErr := redisInt64(result[2])
+		if allowedErr != nil || oldestErr != nil {
 			b.fallback.Store(true)
 			return false, time.Time{}, fmt.Errorf("cache returned an invalid rate limit result")
 		}
 		b.fallback.Store(false)
-		return count <= int64(limit), time.UnixMilli(oldest).Add(window), nil
+		return allowed == 1, time.UnixMilli(oldest).Add(window), nil
 	}
-	return b.allowMemoryRateLimit(key, limit, window, now)
+	return b.allowMemoryRateLimit(key, rejectedKey, limit, window, now)
 }
 
-// RateLimitState reads the current count and reset time without consuming a request.
+// RateLimitState reads allowed and capped denied counts without consuming a request.
 func (b *CacheBackend) RateLimitState(ctx context.Context, key string, window time.Duration) (int, time.Time, error) {
 	if b == nil || b.config.Type == "none" {
 		return 0, time.Time{}, ErrCacheDisabled
@@ -498,10 +499,11 @@ func (b *CacheBackend) RateLimitState(ctx context.Context, key string, window ti
 		return 0, time.Time{}, fmt.Errorf("rate-limit window must be positive")
 	}
 	key = b.Key("rate:" + key)
+	rejectedKey := b.Key("rate-rejected:" + key)
 	now := time.Now()
 	cutoff := now.Add(-window).UnixMilli()
 	if b.client != nil {
-		result, err := redisRateLimitStateScript.Run(ctx, b.client, []string{key}, cutoff).Slice()
+		result, err := redisRateLimitStateScript.Run(ctx, b.client, []string{key, rejectedKey}, cutoff).Slice()
 		if err != nil {
 			b.fallback.Store(true)
 			return 0, time.Time{}, err
@@ -524,14 +526,88 @@ func (b *CacheBackend) RateLimitState(ctx context.Context, key string, window ti
 	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
+	allowed := b.rateEventsLocked(key, now, window)
+	rejected := b.rateEventsLocked(rejectedKey, now, window)
+	if len(allowed)+len(rejected) == 0 {
+		return 0, time.Time{}, nil
+	}
+	oldest := allowed
+	if len(oldest) == 0 || len(rejected) > 0 && rejected[0].Before(oldest[0]) {
+		oldest = rejected
+	}
+	return len(allowed) + len(rejected), oldest[0].Add(window), nil
+}
+
+var redisRateLimitScript = redis.NewScript(`
+redis.call('ZREMRANGEBYSCORE', KEYS[1], '-inf', ARGV[1])
+redis.call('ZREMRANGEBYSCORE', KEYS[2], '-inf', ARGV[1])
+local allowed_count = redis.call('ZCARD', KEYS[1])
+local rejected_count = redis.call('ZCARD', KEYS[2])
+local count = allowed_count + rejected_count
+local allowed = 0
+if allowed_count < tonumber(ARGV[5]) then
+  redis.call('ZADD', KEYS[1], ARGV[2], ARGV[3])
+  allowed = 1
+  count = count + 1
+elseif count < tonumber(ARGV[6]) then
+  redis.call('ZADD', KEYS[2], ARGV[2], ARGV[3])
+  count = count + 1
+end
+redis.call('PEXPIRE', KEYS[1], ARGV[4])
+redis.call('PEXPIRE', KEYS[2], ARGV[4])
+local first = redis.call('ZRANGE', KEYS[1], 0, 0, 'WITHSCORES')
+return {allowed, count, tonumber(first[2])}
+`)
+
+var redisRateLimitStateScript = redis.NewScript(`
+redis.call('ZREMRANGEBYSCORE', KEYS[1], '-inf', ARGV[1])
+redis.call('ZREMRANGEBYSCORE', KEYS[2], '-inf', ARGV[1])
+local count = redis.call('ZCARD', KEYS[1]) + redis.call('ZCARD', KEYS[2])
+local allowed_first = redis.call('ZRANGE', KEYS[1], 0, 0, 'WITHSCORES')
+local rejected_first = redis.call('ZRANGE', KEYS[2], 0, 0, 'WITHSCORES')
+local oldest = 0
+if #allowed_first > 0 then oldest = tonumber(allowed_first[2]) end
+if #rejected_first > 0 and (oldest == 0 or tonumber(rejected_first[2]) < oldest) then oldest = tonumber(rejected_first[2]) end
+return {count, oldest}
+`)
+
+// allowMemoryRateLimit applies the same sliding-window policy without a remote service.
+func (b *CacheBackend) allowMemoryRateLimit(key, rejectedKey string, limit int, window time.Duration, now time.Time) (bool, time.Time, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	events := b.rateEventsLocked(key, now, window)
+	rejected := b.rateEventsLocked(rejectedKey, now, window)
+	allowed := len(events) < limit
+	if allowed {
+		events = append(events, now)
+	} else {
+		if len(events)+len(rejected) < limit*10 {
+			rejected = append(rejected, now)
+		}
+		reset := events[0].Add(window)
+		b.values[key] = cacheValue{value: encodeRateEvents(events), expiresAt: reset}
+		if len(rejected) > 0 {
+			b.values[rejectedKey] = cacheValue{value: encodeRateEvents(rejected), expiresAt: rejected[0].Add(window)}
+		}
+		return false, reset, nil
+	}
+	reset := events[0].Add(window)
+	b.values[key] = cacheValue{value: encodeRateEvents(events), expiresAt: reset}
+	if len(rejected) > 0 {
+		b.values[rejectedKey] = cacheValue{value: encodeRateEvents(rejected), expiresAt: rejected[0].Add(window)}
+	}
+	return true, reset, nil
+}
+
+func (b *CacheBackend) rateEventsLocked(key string, now time.Time, window time.Duration) []time.Time {
 	entry, exists := b.values[key]
 	if !exists {
-		return 0, time.Time{}, nil
+		return nil
 	}
 	events, valid := decodeRateEvents(entry.value)
 	if !valid {
 		delete(b.values, key)
-		return 0, time.Time{}, nil
+		return nil
 	}
 	retained := events[:0]
 	for _, event := range events {
@@ -541,57 +617,10 @@ func (b *CacheBackend) RateLimitState(ctx context.Context, key string, window ti
 	}
 	if len(retained) == 0 {
 		delete(b.values, key)
-		return 0, time.Time{}, nil
+		return nil
 	}
 	b.values[key] = cacheValue{value: encodeRateEvents(retained), expiresAt: retained[0].Add(window)}
-	return len(retained), retained[0].Add(window), nil
-}
-
-var redisRateLimitScript = redis.NewScript(`
-redis.call('ZREMRANGEBYSCORE', KEYS[1], '-inf', ARGV[1])
-local count = redis.call('ZCARD', KEYS[1])
-if count < tonumber(ARGV[5]) then
-  redis.call('ZADD', KEYS[1], ARGV[2], ARGV[3])
-  count = count + 1
-end
-redis.call('PEXPIRE', KEYS[1], ARGV[4])
-local first = redis.call('ZRANGE', KEYS[1], 0, 0, 'WITHSCORES')
-return {count, tonumber(first[2])}
-`)
-
-var redisRateLimitStateScript = redis.NewScript(`
-redis.call('ZREMRANGEBYSCORE', KEYS[1], '-inf', ARGV[1])
-local count = redis.call('ZCARD', KEYS[1])
-local first = redis.call('ZRANGE', KEYS[1], 0, 0, 'WITHSCORES')
-return {count, tonumber(first[2]) or 0}
-`)
-
-// allowMemoryRateLimit applies the same sliding-window policy without a remote service.
-func (b *CacheBackend) allowMemoryRateLimit(key string, limit int, window time.Duration, now time.Time) (bool, time.Time, error) {
-	cutoff := now.Add(-window)
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	entry, exists := b.values[key]
-	var events []time.Time
-	if exists {
-		if decoded, ok := decodeRateEvents(entry.value); ok {
-			for _, event := range decoded {
-				if event.After(cutoff) {
-					events = append(events, event)
-				}
-			}
-		}
-	}
-	if len(events) >= limit {
-		reset := events[0].Add(window)
-		b.values[key] = cacheValue{value: encodeRateEvents(events), expiresAt: reset}
-		return false, reset, nil
-	}
-	events = append(events, now)
-	reset := events[0].Add(window)
-	encoded := encodeRateEvents(events)
-	b.values[key] = cacheValue{value: encoded, expiresAt: reset}
-	return true, reset, nil
+	return retained
 }
 
 // encodeRateEvents stores sorted Unix nanosecond values for local sliding windows.

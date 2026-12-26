@@ -153,6 +153,22 @@ func TestRateLimitUsesExternalCacheAndFallsBackLocally(t *testing.T) {
 	}
 }
 
+func TestRateLimitAbuseCountIncludesLocalFallbackAfterCacheRecovery(t *testing.T) {
+	remote := &rateLimitCacheFake{err: errors.New("cache unavailable")}
+	router := &Router{cfg: &config.Config{}, limiters: make(map[string]*server.RateLimiter)}
+	router.SetCacheBackend(remote)
+	bucket := rateLimitBucket{group: "read", identity: "192.0.2.24", limit: 1, window: time.Minute}
+	for attempt := 0; attempt < 3; attempt++ {
+		router.allowRate(bucket.group, bucket.identity, bucket.limit, bucket.window)
+	}
+	remote.err = nil
+	remote.count = 4
+	remote.resetAt = time.Now().Add(time.Minute)
+	if count := router.rateLimitCount(bucket); count != 7 {
+		t.Fatalf("rate-limit abuse count after cache recovery = %v, want external 4 plus local fallback 3", count)
+	}
+}
+
 func TestAuthFailureLockoutReadsExternalCounter(t *testing.T) {
 	resetAt := time.Now().Add(10 * time.Minute)
 	remote := &rateLimitCacheFake{count: 2, resetAt: resetAt}
