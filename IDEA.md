@@ -88,6 +88,8 @@ Use a `read` token for reads and `read-write` for permitted account changes. Del
 
 Server Admin accounts are separate from Regular User accounts. The first Server Admin is created by the setup wizard; additional Server Admins are managed through the admin panel. Built-in Regular User role permissions are immutable. Organization roles are defined separately by PART 35.
 
+A valid Regular User API token used against a Server Admin API endpoint is denied and revoked. Cassocial records a critical automated privilege-escalation breach and alerts Server Admins; an invalid token does not create a breach record.
+
 An active user (`status = "active"`, `email_verified = true`) can log in. Suspended users (`status = "suspended"`) receive a clear error on login. Pending users (`status = "pending"`) must verify their email before the first login.
 
 ### Data model & sensitivity

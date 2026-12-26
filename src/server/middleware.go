@@ -44,18 +44,19 @@ func IsI2PRequest(ctx context.Context) bool {
 
 // Middleware provides authentication middleware functionality
 type Middleware struct {
-	auth                   *Auth
-	sessions               *SessionManager
-	logger                 *Logger
-	authFailureRecorder    func(string)
-	tokenFailureRecorder   func(string) (bool, time.Time)
-	adminMFARequired       func() bool
-	adminMFAMethods        func() []string
-	adminMFASettingsURL    func(string) string
-	userMFARequired        func() bool
-	userMFAMethods         func() []string
-	securityHeaderConfig   func() config.WebConfig
-	primaryRecoveryPending func(string) bool
+	auth                        *Auth
+	sessions                    *SessionManager
+	logger                      *Logger
+	authFailureRecorder         func(string)
+	tokenFailureRecorder        func(string) (bool, time.Time)
+	adminMFARequired            func() bool
+	adminMFAMethods             func() []string
+	adminMFASettingsURL         func(string) string
+	userMFARequired             func() bool
+	userMFAMethods              func() []string
+	securityHeaderConfig        func() config.WebConfig
+	primaryRecoveryPending      func(string) bool
+	privilegeEscalationRecorder func(*http.Request, bool)
 }
 
 func (m *Middleware) SetPrimaryRecoveryCheck(check func(string) bool) {
@@ -70,6 +71,11 @@ func (m *Middleware) SetAuthFailureRecorder(record func(string)) {
 // SetTokenFailureRecorder supplies prefix and global failed-token budgets.
 func (m *Middleware) SetTokenFailureRecorder(record func(string) (bool, time.Time)) {
 	m.tokenFailureRecorder = record
+}
+
+// SetPrivilegeEscalationRecorder records an authenticated user token at an admin endpoint.
+func (m *Middleware) SetPrivilegeEscalationRecorder(record func(*http.Request, bool)) {
+	m.privilegeEscalationRecorder = record
 }
 
 // SetLogger supplies the application audit logger to auth middleware.
@@ -584,6 +590,16 @@ func (m *Middleware) RequireAdmin(next http.Handler) http.Handler {
 		if token == "" {
 			m.unauthorizedResponse(w, "missing authorization token")
 			return
+		}
+		if strings.HasPrefix(token, "usr_") {
+			if _, _, tokenID, err := m.validateAPIToken(token, "user"); err == nil {
+				revoked, revokeErr := m.auth.db.DeleteAPITokenByID(tokenID)
+				if m.privilegeEscalationRecorder != nil {
+					m.privilegeEscalationRecorder(r, revokeErr == nil && revoked)
+				}
+				m.forbiddenResponse(w, "insufficient permissions")
+				return
+			}
 		}
 		if strings.HasPrefix(token, "adm_") {
 			claims, scope, tokenID, err := m.validateAPIToken(token, "admin")

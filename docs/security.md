@@ -39,6 +39,10 @@ browser pages only; API routes require their documented bearer token. Session
 cookies are `HttpOnly`, use `SameSite=Strict`, and are marked `Secure` for
 HTTPS requests.
 
+A valid `usr_` token sent to a Server Admin API endpoint is denied, revoked,
+recorded as a critical automated privilege-escalation breach, and reported to
+Server Admins. Invalid or unknown tokens do not create breach records.
+
 ## CSRF protection
 
 Frontend forms receive a double-submit CSRF token in the `csrf_token` cookie
