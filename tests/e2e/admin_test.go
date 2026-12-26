@@ -159,6 +159,118 @@ func TestTier3FullBrowserAdminLoginLogout(t *testing.T) {
 	}
 }
 
+func TestTier1SSRComplianceDashboard(t *testing.T) {
+	client := e2eAdminHTTPClient(t)
+	response, body := e2eAdminRequest(t, client, http.MethodGet, baseURL+e2eAdminLoginPath, nil)
+	if response.StatusCode != http.StatusOK {
+		t.Fatalf("admin login page status = %d", response.StatusCode)
+	}
+	csrfToken := e2eCSRFTokenPattern.FindSubmatch(body)
+	if len(csrfToken) != 2 {
+		t.Fatal("admin login page did not contain a CSRF token")
+	}
+	valid := url.Values{"username": {e2eAdminUsername}, "password": {e2eAdminPassword}, "csrf_token": {string(csrfToken[1])}}
+	response, _ = e2eAdminRequest(t, client, http.MethodPost, baseURL+e2eAdminLoginPath, strings.NewReader(valid.Encode()))
+	if response.StatusCode != http.StatusSeeOther {
+		t.Fatalf("admin login response = %d", response.StatusCode)
+	}
+	response, body = e2eAdminRequest(t, client, http.MethodGet, baseURL+"/server/administration/compliance", nil)
+	if response.StatusCode != http.StatusOK {
+		t.Fatalf("compliance dashboard status = %d: %s", response.StatusCode, body)
+	}
+	for _, expected := range []string{"<title>Compliance dashboard | Admin | Cassocial</title>", `name="viewport"`, "Enabled standards", "Compliance score", "Reports", `action="/server/administration/compliance/standards"`, `action="/server/administration/compliance/report"`, `name="csrf_token"`} {
+		if !bytes.Contains(body, []byte(expected)) {
+			t.Errorf("server-rendered compliance dashboard is missing %q", expected)
+		}
+	}
+}
+
+func TestTier2NoJavaScriptComplianceDashboard(t *testing.T) {
+	ctx, cancel := newBrowserContext(t, true)
+	defer cancel()
+	e2eBrowserComplianceFlow(t, ctx)
+}
+
+func TestTier3FullBrowserComplianceDashboard(t *testing.T) {
+	ctx, cancel := newBrowserContext(t, false)
+	if _, err := chromedp.Call(ctx, network.Enable, network.EnableParams{}); err != nil {
+		cancel()
+		t.Fatal(err)
+	}
+	if _, err := chromedp.Call(ctx, runtime.Enable, cdp.Empty{}); err != nil {
+		cancel()
+		t.Fatal(err)
+	}
+	if _, err := chromedp.Call(ctx, log.Enable, cdp.Empty{}); err != nil {
+		cancel()
+		t.Fatal(err)
+	}
+	consoleMessages := chromedp.Console(ctx)
+	requestFailures := chromedp.Events(ctx, network.LoadingFailed)
+	e2eBrowserComplianceFlow(t, ctx)
+	cancel()
+
+	var consoleErrors []string
+	for message, err := range consoleMessages {
+		if err != nil {
+			break
+		}
+		if message.IsException() || message.Type == chromedp.ConsoleError {
+			consoleErrors = append(consoleErrors, message.String())
+		}
+	}
+	var failedRequests []string
+	for event, err := range requestFailures {
+		if err != nil {
+			break
+		}
+		failedRequests = append(failedRequests, event.ErrorText)
+	}
+	if len(consoleErrors) > 0 {
+		t.Errorf("compliance dashboard browser console errors: %s", strings.Join(consoleErrors, "; "))
+	}
+	if len(failedRequests) > 0 {
+		t.Errorf("compliance dashboard browser requests failed: %s", strings.Join(failedRequests, "; "))
+	}
+}
+
+func e2eBrowserComplianceFlow(t *testing.T, ctx context.Context) {
+	t.Helper()
+	if err := chromedp.Do(ctx,
+		chromedp.Navigate(browserBaseURL+e2eAdminLoginPath),
+		chromedp.WaitVisible("#username"),
+		chromedp.SetValue("#username", e2eAdminUsername),
+		chromedp.SetValue("#password", e2eAdminPassword),
+		chromedp.Submit("form[action$='/login']"),
+		chromedp.WaitVisible("main h1.page-title"),
+		chromedp.Navigate(browserBaseURL+"/server/administration/compliance"),
+		chromedp.WaitVisible("#compliance-standards-heading"),
+	); err != nil {
+		t.Fatalf("open compliance dashboard: %v", err)
+	}
+	dashboardHTML, err := chromedp.Run(ctx, chromedp.OuterHTML("html"))
+	if err != nil {
+		t.Fatalf("read compliance dashboard: %v", err)
+	}
+	for _, expected := range []string{"Enabled standards", "Compliance score", "Reports", `action="/server/administration/compliance/standards"`, `action="/server/administration/compliance/report"`, `name="csrf_token"`} {
+		if !strings.Contains(dashboardHTML, expected) {
+			t.Errorf("compliance dashboard is missing %q", expected)
+		}
+	}
+	if err := chromedp.Do(ctx,
+		chromedp.Click("form[action$='/compliance/standards'] button[type=submit]"),
+		chromedp.WaitVisible(".alert-success"),
+	); err != nil {
+		t.Fatalf("submit no-JavaScript compliance standard toggle: %v", err)
+	}
+	if err := chromedp.Do(ctx,
+		chromedp.Click("form[action$='/compliance/standards'] button[type=submit]"),
+		chromedp.WaitVisible(".alert-success"),
+	); err != nil {
+		t.Fatalf("restore compliance standard setting: %v", err)
+	}
+}
+
 func e2eBrowserToastBehavior(t *testing.T, ctx context.Context) {
 	t.Helper()
 	if err := chromedp.Do(ctx,
