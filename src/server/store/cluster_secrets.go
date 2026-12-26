@@ -102,6 +102,9 @@ func (db *DB) MarkClusterSecretAuditDelivered(ctx context.Context, key string, v
 	if ctx == nil || strings.TrimSpace(key) == "" || version < 1 {
 		return errors.New("cluster secret audit key and version are required")
 	}
+	if err := db.ensureDatabaseWritable(databaseServer); err != nil {
+		return err
+	}
 	query := db.Rebind(`UPDATE ` + clusterSecretAuditTable(db) + ` SET delivered_at = ? WHERE ` + clusterSecretKeyColumn(db.Driver) + ` = ? AND version = ? AND delivered_at IS NULL`)
 	_, err := db.writeDB.ExecContext(ctx, query, time.Now().UTC(), key, version)
 	if err != nil {
@@ -226,6 +229,9 @@ func (db *DB) CompleteClusterEncryptionKeyRotation(version int64) (bool, error) 
 	if version < 1 {
 		return false, errors.New("cluster encryption key version is invalid")
 	}
+	if err := db.ensureDatabaseWritable(databaseServer); err != nil {
+		return false, err
+	}
 	var lagging int64
 	if err := db.writeDB.QueryRow(`SELECT COUNT(*) FROM nodes WHERE status <> 'offline' AND server_security_encryption_key_version < ?`, version).Scan(&lagging); err != nil {
 		return false, fmt.Errorf("check cluster encryption key rollout: %w", err)
@@ -254,6 +260,9 @@ func (db *DB) InitializeClusterSecrets(ctx context.Context, values map[string]st
 	}
 	if len(encryptionKey) != 32 || !clusterNodeIDPattern.MatchString(nodeID) {
 		return false, errors.New("shared secret initialization requires a valid encryption key and node ID")
+	}
+	if err := db.ensureDatabaseWritable(databaseServer); err != nil {
+		return false, err
 	}
 	keys := make([]string, 0, len(values))
 	for key := range values {
@@ -309,6 +318,9 @@ func (db *DB) WriteClusterSecret(ctx context.Context, key, value string, encrypt
 	}
 	if !clusterSecretKeyShared(key) || len(encryptionKey) != 32 || !strings.HasPrefix(updatedBy, "node:") || !clusterNodeIDPattern.MatchString(strings.TrimPrefix(updatedBy, "node:")) {
 		return 0, errors.New("shared secret key, encryption key and writer are required")
+	}
+	if err := db.ensureDatabaseWritable(databaseServer); err != nil {
+		return 0, err
 	}
 	encoded, err := encryptTOTPSecret(value, encryptionKey)
 	if err != nil {
@@ -369,6 +381,9 @@ func (db *DB) WriteClusterSecret(ctx context.Context, key, value string, encrypt
 // the replica handoff key in the same transaction.
 func (db *DB) PutAppSecretsAndEncryptionKeyRotationAtomically(values map[string]string, oldKey, newKey []byte, version int64, nodeID string) error {
 	if err := db.requireClusterDatabase(); err != nil {
+		return err
+	}
+	if err := db.ensureDatabaseWritable(databaseServer); err != nil {
 		return err
 	}
 	if len(oldKey) != 32 || len(newKey) != 32 || version < 1 || !clusterNodeIDPattern.MatchString(nodeID) {

@@ -391,6 +391,9 @@ func (db *DB) backfillUserRoleIDs() error {
 	}
 	if db.Driver == "sqlserver" {
 		query = fmt.Sprintf(`UPDATE account SET role_id = role.id FROM %s AS account JOIN %s AS role ON role.name = LOWER(account.role) WHERE account.role_id IS NULL OR account.role_id <> role.id`, users, roles)
+		if err := db.ensureDatabaseWritable(databaseServer); err != nil {
+			return err
+		}
 		_, err := db.writeDB.Exec(rebindSQLServer(query))
 		return err
 	} else {

@@ -76,6 +76,7 @@ func (db *DB) ensureComplianceReportAuditColumn(ctx context.Context) error {
 		}
 		return fmt.Errorf("ensure compliance report audit marker: %w", err)
 	}
+	db.recordExpectedSchema(databaseServer, fmt.Sprintf(`ALTER TABLE %s ADD audit_pending INTEGER NOT NULL DEFAULT 0`, table))
 	complianceReportSchemaReady[db] = true
 	return nil
 }

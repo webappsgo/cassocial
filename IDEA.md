@@ -40,7 +40,7 @@ maintainer_email:    casjay@yahoo.com
 - Compliance breach management: incident reports, append-only timelines, forward-only lifecycle, aggregate-only impact summaries, user notices, admin alerts, and downloadable authority report drafts
 - Compliance standards assessment: deterministic per-standard scores and findings with immutable downloadable reports
 - Browser-session anomaly detection: invalidate sessions used from a different network address, record a high-severity breach, and notify the account and Server Admins
-- Unusual-access detection: require a second factor for sensitive reauthentication from a country absent from the account's other stored browser sessions, record a medium breach, and notify the account
+- Unusual-access detection: require a second factor for sensitive reauthentication from a country absent from the account's other stored browser sessions, record a medium breach, and notify the account and Server Admins
 - Backup and user-export file-access checks: block unauthenticated backup downloads and user exports without a ready, owner-matched request, then alert Server Admins
 - Database anomaly detection: check storage integrity, foreign keys, and the binary's expected schema; classify only allow-listed typed engine errors, enter read-only maintenance, and alert Server Admins
 - PGP security key lifecycle: encrypted key generation/import, rotation/revocation metadata, and keyserver publication tracking

@@ -387,6 +387,9 @@ func (t *Tasks) CleanupPrivacyRequests() error {
 // CleanupSecurityReports removes disclosed or rejected reports after the
 // configured retention period; open reports are never purged.
 func (t *Tasks) CleanupSecurityReports() error {
+	if err := t.db.CheckDatabaseHealth(); err != nil {
+		return fmt.Errorf("failed to check active database integrity and schema: %w", err)
+	}
 	if _, err := t.db.DeleteExpiredComplianceReports(context.Background(), time.Now().UTC()); err != nil {
 		return fmt.Errorf("failed to cleanup expired compliance reports: %w", err)
 	}

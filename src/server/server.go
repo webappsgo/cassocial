@@ -51,6 +51,7 @@ type Server struct {
 	handlerCloser          interface{ Close() error }
 	handlerWorkerStopper   interface{ StopWorkers() error }
 	complianceReportWorker interface{ ProcessComplianceReports() error }
+	databaseAnomalyApplier interface{ SetDatabaseAnomaly(store.DatabaseAnomaly) }
 	runtimeLimits          atomic.Pointer[config.LimitConfig]
 	runtimeLimitApplier    interface{ SetRuntimeLimits(config.LimitConfig) }
 	runtimeTorApplier      interface{ SetRuntimeTorConfig(config.TorConfig) }
@@ -171,6 +172,12 @@ func New(cfg *config.Config, db *store.DB, h http.Handler, version string) (*Ser
 	}
 	if reportWorker, ok := h.(interface{ ProcessComplianceReports() error }); ok {
 		s.complianceReportWorker = reportWorker
+	}
+	if anomalyApplier, ok := h.(interface{ SetDatabaseAnomaly(store.DatabaseAnomaly) }); ok {
+		s.databaseAnomalyApplier = anomalyApplier
+	}
+	if db != nil {
+		db.SetDatabaseAnomalyHandler(s.handleDatabaseAnomaly)
 	}
 	if torAware, ok := h.(interface{ SetRuntimeTorConfig(config.TorConfig) }); ok {
 		s.runtimeTorApplier = torAware

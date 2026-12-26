@@ -68,6 +68,7 @@ type Router struct {
 	submissionReplay                 *submissionReplayStore
 	publicContact                    *PublicContact
 	geoip                            *server.GeoIP
+	geoIPCountryCode                 func(string) (string, error)
 	logger                           *server.Logger
 	allowlist                        *server.AllowlistLookup
 	ipBlocks                         *server.IPBlockManager
@@ -116,12 +117,18 @@ type Router struct {
 	tokenRevealMu                    sync.Mutex
 	tokenReveals                     map[string]userTokenReveal
 	maintenanceActive                atomic.Bool
+	databaseAnomaly                  atomic.Pointer[databaseAnomalyMaintenance]
 	activeRequests                   atomic.Int64
 	runtimeLimits                    atomic.Pointer[config.LimitConfig]
 	learnedURLMu                     sync.RWMutex
 	learnedURLLoaded                 bool
 	learnedURLHosts                  []string
 	learnedURLSamples                []store.LearnedOriginSample
+}
+
+type databaseAnomalyMaintenance struct {
+	database string
+	since    time.Time
 }
 
 // StopWorkers stops router-owned background workers before their dependencies close.
@@ -854,6 +861,7 @@ func NewRouterWithSetupToken(db *store.DB, authService *Auth, cfg *config.Config
 		submissionReplay:     newSubmissionReplayStore(),
 		tokenReveals:         make(map[string]userTokenReveal),
 	}
+	rt.geoIPCountryCode = rt.geoip.LookupCountry
 	rt.SetRuntimeURLConfig(cfg.Server.PublicOrigin, cfg.Server.URLDetection)
 	rt.authHandlers.primaryRecoveryPending = rt.setupHandler.primaryRecoveryPending
 	middleware.SetPrimaryRecoveryCheck(rt.setupHandler.primaryRecoveryPending)
@@ -960,6 +968,12 @@ func (rt *Router) SetHealthProbe(probe *server.HealthProbe) {
 		log.Printf("ERROR: register health dataset checks: %v", err)
 	}
 	probe.Refresh(context.Background())
+}
+
+// SetDatabaseAnomaly enters read-only maintenance without writing to the failed database.
+func (rt *Router) SetDatabaseAnomaly(anomaly store.DatabaseAnomaly) {
+	state := &databaseAnomalyMaintenance{database: anomaly.Database, since: time.Now().UTC()}
+	rt.databaseAnomaly.CompareAndSwap(nil, state)
 }
 
 // SetCacheBackend installs the shared cache for request handling and health checks.
@@ -2435,7 +2449,8 @@ func (rt *Router) maintenanceMiddleware(next http.Handler) http.Handler {
 			next.ServeHTTP(w, r)
 			return
 		}
-		enabled := rt.maintenanceActive.Load()
+		anomaly := rt.databaseAnomaly.Load()
+		enabled := rt.maintenanceActive.Load() || anomaly != nil
 		databaseUnavailable := false
 		if value, err := rt.db.GetSetting("maintenance_mode"); err == nil {
 			enabled = enabled || config.IsTruthy(value)
@@ -2450,7 +2465,9 @@ func (rt *Router) maintenanceMiddleware(next http.Handler) http.Handler {
 		w.Header().Set("Retry-After", "30")
 		w.Header().Set("X-Maintenance-Mode", "true")
 		reason, _ := rt.db.GetSetting("maintenance_reason")
-		if databaseUnavailable {
+		if anomaly != nil {
+			reason = "database_anomaly"
+		} else if databaseUnavailable {
 			reason = "database_connection"
 		}
 		if reason == "" {
@@ -2678,7 +2695,7 @@ func (rt *Router) healthDocumentForLanguage(language string) (string, int, healt
 	if status == "degraded" && rt.cfg.SecretsUnreadable {
 		degradedReasons = append(degradedReasons, "secrets_unreadable")
 	}
-	maintenance := rt.currentMaintenanceHealth()
+	maintenance := rt.currentMaintenanceHealth(language)
 	if maintenance != nil {
 		status, code = "maintenance", http.StatusServiceUnavailable
 		degradedReasons = nil
@@ -2718,13 +2735,22 @@ func (rt *Router) healthDocumentForLanguage(language string) (string, int, healt
 	return status, code, doc
 }
 
-func (rt *Router) currentMaintenanceHealth() *healthMaintenance {
+func (rt *Router) currentMaintenanceHealth(language string) *healthMaintenance {
 	state := server.HealthMaintenanceSnapshot{}
 	if rt.healthProbe != nil {
 		state = rt.healthProbe.MaintenanceSnapshot()
 	}
 	if rt.maintenanceActive.Load() {
 		state.Enabled = true
+	}
+	if anomaly := rt.databaseAnomaly.Load(); anomaly != nil {
+		state.Enabled = true
+		state.Reason = "database_anomaly"
+		state.Message = "A database integrity or schema check failed."
+		if rt.i18n != nil {
+			state.Message = rt.i18n.Translate("health.maintenance.database_anomaly", language)
+		}
+		state.Since = anomaly.since.Format(time.RFC3339)
 	}
 	if !state.Enabled {
 		return nil

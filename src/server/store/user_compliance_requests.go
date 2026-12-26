@@ -136,6 +136,7 @@ func (db *DB) ensureUserComplianceRequestSchemaPhase(phase schemaPhase) error {
 		}); err != nil {
 			return fmt.Errorf("create user data request schema: %w", err)
 		}
+		db.recordExpectedSchema(databaseUsers, db.adaptSQL(requestDDL))
 		subjectDDL := fmt.Sprintf(`CREATE TABLE IF NOT EXISTS %s (
 		subject_ref TEXT PRIMARY KEY,
 		user_id %s NOT NULL UNIQUE,
@@ -147,6 +148,7 @@ func (db *DB) ensureUserComplianceRequestSchemaPhase(phase schemaPhase) error {
 		}); err != nil {
 			return fmt.Errorf("create privacy subject schema: %w", err)
 		}
+		db.recordExpectedSchema(databaseUsers, db.adaptSQL(subjectDDL))
 		outboxTable := complianceUserTable(db, "privacy_cleanup_outbox")
 		outboxDDL := fmt.Sprintf(`CREATE TABLE IF NOT EXISTS %s (
 			id TEXT PRIMARY KEY,
@@ -168,6 +170,7 @@ func (db *DB) ensureUserComplianceRequestSchemaPhase(phase schemaPhase) error {
 		}); err != nil {
 			return fmt.Errorf("create privacy cleanup outbox schema: %w", err)
 		}
+		db.recordExpectedSchema(databaseUsers, db.adaptSQL(outboxDDL))
 		return nil
 	}
 	if phase == schemaPhaseColumns {
@@ -182,6 +185,7 @@ func (db *DB) ensureUserComplianceRequestSchemaPhase(phase schemaPhase) error {
 			}); err != nil {
 				return fmt.Errorf("add privacy request %s column: %w", column, err)
 			}
+			db.recordExpectedSchema(databaseUsers, fmt.Sprintf(`ALTER TABLE %s ADD %s INTEGER NOT NULL DEFAULT 0`, requestTable, column))
 		}
 		if db.Driver == "sqlserver" {
 			outboxTable := complianceUserTable(db, "privacy_cleanup_outbox")
@@ -1717,7 +1721,7 @@ func (db *DB) getUserDataRequest(where string, args ...any) (*UserDataRequest, e
 	return &request, nil
 }
 
-func (db *DB) queryComplianceUsers(query string, args ...any) (*sql.Rows, error) {
+func (db *DB) queryComplianceUsers(query string, args ...any) (*DatabaseRows, error) {
 	query = db.Rebind(query)
 	if db.usesSplitSQLite() {
 		handle := db.usersRead
@@ -1727,19 +1731,24 @@ func (db *DB) queryComplianceUsers(query string, args ...any) (*sql.Rows, error)
 		if handle == nil {
 			return nil, fmt.Errorf("user database handle unavailable")
 		}
-		return handle.Query(query, args...)
+		rows, err := handle.Query(query, args...)
+		if err != nil {
+			db.observeDatabaseError(databaseUsers, err)
+			return nil, err
+		}
+		return &DatabaseRows{rows: rows, db: db, database: databaseUsers}, nil
 	}
 	return db.Query(query, args...)
 }
 
-func (db *DB) queryComplianceUserRow(query string, args ...any) *sql.Row {
+func (db *DB) queryComplianceUserRow(query string, args ...any) *DatabaseRow {
 	query = db.Rebind(query)
 	if db.usesSplitSQLite() {
 		handle := db.usersRead
 		if handle == nil {
 			handle = db.userWrite
 		}
-		return handle.QueryRow(query, args...)
+		return &DatabaseRow{row: handle.QueryRow(query, args...), db: db, database: databaseUsers}
 	}
 	return db.QueryRow(query, args...)
 }

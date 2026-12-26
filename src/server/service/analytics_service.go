@@ -307,7 +307,7 @@ func (s *AnalyticsService) GetSummary(profileID string, startDate, endDate time.
 	if err != nil {
 		return nil, fmt.Errorf("failed to get referrers: %w", err)
 	}
-	defer func(rows *sql.Rows) { _ = rows.Close() }(rows)
+	defer func(rows *store.DatabaseRows) { _ = rows.Close() }(rows)
 
 	for rows.Next() {
 		var stat model.ReferrerStat
@@ -331,7 +331,7 @@ func (s *AnalyticsService) GetSummary(profileID string, startDate, endDate time.
 	if err != nil {
 		return nil, fmt.Errorf("failed to get countries: %w", err)
 	}
-	defer func(rows *sql.Rows) { _ = rows.Close() }(rows)
+	defer func(rows *store.DatabaseRows) { _ = rows.Close() }(rows)
 
 	for rows.Next() {
 		var stat model.CountryStat
@@ -353,7 +353,7 @@ func (s *AnalyticsService) GetSummary(profileID string, startDate, endDate time.
 	if err != nil {
 		return nil, fmt.Errorf("failed to get device breakdown: %w", err)
 	}
-	defer func(rows *sql.Rows) { _ = rows.Close() }(rows)
+	defer func(rows *store.DatabaseRows) { _ = rows.Close() }(rows)
 
 	for rows.Next() {
 		var deviceType string
@@ -380,7 +380,7 @@ func (s *AnalyticsService) GetSummary(profileID string, startDate, endDate time.
 	if err != nil {
 		return nil, fmt.Errorf("failed to get link stats: %w", err)
 	}
-	defer func(rows *sql.Rows) { _ = rows.Close() }(rows)
+	defer func(rows *store.DatabaseRows) { _ = rows.Close() }(rows)
 
 	for rows.Next() {
 		var stat model.LinkClickStat

@@ -106,6 +106,7 @@ func (db *DB) ensureCustomDomainSchemaPhase(phase schemaPhase) error {
 			if _, err := tx.Exec(db.Rebind(db.adaptSQL(ddl))); err != nil {
 				return fmt.Errorf("create custom domain schema: %w", err)
 			}
+			db.recordExpectedSchema(databaseUsers, db.adaptSQL(ddl))
 			auditDDL := fmt.Sprintf(`CREATE TABLE IF NOT EXISTS %s (
 				id INTEGER PRIMARY KEY AUTOINCREMENT,
 				domain_id BIGINT REFERENCES %s(id) ON DELETE NO ACTION,
@@ -119,6 +120,7 @@ func (db *DB) ensureCustomDomainSchemaPhase(phase schemaPhase) error {
 			if _, err := tx.Exec(db.Rebind(db.adaptSQL(auditDDL))); err != nil {
 				return fmt.Errorf("create custom domain audit schema: %w", err)
 			}
+			db.recordExpectedSchema(databaseUsers, db.adaptSQL(auditDDL))
 			return nil
 		})
 	}

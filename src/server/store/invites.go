@@ -78,6 +78,9 @@ func (db *DB) ensureInviteSchemaPhase(phase schemaPhase) error {
 		if err != nil {
 			return err
 		}
+		if err := db.ensureDatabaseWritable(databaseForHandle(db, handle)); err != nil {
+			return err
+		}
 		if phase == schemaPhaseTables {
 			statement := fmt.Sprintf(`CREATE TABLE IF NOT EXISTS %s (
 			id VARCHAR(64) PRIMARY KEY,
@@ -100,6 +103,7 @@ func (db *DB) ensureInviteSchemaPhase(phase schemaPhase) error {
 			if _, err := handle.Exec(statement); err != nil {
 				return fmt.Errorf("create %s invite schema: %w", scope, err)
 			}
+			db.recordExpectedSchema(databaseForHandle(db, handle), statement)
 			continue
 		}
 		if phase == schemaPhaseColumns {
@@ -123,6 +127,7 @@ func (db *DB) ensureInviteSchemaPhase(phase schemaPhase) error {
 				if _, err := handle.Exec(widenUsername); err != nil {
 					return fmt.Errorf("widen %s invite username column: %w", scope, err)
 				}
+				db.recordExpectedSchema(databaseForHandle(db, handle), widenUsername)
 			}
 			addRoleColumn := fmt.Sprintf("ALTER TABLE %s ADD COLUMN role VARCHAR(64) NOT NULL DEFAULT 'user'", table)
 			if db.Driver == "sqlserver" {
@@ -131,6 +136,7 @@ func (db *DB) ensureInviteSchemaPhase(phase schemaPhase) error {
 			if _, err := handle.Exec(addRoleColumn); err != nil {
 				return fmt.Errorf("add %s invite role column: %w", scope, err)
 			}
+			db.recordExpectedSchema(databaseForHandle(db, handle), addRoleColumn)
 			continue
 		}
 		if phase != schemaPhaseIndexes {
@@ -205,6 +211,9 @@ func (db *DB) CreateInvite(draft InviteDraft) (*Invite, error) {
 	}
 	handle, table, err := db.inviteDatabase(draft.Scope)
 	if err != nil {
+		return nil, err
+	}
+	if err := db.ensureDatabaseWritable(databaseForHandle(db, handle)); err != nil {
 		return nil, err
 	}
 	now := time.Now().UTC()
@@ -333,6 +342,9 @@ func (db *DB) RevokeInvite(scope, id, creatorType, creatorID string) (bool, erro
 	if err != nil {
 		return false, err
 	}
+	if err := db.ensureDatabaseWritable(databaseForHandle(db, handle)); err != nil {
+		return false, err
+	}
 	now := time.Now().UTC()
 	query := fmt.Sprintf(`UPDATE %s SET revoked_at = ? WHERE scope = ? AND id = ? AND revoked_at IS NULL`, table)
 	args := []any{now, scope, id}
@@ -364,6 +376,9 @@ func (db *DB) ConsumeInvite(scope, tokenHash string, now time.Time, accept func(
 	}
 	handle, table, err := db.inviteDatabase(scope)
 	if err != nil {
+		return nil, err
+	}
+	if err := db.ensureDatabaseWritable(databaseForHandle(db, handle)); err != nil {
 		return nil, err
 	}
 	tx, err := handle.Begin()

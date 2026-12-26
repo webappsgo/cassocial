@@ -288,6 +288,7 @@ func TestContactAPIValidSubmissionReturnsReviewBeforeDelivery(t *testing.T) {
 	_ = rt.Handler()
 	rt.cfg.Server.Pages.Contact.Enabled = true
 	rt.cfg.Server.Pages.Contact.Antispam.MinFillSeconds = 0
+	rt.cfg.Server.Pages.Contact.Antispam.MaxAgeSeconds = 60
 	get := httptest.NewRecorder()
 	rt.getContactAPI(get, httptest.NewRequest(http.MethodGet, "/api/v1/server/contact?type=abuse", nil))
 	if get.Code != http.StatusOK {

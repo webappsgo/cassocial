@@ -370,17 +370,28 @@ func seedProfile(runtimeRoot string) (resultErr error) {
 		return fmt.Errorf("complete setup: %w", err)
 	}
 	userClient := &http.Client{Timeout: 10 * time.Second}
-	var user struct {
-		Token string `json:"token"`
+	var registration struct {
+		Status string `json:"status"`
 	}
 	if err := postJSON(userClient, baseURL+"/api/v1/server/auth/register", map[string]string{
 		"username": "e2e-user", "email": "e2e-user@example.invalid",
 		"password": "E2E-User-Password-482!", "password_confirm": "E2E-User-Password-482!",
-	}, &user); err != nil {
+	}, &registration); err != nil {
 		return fmt.Errorf("register E2E user: %w", err)
 	}
+	if registration.Status != "active" {
+		return fmt.Errorf("registration returned status %q, want active", registration.Status)
+	}
+	var user struct {
+		Token string `json:"token"`
+	}
+	if err := postJSON(userClient, baseURL+"/api/v1/server/auth/login", map[string]string{
+		"username": "e2e-user", "password": "E2E-User-Password-482!",
+	}, &user); err != nil {
+		return fmt.Errorf("log in E2E user: %w", err)
+	}
 	if user.Token == "" {
-		return fmt.Errorf("registration returned no user token")
+		return fmt.Errorf("login returned no user token")
 	}
 	userToken = user.Token
 	var profile struct {

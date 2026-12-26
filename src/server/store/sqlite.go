@@ -96,12 +96,12 @@ func (db *DB) ExecR(query string, args ...interface{}) (sql.Result, error) {
 }
 
 // QueryR runs Query after rebinding `?` placeholders for the current driver.
-func (db *DB) QueryR(query string, args ...interface{}) (*sql.Rows, error) {
+func (db *DB) QueryR(query string, args ...interface{}) (*DatabaseRows, error) {
 	return db.Query(db.Rebind(query), args...)
 }
 
 // QueryRowR runs QueryRow after rebinding `?` placeholders for the current driver.
-func (db *DB) QueryRowR(query string, args ...interface{}) *sql.Row {
+func (db *DB) QueryRowR(query string, args ...interface{}) *DatabaseRow {
 	return db.QueryRow(db.Rebind(query), args...)
 }
 
@@ -109,20 +109,26 @@ type DB struct {
 	writeDB *sql.DB
 	// userWrite is the separately backed-up users.db handle for SQLite. Remote
 	// drivers use the shared database handle and table prefixes instead.
-	userWrite          *sql.DB
-	Driver             string
-	backupDir          string
-	serverPath         string
-	usersPath          string
-	serverRead         *sql.DB
-	usersRead          *sql.DB
-	adminIDMap         map[string]string
-	migrationUsersConn *sql.Conn
-	accountKeyMu       sync.RWMutex
-	accountKeyTypes    map[string]AccountKeyType
-	accountKeyColumns  map[string]string
-	closeOnce          sync.Once
-	closeErr           error
+	userWrite           *sql.DB
+	Driver              string
+	backupDir           string
+	serverPath          string
+	usersPath           string
+	serverRead          *sql.DB
+	usersRead           *sql.DB
+	adminIDMap          map[string]string
+	migrationUsersConn  *sql.Conn
+	accountKeyMu        sync.RWMutex
+	accountKeyTypes     map[string]AccountKeyType
+	accountKeyColumns   map[string]string
+	databaseAnomalyMu   sync.Mutex
+	databaseAnomalyHook func(DatabaseAnomaly)
+	databaseAnomalies   map[string]DatabaseAnomaly
+	schemaMu            sync.RWMutex
+	expectedSchema      map[string]map[string]map[string]struct{}
+	trackSchemaExec     bool
+	closeOnce           sync.Once
+	closeErr            error
 }
 
 // Connect establishes a database connection
@@ -588,7 +594,7 @@ func (db *DB) cleanupLibSQLPremigrationSnapshots(now time.Time) error {
 		return fmt.Errorf("close libSQL table list: %w", err)
 	}
 	for _, name := range expired {
-		if _, err := db.writeDB.Exec(`DROP TABLE "` + strings.ReplaceAll(name, `"`, `""`) + `"`); err != nil {
+		if _, err := db.Exec(`DROP TABLE "` + strings.ReplaceAll(name, `"`, `""`) + `"`); err != nil {
 			return fmt.Errorf("drop expired libSQL pre-migration snapshot %q: %w", name, err)
 		}
 	}
@@ -637,7 +643,7 @@ func (db *DB) closeHandles() error {
 	if db.Driver == "sqlite" {
 		var first error
 		for _, handle := range []*sql.DB{db.writeDB, db.userWrite} {
-			if handle != nil {
+			if handle != nil && db.ensureDatabaseWritable(databaseForHandle(db, handle)) == nil {
 				if _, err := handle.Exec("PRAGMA wal_checkpoint(TRUNCATE)"); err != nil && first == nil {
 					first = fmt.Errorf("checkpoint SQLite database: %w", err)
 				}
@@ -996,21 +1002,41 @@ func (db *DB) Exec(query string, args ...any) (sql.Result, error) {
 	if handle == nil {
 		return nil, fmt.Errorf("query spans SQLite server.db and users.db ownership")
 	}
+	if err := db.ensureDatabaseWritable(databaseForHandle(db, handle)); err != nil {
+		return nil, err
+	}
 	if db.Driver == "sqlite" {
 		var result sql.Result
 		err := db.writeFor(context.Background(), handle == db.userWrite, func(tx *sql.Tx) error { var e error; result, e = tx.Exec(query, args...); return e })
+		if err != nil {
+			db.observeDatabaseError(databaseForHandle(db, handle), err)
+		} else {
+			db.recordExecutedSchema(databaseForHandle(db, handle), query)
+		}
 		return result, err
 	}
-	return handle.Exec(query, args...)
+	result, err := handle.Exec(query, args...)
+	if err != nil {
+		db.observeDatabaseError(databaseForHandle(db, handle), err)
+	} else {
+		db.recordExecutedSchema(databaseForHandle(db, handle), query)
+	}
+	return result, err
 }
 
-func (db *DB) Query(query string, args ...any) (*sql.Rows, error) {
+func (db *DB) Query(query string, args ...any) (*DatabaseRows, error) {
 	if db.Driver == "sqlserver" {
 		query = db.Rebind(db.adaptSQL(query))
 	}
 	handle, query := db.routeSQL(query)
 	if handle == nil {
 		return nil, fmt.Errorf("query spans SQLite server.db and users.db ownership")
+	}
+	database := databaseForHandle(db, handle)
+	if sqlQueryMayWrite(query) {
+		if err := db.ensureDatabaseWritable(database); err != nil {
+			return nil, err
+		}
 	}
 	handle = db.readFor(handle)
 	queryTimeout := 5 * time.Second
@@ -1022,12 +1048,13 @@ func (db *DB) Query(query string, args ...any) (*sql.Rows, error) {
 	rows, err := handle.QueryContext(ctx, query, args...)
 	if err != nil {
 		cancel()
+		db.observeDatabaseError(database, err)
 		return nil, err
 	}
-	return rows, nil
+	return &DatabaseRows{rows: rows, db: db, database: database, cancel: cancel}, nil
 }
 
-func (db *DB) QueryRow(query string, args ...any) *sql.Row {
+func (db *DB) QueryRow(query string, args ...any) *DatabaseRow {
 	if db.Driver == "sqlserver" {
 		query = db.Rebind(db.adaptSQL(query))
 	}
@@ -1037,20 +1064,30 @@ func (db *DB) QueryRow(query string, args ...any) *sql.Row {
 		if handle == nil {
 			handle = db.writeDB
 		}
-		return handle.QueryRow("SELECT * FROM cassocial_mixed_database_query_rejected")
+		return &DatabaseRow{row: handle.QueryRow("SELECT * FROM cassocial_mixed_database_query_rejected"), db: db, database: databaseServer}
+	}
+	database := databaseForHandle(db, handle)
+	if sqlQueryMayWrite(query) {
+		if err := db.ensureDatabaseWritable(database); err != nil {
+			return &DatabaseRow{db: db, database: database, err: err}
+		}
 	}
 	handle = db.readFor(handle)
 	ctx, cancel := context.WithCancel(context.Background())
 	time.AfterFunc(5*time.Second, cancel)
-	return handle.QueryRowContext(ctx, query, args...)
+	return &DatabaseRow{row: handle.QueryRowContext(ctx, query, args...), db: db, database: database}
 }
 
 func (db *DB) Ping() error {
 	if err := db.writeDB.Ping(); err != nil {
+		db.observeDatabaseError(databaseServer, err)
 		return err
 	}
 	if db.Driver == "sqlite" && db.userWrite != nil && db.userWrite != db.writeDB {
-		return db.userWrite.Ping()
+		if err := db.userWrite.Ping(); err != nil {
+			db.observeDatabaseError(databaseUsers, err)
+			return err
+		}
 	}
 	return nil
 }
@@ -1128,16 +1165,31 @@ func (db *DB) BeginUsers() (*sql.Tx, error) {
 	if handle == nil {
 		return nil, fmt.Errorf("user database handle unavailable")
 	}
-	return handle.Begin()
+	if err := db.ensureDatabaseWritable(databaseUsers); err != nil {
+		return nil, err
+	}
+	tx, err := handle.Begin()
+	if err != nil {
+		db.observeDatabaseError(databaseForHandle(db, handle), err)
+	}
+	return tx, err
 }
 
-func (db *DB) writeFor(ctx context.Context, users bool, fn func(*sql.Tx) error) error {
+func (db *DB) writeFor(ctx context.Context, users bool, fn func(*sql.Tx) error) (returnErr error) {
+	database := databaseServer
+	if users {
+		database = databaseUsers
+	}
+	defer func() { db.observeDatabaseError(database, returnErr) }()
 	handle := db.writeDB
 	if users {
 		handle = db.userWrite
 	}
 	if handle == nil {
 		return fmt.Errorf("database handle unavailable")
+	}
+	if err := db.ensureDatabaseWritable(database); err != nil {
+		return err
 	}
 	if db.Driver != "sqlite" {
 		tx, err := handle.BeginTx(ctx, nil)
@@ -1339,6 +1391,14 @@ func runSchemaPhases(phases [4][]schemaStatement, apply func(schemaStatement) er
 // in that order on every startup. It preserves rows and uses no migration files
 // or schema-version table.
 func (db *DB) EnsureSchema() error {
+	db.schemaMu.Lock()
+	db.trackSchemaExec = true
+	db.schemaMu.Unlock()
+	defer func() {
+		db.schemaMu.Lock()
+		db.trackSchemaExec = false
+		db.schemaMu.Unlock()
+	}()
 	phases, err := orderedSchemaStatements()
 	if err != nil {
 		return err
@@ -1357,7 +1417,10 @@ func (db *DB) EnsureSchema() error {
 		db.ensureCustomDomainSchemaPhase,
 		db.ensureContactWebhookSchemaPhase,
 	)
-	return runSchemaPhases(phases, db.applySchemaStatement, steps, db.migrateLegacyLearnedOriginScheme)
+	if err := runSchemaPhases(phases, db.applySchemaStatement, steps, db.migrateLegacyLearnedOriginScheme); err != nil {
+		return err
+	}
+	return db.ValidateSchema()
 }
 
 func (db *DB) applySchemaStatement(statement schemaStatement) error {

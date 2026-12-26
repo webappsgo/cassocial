@@ -327,6 +327,7 @@ func (db *DB) ensureUserAccountColumns() error {
 		{"rp_id", rpIDType + " NOT NULL DEFAULT ''"},
 		{"aaguid", "VARCHAR(128)"},
 		{"credential_json", "TEXT NOT NULL DEFAULT '{}'"},
+		{"transports", "TEXT"},
 		{"ack_hash", "CHAR(64)"},
 		{"recovery_hashes", "TEXT"},
 		{"recovery_digest", "CHAR(64)"},
@@ -573,6 +574,9 @@ func (db *DB) ensureNullableUserTimezone() error {
 }
 
 func (db *DB) migrateSQLiteUserTimezone() error {
+	if err := db.ensureDatabaseWritable(databaseUsers); err != nil {
+		return err
+	}
 	table := db.tableName("users")
 	handle := db.userWrite
 	if handle == nil {

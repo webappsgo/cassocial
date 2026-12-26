@@ -393,6 +393,39 @@ func TestMaintenanceModeAllowsReadsBlocksWritesAndReportsHealth(t *testing.T) {
 	}
 }
 
+func TestDatabaseAnomalyEntersReadOnlyMaintenanceAndReportsSafeHealth(t *testing.T) {
+	rt := newTestRouter(t)
+	rt.SetDatabaseAnomaly(store.DatabaseAnomaly{Database: "users", Signal: "driver_error", Code: "sqlite:11"})
+	nextCalls := 0
+	wrapped := rt.maintenanceMiddleware(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		nextCalls++
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	read := httptest.NewRecorder()
+	wrapped.ServeHTTP(read, httptest.NewRequest(http.MethodGet, "/", nil))
+	if read.Code != http.StatusNoContent {
+		t.Fatalf("database-anomaly GET returned %d, want read-only access", read.Code)
+	}
+	write := httptest.NewRecorder()
+	wrapped.ServeHTTP(write, httptest.NewRequest(http.MethodPost, "/api/v1/users/settings", nil))
+	if write.Code != http.StatusServiceUnavailable || write.Header().Get("X-Maintenance-Reason") != "database_anomaly" {
+		t.Fatalf("database-anomaly write returned %d headers=%v body=%s", write.Code, write.Header(), write.Body.String())
+	}
+	status, code, document := rt.healthDocumentForLanguage("fr")
+	if status != "maintenance" || code != http.StatusServiceUnavailable || document.Maintenance == nil {
+		t.Fatalf("database-anomaly health = %q / %d / %#v", status, code, document.Maintenance)
+	}
+	if document.Maintenance.Reason != "database_anomaly" || document.Maintenance.Message != commonI18n.Translate("fr", "health.maintenance.database_anomaly") {
+		t.Fatalf("database-anomaly public health leaked or missed translated values: %#v", document.Maintenance)
+	}
+	if strings.Contains(document.Maintenance.Message, "users") || strings.Contains(document.Maintenance.Message, "sqlite:11") {
+		t.Fatalf("database-anomaly public message contains operational details: %q", document.Maintenance.Message)
+	}
+	if nextCalls != 1 {
+		t.Fatalf("read handler called %d times, want 1", nextCalls)
+	}
+}
+
 func TestHealthStatusPrecedenceMaintenanceAndShutdown(t *testing.T) {
 	rt := newTestRouter(t)
 	probe := server.NewHealthProbe(rt.db, rt.cfg.DataDir, nil)

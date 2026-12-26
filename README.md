@@ -18,7 +18,7 @@ Cassocial is a self-hosted link aggregator and social profile platform. It lets 
 - Internal scheduler for backups, GeoIP, blocklists, certificates, updates, privacy jobs, and queued notifications
 - Compliance standards assessments, breach management, and immutable downloadable reports
 - Browser-session anomaly detection that invalidates changed-network sessions and alerts the account and Server Admins
-- Sensitive account reauthentication from a new country requires a second factor and alerts the account
+- Sensitive account reauthentication from a new country requires a second factor and alerts the account and Server Admins
 - Critical breach alerts for backup downloads without Server Admin authentication and user exports without a matching owner request
 - Database integrity, foreign-key, schema, and typed storage-error checks with read-only maintenance and critical Server Admin alerts
 - Encrypted backup creation, verification, restore, and retention controls

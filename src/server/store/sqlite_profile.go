@@ -230,6 +230,9 @@ func (db *DB) UpdateProfileTheme(theme *ProfileTheme) error {
 				VALUES (source.profile_id, source.background_type, source.background_value, source.button_style,
 					source.button_animation, source.button_shadow, source.font_override, source.custom_css,
 					source.link_thumbnail_position, SYSUTCDATETIME());`, db.tableName("profile_themes"))
+		if err := db.ensureDatabaseWritable(databaseServer); err != nil {
+			return err
+		}
 		_, err := db.writeDB.Exec(rebindSQLServer(query), theme.ProfileID, theme.BackgroundType, theme.BackgroundValue,
 			theme.ButtonStyle, theme.ButtonAnimation, theme.ButtonShadow,
 			theme.FontOverride, theme.CustomCSS, theme.LinkThumbnailPosition)
@@ -300,6 +303,9 @@ func (db *DB) UpdateQRCodeSettings(settings *QRCodeSettings) error {
 				VALUES (source.profile_id, source.size, source.error_correction, source.style,
 					source.dark_color, source.light_color, source.logo_enabled, source.logo_size,
 					source.format, SYSUTCDATETIME());`, db.tableName("qr_code_settings"))
+		if err := db.ensureDatabaseWritable(databaseServer); err != nil {
+			return err
+		}
 		_, err := db.writeDB.Exec(rebindSQLServer(query), settings.ProfileID, settings.Size, settings.ErrorCorrection,
 			settings.Style, settings.DarkColor, settings.LightColor,
 			settings.LogoEnabled, settings.LogoSize, settings.Format)
@@ -381,7 +387,7 @@ func (db *DB) GetServiceByName(name string) (*Service, error) {
 
 // ListServices retrieves services with optional category filter
 func (db *DB) ListServices(category string, limit, offset int) ([]*Service, error) {
-	var rows *sql.Rows
+	var rows *DatabaseRows
 	var err error
 
 	if category != "" && db.Driver == "sqlserver" {
@@ -915,7 +921,7 @@ func (db *DB) GetLinkAnalytics(linkID string, days int) (*LinkAnalytics, error) 
 		return nil, err
 	}
 
-	var rows *sql.Rows
+	var rows *DatabaseRows
 	if db.Driver == "sqlserver" {
 		rows, err = db.QueryR(`
 			SELECT TOP (10) referrer, COUNT(*) as count
@@ -1124,6 +1130,9 @@ func (db *DB) AddProfileTag(profileID, tag string) error {
 			USING (SELECT ? AS profile_id, ? AS tag) AS source
 			ON target.profile_id = source.profile_id AND target.tag = source.tag
 			WHEN NOT MATCHED THEN INSERT (profile_id, tag) VALUES (source.profile_id, source.tag);`, db.tableName("profile_tags"))
+		if err := db.ensureDatabaseWritable(databaseServer); err != nil {
+			return err
+		}
 		_, err := db.writeDB.Exec(rebindSQLServer(query), profileID, tag)
 		return err
 	}

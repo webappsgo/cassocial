@@ -511,6 +511,10 @@ func (rt *Router) verifyUserReauthentication(w http.ResponseWriter, r *http.Requ
 		return
 	}
 	mfaRequired := account.TwoFactorEnabled || len(passkeys) > 0
+	if country, unusual := rt.unusualAccessCountry(r, userID); unusual {
+		mfaRequired = true
+		rt.recordUnusualAccess(r, userID, country)
+	}
 	if mfaRequired && request.SecondFactor == nil {
 		respondAPIError(w, http.StatusUnauthorized, "REAUTHENTICATION_REQUIRED", "fresh identity verification is required")
 		return

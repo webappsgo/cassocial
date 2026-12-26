@@ -30,6 +30,9 @@ type ClusterConfigEntry struct {
 // holding the database's cluster-wide initialization lock. It returns true
 // only for the node that performed the seed.
 func (db *DB) InitializeClusterConfig(ctx context.Context, values map[string]string, nodeID string) (seeded bool, retErr error) {
+	if err := db.ensureDatabaseWritable(databaseServer); err != nil {
+		return false, err
+	}
 	if err := db.requireClusterDatabase(); err != nil {
 		return false, err
 	}
@@ -352,7 +355,11 @@ func readClusterConfigEntries(ctx context.Context, tx *sql.Tx, driver string) ([
 	return entries, nil
 }
 
-func scanClusterConfigEntries(rows *sql.Rows) ([]ClusterConfigEntry, error) {
+func scanClusterConfigEntries(rows interface {
+	Next() bool
+	Scan(...any) error
+	Err() error
+}) ([]ClusterConfigEntry, error) {
 	entries := make([]ClusterConfigEntry, 0)
 	for rows.Next() {
 		var entry ClusterConfigEntry
@@ -404,7 +411,11 @@ func readClusterSecretEntries(ctx context.Context, tx *sql.Tx, driver string) ([
 	return entries, nil
 }
 
-func scanClusterSecretEntries(rows *sql.Rows) ([]ClusterSecretEntry, error) {
+func scanClusterSecretEntries(rows interface {
+	Next() bool
+	Scan(...any) error
+	Err() error
+}) ([]ClusterSecretEntry, error) {
 	entries := make([]ClusterSecretEntry, 0)
 	for rows.Next() {
 		var entry ClusterSecretEntry
