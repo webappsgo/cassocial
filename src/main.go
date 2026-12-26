@@ -90,6 +90,52 @@ func detectSupervisedRestart() bool {
 	return supervisedRestartAvailable(runtime.GOOS, svcmgr.DetectLinuxManager(), platformServiceMode, os.Getenv)
 }
 
+func duplicateStartupListener(listener net.Listener) (net.Listener, error) {
+	if listener == nil {
+		return nil, nil
+	}
+	tcpListener, ok := listener.(*net.TCPListener)
+	if !ok {
+		return nil, fmt.Errorf("startup listener type %T cannot be duplicated", listener)
+	}
+	file, err := tcpListener.File()
+	if err != nil {
+		return nil, fmt.Errorf("duplicate startup listener: %w", err)
+	}
+	defer file.Close()
+	duplicate, err := net.FileListener(file)
+	if err != nil {
+		return nil, fmt.Errorf("open duplicated startup listener: %w", err)
+	}
+	return duplicate, nil
+}
+
+func startStartupDatabaseMaintenance(cfg *config.Config, listener, httpsListener net.Listener, serviceSignals <-chan os.Signal, recover func(context.Context) error) (bool, error) {
+	maintenanceListener, err := duplicateStartupListener(listener)
+	if err != nil {
+		return false, err
+	}
+	maintenanceHTTPSListener, err := duplicateStartupListener(httpsListener)
+	if err != nil {
+		if maintenanceListener != nil {
+			_ = maintenanceListener.Close()
+		}
+		return false, err
+	}
+	maintenanceServer, err := server.NewStartupMaintenanceServer(cfg, Version, "database_connection")
+	if err != nil {
+		if maintenanceListener != nil {
+			_ = maintenanceListener.Close()
+		}
+		if maintenanceHTTPSListener != nil {
+			_ = maintenanceHTTPSListener.Close()
+		}
+		return false, err
+	}
+	maintenanceServer.SetStartupMaintenanceDashboard(handler.NewStartupMaintenanceDashboard(cfg))
+	return maintenanceServer.StartStartupMaintenance(maintenanceListener, maintenanceHTTPSListener, serviceSignals, recover)
+}
+
 func main() {
 	os.Exit(run(os.Args[1:]))
 }
@@ -471,13 +517,7 @@ func run(args []string) int {
 	db, dbErr := store.ConnectWithDBDir(cfg.Database.Driver, cfg.Database.ConnectionString(), dbPath, cfg.Database.Token, cfg.BackupDir)
 	if dbErr != nil {
 		log.Printf("Database connection failed; entering startup maintenance: %v", dbErr)
-		maintenanceServer, maintenanceErr := server.NewStartupMaintenanceServer(cfg, Version, "database_connection")
-		if maintenanceErr != nil {
-			log.Printf("Failed to create startup maintenance server: %v", maintenanceErr)
-			return 1
-		}
-		maintenanceServer.SetStartupMaintenanceDashboard(handler.NewStartupMaintenanceDashboard(cfg))
-		recovered, maintenanceErr := maintenanceServer.StartStartupMaintenance(privilegedListener, privilegedHTTPSListener, platformServiceSignals, func(ctx context.Context) error {
+		recovered, maintenanceErr := startStartupDatabaseMaintenance(cfg, privilegedListener, privilegedHTTPSListener, platformServiceSignals, func(ctx context.Context) error {
 			if err := ctx.Err(); err != nil {
 				return err
 			}
@@ -497,7 +537,7 @@ func run(args []string) int {
 			return nil
 		})
 		if maintenanceErr != nil {
-			log.Printf("Startup maintenance server stopped with error: %v", maintenanceErr)
+			log.Printf("Startup maintenance recovery failed: %v", maintenanceErr)
 			return 1
 		}
 		if !recovered {
@@ -507,14 +547,7 @@ func run(args []string) int {
 		log.Println("Ensuring database schema...")
 		if schemaErr := db.EnsureSchema(); schemaErr != nil {
 			log.Printf("Database schema initialization failed; entering startup maintenance: %v", schemaErr)
-			maintenanceServer, maintenanceErr := server.NewStartupMaintenanceServer(cfg, Version, "database_connection")
-			if maintenanceErr != nil {
-				log.Printf("Failed to create startup maintenance server: %v", maintenanceErr)
-				_ = db.Close()
-				return 1
-			}
-			maintenanceServer.SetStartupMaintenanceDashboard(handler.NewStartupMaintenanceDashboard(cfg))
-			recovered, maintenanceErr := maintenanceServer.StartStartupMaintenance(privilegedListener, privilegedHTTPSListener, platformServiceSignals, func(ctx context.Context) error {
+			recovered, maintenanceErr := startStartupDatabaseMaintenance(cfg, privilegedListener, privilegedHTTPSListener, platformServiceSignals, func(ctx context.Context) error {
 				if err := ctx.Err(); err != nil {
 					return err
 				}
@@ -524,7 +557,7 @@ func run(args []string) int {
 				return db.EnsureSchema()
 			})
 			if maintenanceErr != nil {
-				log.Printf("Startup maintenance server stopped with error: %v", maintenanceErr)
+				log.Printf("Startup maintenance recovery failed: %v", maintenanceErr)
 				_ = db.Close()
 				return 1
 			}
@@ -534,10 +567,30 @@ func run(args []string) int {
 			}
 		}
 	}
-	if completed, recoveryErr := serverservice.RecoverStandaloneClusterLeave(db, cfg.ConfigDir, cfg.DataDir, cfg.LogDir); recoveryErr != nil {
-		log.Printf("Failed to recover cluster self-removal: %v", recoveryErr)
-		return 1
-	} else if completed {
+	clusterLeaveCompleted := false
+	recoverClusterLeave := func(ctx context.Context) error {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if err := db.Ping(); err != nil {
+			return err
+		}
+		var recoveryErr error
+		clusterLeaveCompleted, recoveryErr = serverservice.RecoverStandaloneClusterLeave(db, cfg.ConfigDir, cfg.DataDir, cfg.LogDir)
+		return recoveryErr
+	}
+	if recoveryErr := recoverClusterLeave(context.Background()); recoveryErr != nil {
+		log.Printf("Cluster self-removal recovery failed; entering startup maintenance: %v", recoveryErr)
+		recovered, maintenanceErr := startStartupDatabaseMaintenance(cfg, privilegedListener, privilegedHTTPSListener, platformServiceSignals, recoverClusterLeave)
+		if maintenanceErr != nil {
+			log.Printf("Startup maintenance recovery failed: %v", maintenanceErr)
+			return 1
+		}
+		if !recovered {
+			return 0
+		}
+	}
+	if clusterLeaveCompleted {
 		if closeErr := db.Close(); closeErr != nil {
 			log.Printf("Failed to close shared database after cluster self-removal: %v", closeErr)
 			return 1
@@ -549,13 +602,51 @@ func run(args []string) int {
 		}
 		db, err = store.ConnectWithDBDir(cfg.Database.Driver, cfg.Database.ConnectionString(), filepath.Join(cfg.DataDir, "db"), cfg.Database.Token, cfg.BackupDir)
 		if err != nil {
-			log.Printf("Failed to open standalone database after cluster self-removal: %v", err)
-			return 1
+			log.Printf("Standalone database open failed after cluster self-removal; entering startup maintenance: %v", err)
+			dbPath := filepath.Join(cfg.DataDir, "db")
+			recovered, maintenanceErr := startStartupDatabaseMaintenance(cfg, privilegedListener, privilegedHTTPSListener, platformServiceSignals, func(ctx context.Context) error {
+				if err := ctx.Err(); err != nil {
+					return err
+				}
+				candidate, err := store.ConnectWithDBDir(cfg.Database.Driver, cfg.Database.ConnectionString(), dbPath, cfg.Database.Token, cfg.BackupDir)
+				if err != nil {
+					return err
+				}
+				if err := candidate.EnsureSchema(); err != nil {
+					_ = candidate.Close()
+					return err
+				}
+				db = candidate
+				return nil
+			})
+			if maintenanceErr != nil {
+				log.Printf("Startup maintenance recovery failed: %v", maintenanceErr)
+				return 1
+			}
+			if !recovered {
+				return 0
+			}
 		}
 		if err := db.EnsureSchema(); err != nil {
-			log.Printf("Failed to verify standalone database after cluster self-removal: %v", err)
-			_ = db.Close()
-			return 1
+			log.Printf("Standalone database schema check failed after cluster self-removal; entering startup maintenance: %v", err)
+			recovered, maintenanceErr := startStartupDatabaseMaintenance(cfg, privilegedListener, privilegedHTTPSListener, platformServiceSignals, func(ctx context.Context) error {
+				if err := ctx.Err(); err != nil {
+					return err
+				}
+				if err := db.Ping(); err != nil {
+					return err
+				}
+				return db.EnsureSchema()
+			})
+			if maintenanceErr != nil {
+				log.Printf("Startup maintenance recovery failed: %v", maintenanceErr)
+				_ = db.Close()
+				return 1
+			}
+			if !recovered {
+				_ = db.Close()
+				return 0
+			}
 		}
 	}
 	if isSharedClusterDatabase(db.Driver) {
@@ -579,20 +670,14 @@ func run(args []string) int {
 		}
 		if err := reloadClusterConfig(context.Background()); err != nil {
 			log.Printf("Shared cluster configuration failed; entering startup maintenance: %v", err)
-			maintenanceServer, maintenanceErr := server.NewStartupMaintenanceServer(cfg, Version, "database_connection")
-			if maintenanceErr != nil {
-				log.Printf("Failed to create startup maintenance server: %v", maintenanceErr)
-				return 1
-			}
-			maintenanceServer.SetStartupMaintenanceDashboard(handler.NewStartupMaintenanceDashboard(cfg))
-			recovered, maintenanceErr := maintenanceServer.StartStartupMaintenance(privilegedListener, privilegedHTTPSListener, platformServiceSignals, func(ctx context.Context) error {
+			recovered, maintenanceErr := startStartupDatabaseMaintenance(cfg, privilegedListener, privilegedHTTPSListener, platformServiceSignals, func(ctx context.Context) error {
 				if err := db.Ping(); err != nil {
 					return err
 				}
 				return reloadClusterConfig(ctx)
 			})
 			if maintenanceErr != nil {
-				log.Printf("Startup maintenance server stopped with error: %v", maintenanceErr)
+				log.Printf("Startup maintenance recovery failed: %v", maintenanceErr)
 				return 1
 			}
 			if !recovered {
@@ -613,18 +698,27 @@ func run(args []string) int {
 	}
 	defer func() { _ = db.Close() }()
 	if err := serverservice.RecoverEncryptionKeyRotation(cfg, db); err != nil {
-		log.Printf("Failed to recover encryption key rotation: %v", err)
-		return 1
+		log.Printf("Encryption key recovery failed; entering startup maintenance: %v", err)
+		recovered, maintenanceErr := startStartupDatabaseMaintenance(cfg, privilegedListener, privilegedHTTPSListener, platformServiceSignals, func(ctx context.Context) error {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			if err := db.Ping(); err != nil {
+				return err
+			}
+			return serverservice.RecoverEncryptionKeyRotation(cfg, db)
+		})
+		if maintenanceErr != nil {
+			log.Printf("Startup maintenance recovery failed: %v", maintenanceErr)
+			return 1
+		}
+		if !recovered {
+			return 0
+		}
 	}
 	if err := db.MigrateLegacyMFACredentials(cfg.Server.Security.EncryptionKey); err != nil {
 		log.Printf("Legacy TOTP migration failed; entering startup maintenance: %v", err)
-		maintenanceServer, maintenanceErr := server.NewStartupMaintenanceServer(cfg, Version, "database_connection")
-		if maintenanceErr != nil {
-			log.Printf("Failed to create startup maintenance server: %v", maintenanceErr)
-			return 1
-		}
-		maintenanceServer.SetStartupMaintenanceDashboard(handler.NewStartupMaintenanceDashboard(cfg))
-		recovered, maintenanceErr := maintenanceServer.StartStartupMaintenance(privilegedListener, privilegedHTTPSListener, platformServiceSignals, func(ctx context.Context) error {
+		recovered, maintenanceErr := startStartupDatabaseMaintenance(cfg, privilegedListener, privilegedHTTPSListener, platformServiceSignals, func(ctx context.Context) error {
 			if err := ctx.Err(); err != nil {
 				return err
 			}
@@ -634,7 +728,7 @@ func run(args []string) int {
 			return db.MigrateLegacyMFACredentials(cfg.Server.Security.EncryptionKey)
 		})
 		if maintenanceErr != nil {
-			log.Printf("Startup maintenance server stopped with error: %v", maintenanceErr)
+			log.Printf("Startup maintenance recovery failed: %v", maintenanceErr)
 			return 1
 		}
 		if !recovered {
@@ -642,26 +736,77 @@ func run(args []string) int {
 		}
 	}
 	if err := serverservice.RecoverInstallationSecretRotation(cfg.ConfigDir, cfg.LogDir, db); err != nil {
-		log.Printf("Failed to recover installation secret rotation: %v", err)
-		return 1
+		log.Printf("Installation secret recovery failed; entering startup maintenance: %v", err)
+		recovered, maintenanceErr := startStartupDatabaseMaintenance(cfg, privilegedListener, privilegedHTTPSListener, platformServiceSignals, func(ctx context.Context) error {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			if err := db.Ping(); err != nil {
+				return err
+			}
+			return serverservice.RecoverInstallationSecretRotation(cfg.ConfigDir, cfg.LogDir, db)
+		})
+		if maintenanceErr != nil {
+			log.Printf("Startup maintenance recovery failed: %v", maintenanceErr)
+			return 1
+		}
+		if !recovered {
+			return 0
+		}
 	}
 	if err := serverservice.AdoptPGPKeypairMetadata(cfg.ConfigDir, db, time.Now().UTC()); err != nil {
-		log.Printf("Failed to recover PGP key metadata: %v", err)
-		return 1
+		log.Printf("PGP metadata recovery failed; entering startup maintenance: %v", err)
+		recovered, maintenanceErr := startStartupDatabaseMaintenance(cfg, privilegedListener, privilegedHTTPSListener, platformServiceSignals, func(ctx context.Context) error {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			if err := db.Ping(); err != nil {
+				return err
+			}
+			return serverservice.AdoptPGPKeypairMetadata(cfg.ConfigDir, db, time.Now().UTC())
+		})
+		if maintenanceErr != nil {
+			log.Printf("Startup maintenance recovery failed: %v", maintenanceErr)
+			return 1
+		}
+		if !recovered {
+			return 0
+		}
 	}
-	_, primaryAdminErr := db.GetPrimaryAdmin()
+	var primaryAdminErr error
+	var initialized string
+	loadSetupState := func(ctx context.Context) error {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if err := db.Ping(); err != nil {
+			return err
+		}
+		_, primaryAdminErr = db.GetPrimaryAdmin()
+		if primaryAdminErr != nil && !errors.Is(primaryAdminErr, sql.ErrNoRows) {
+			return primaryAdminErr
+		}
+		var setupStateErr error
+		initialized, setupStateErr = db.GetSetting("initialized")
+		if setupStateErr != nil && !errors.Is(setupStateErr, sql.ErrNoRows) {
+			return setupStateErr
+		}
+		return nil
+	}
+	if err := loadSetupState(context.Background()); err != nil {
+		log.Printf("Database setup-state check failed; entering startup maintenance: %v", err)
+		recovered, maintenanceErr := startStartupDatabaseMaintenance(cfg, privilegedListener, privilegedHTTPSListener, platformServiceSignals, loadSetupState)
+		if maintenanceErr != nil {
+			log.Printf("Startup maintenance recovery failed: %v", maintenanceErr)
+			return 1
+		}
+		if !recovered {
+			return 0
+		}
+	}
 	var setupTokenStore *server.SetupTokenStore
 	setupTokenToDisclose := ""
 	setupTokenPendingMessage := ""
-	if primaryAdminErr != nil && !errors.Is(primaryAdminErr, sql.ErrNoRows) {
-		log.Printf("Failed to check primary Server Admin: %v", primaryAdminErr)
-		return 1
-	}
-	initialized, setupStateErr := db.GetSetting("initialized")
-	if setupStateErr != nil && !errors.Is(setupStateErr, sql.ErrNoRows) {
-		log.Printf("Failed to check setup state: %v", setupStateErr)
-		return 1
-	}
 	if config.IsTruthy(initialized) {
 		if existing, err := server.OpenSetupTokenStore(cfg.ConfigDir); err == nil {
 			if err := existing.Invalidate(); err != nil {

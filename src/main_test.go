@@ -2,6 +2,9 @@ package main
 
 import (
 	"bytes"
+	"context"
+	"errors"
+	"fmt"
 	"io"
 	"log"
 	"net"
@@ -12,10 +15,77 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/webappsgo/cassocial/src/config"
 	"github.com/webappsgo/cassocial/src/server"
 )
+
+func TestStartupDatabaseRecoveryReusesPreboundListener(t *testing.T) {
+	prebound, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("bind prebound listener: %v", err)
+	}
+	defer prebound.Close()
+
+	configDir := t.TempDir()
+	dataDir := t.TempDir()
+	logDir := t.TempDir()
+	address := prebound.Addr().(*net.TCPAddr)
+	cfg := &config.Config{ConfigDir: configDir, DataDir: dataDir, LogDir: logDir}
+	cfg.Server.Address = "127.0.0.1"
+	cfg.Server.Port = address.Port
+	cfg.Server.Maintenance.SelfHealing.RetryInterval = "1ms"
+	cfg.Server.Maintenance.SelfHealing.MaxAttempts = 3
+
+	client := &http.Client{Timeout: time.Second}
+	attempts := 0
+	recovered, err := startStartupDatabaseMaintenance(cfg, prebound, nil, nil, func(context.Context) error {
+		attempts++
+		if attempts == 1 {
+			response, requestErr := client.Get("http://" + prebound.Addr().String() + "/server/healthz")
+			if requestErr != nil {
+				return fmt.Errorf("health listener unavailable during database recovery: %w", requestErr)
+			}
+			_ = response.Body.Close()
+			if response.StatusCode != http.StatusServiceUnavailable {
+				return fmt.Errorf("maintenance health status = %d, want %d", response.StatusCode, http.StatusServiceUnavailable)
+			}
+			return errors.New("database is still unavailable")
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("startup database recovery: %v", err)
+	}
+	if !recovered || attempts != 2 {
+		t.Fatalf("recovered = %v, attempts = %d; want true and 2", recovered, attempts)
+	}
+
+	normalServer := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	})}
+	serveResult := make(chan error, 1)
+	go func() { serveResult <- normalServer.Serve(prebound) }()
+	response, err := client.Get("http://" + prebound.Addr().String())
+	if err != nil {
+		_ = normalServer.Close()
+		<-serveResult
+		t.Fatalf("normal server could not reuse listener after maintenance: %v", err)
+	}
+	_ = response.Body.Close()
+	if response.StatusCode != http.StatusOK {
+		_ = normalServer.Close()
+		<-serveResult
+		t.Fatalf("normal server status = %d, want %d", response.StatusCode, http.StatusOK)
+	}
+	if err := normalServer.Close(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+		t.Fatalf("close normal server: %v", err)
+	}
+	if err := <-serveResult; !errors.Is(err, http.ErrServerClosed) {
+		t.Fatalf("normal server serve result = %v, want http.ErrServerClosed", err)
+	}
+}
 
 // captureStdout captures everything written to os.Stdout during f().
 func captureStdout(t *testing.T, f func()) string {
