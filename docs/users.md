@@ -46,6 +46,22 @@ where available. Link forms accept a destination URL and display information,
 and support reordering and removal. The server validates ownership and all
 submitted values before saving changes.
 
+## Custom domains
+
+Manage domains at `/users/domains`. When adding one, choose the account page or
+one of your public profiles as its target; the account page is selected by
+default. You must publish the displayed TXT ownership record before the domain
+can serve pages. A verified domain targeting a profile serves it at `/` and its
+QR image at `/qr`. You can change the target later from the domain details page.
+The API accepts the same optional target when creating a domain and provides a
+separate target update route. A domain name added below one of your verified
+domains is verified automatically and does not count against your domain
+limit. The parent domain details page can pause or resume coverage; pausing
+suspends covered names and resuming restores only names paused by that setting.
+Web serving is enabled when the domain is added. You can turn it off on the
+domain details page; disabled domains return `404`, stop certificate renewal,
+and are not used as canonical URLs. This does not change other uses of the name.
+
 ## Account settings and security
 
 | Path | Purpose |

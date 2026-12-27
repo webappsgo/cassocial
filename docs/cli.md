@@ -159,10 +159,17 @@ request deadline ends retries with the last error. When retryable failures
 remain after the configured attempts, the client tries each configured cluster
 URL once with a fresh request; authentication and other final responses do not
 trigger failover.
-`--format` works before the command or after its arguments.
-Response format precedence is `--format`,
+`--output` works before the command or after its arguments.
+Response format precedence is `--output`,
 `CASSOCIAL_OUTPUT_FORMAT`, `output.format` in `cli.yml`, then `table`.
 Supported formats are `table`, `json`, and `plain`.
+`output.pager` accepts `auto`, `always`, or `never` and defaults to `auto`.
+Automatic paging applies only to long table or plain output when stdin and
+stdout are terminals and `TERM` is not `dumb`; JSON output stays unpaged.
+`always` pages command output sent to a terminal, and `never` prints directly.
+The pager command comes from `PAGER` (split on spaces, without a shell), then
+`less`, then `more`. Missing or unstartable pagers fall back to direct output.
+Prompts, TUI screens, and streamed output are never paged.
 Color and emoji output require a TTY. A non-empty `NO_COLOR` always disables
 both, including when `--color=on` is passed. On `TERM=dumb`, configured color
 and all emoji output remain disabled; an explicit `--color=on` can restore ANSI

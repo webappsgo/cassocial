@@ -231,9 +231,11 @@ cookie does not authorize API requests.
 | Method | Path | Authentication | Purpose |
 |--------|------|----------------|---------|
 | `GET` | `/api/{api_version}/users` | Regular User | Read the caller's account summary |
-| `GET`, `POST` | `/api/{api_version}/users/domains` | Regular User | List owned custom domains or add one and receive its random TXT ownership token plus routing instructions |
-| `GET`, `DELETE` | `/api/{api_version}/users/domains/{domain}` | Regular User | Read or remove an owned custom domain |
+| `GET`, `POST` | `/api/{api_version}/users/domains` | Regular User | List owned custom domains or add one with an optional main-namespace/profile target; the response includes web and subdomain-use states, and a covered name is active without a TXT token |
+| `GET`, `DELETE` | `/api/{api_version}/users/domains/{domain}` | Regular User | Read or remove an owned custom domain; reads include the current public verification token |
 | `POST` | `/api/{api_version}/users/domains/{domain}/target` | Regular User | Set the domain target to the owner's main namespace (`{"target":null}`) or one of their public profiles (`{"target":{"type":"profile","id":"…"}}`) |
+| `POST` | `/api/{api_version}/users/domains/{domain}/subdomains` | Regular User | Switch subdomain coverage with `{"cover_subdomains":true}` or `{"cover_subdomains":false}` |
+| `POST` | `/api/{api_version}/users/domains/{domain}/web` | Regular User | Set web serving on or off with `{"web_enabled":true}` or `{"web_enabled":false}` |
 | `POST` | `/api/{api_version}/users/domains/{domain}/verify` | Regular User | Check the `_verify.{domain}` TXT record and activate the verified domain |
 | `GET` | `/api/{api_version}/users/domains/{domain}/dns` | Regular User | Read ownership and routing DNS instructions |
 | `GET`, `POST` | `/api/{api_version}/users/domains/{domain}/ssl` | Regular User | Read SSL status or configure and issue a certificate with HTTP-01, TLS-ALPN-01, or DNS-01 |
@@ -266,6 +268,23 @@ account profile. The profile ID is the opaque string ID returned by the profile
 API. A target owned by another account or a private profile returns `404`.
 Changes apply immediately and are recorded in the domain audit history. If the
 selected profile is deleted, its domains return to the account profile.
+On a custom domain targeting a public profile, `GET /` renders that profile and
+`GET /qr` returns its QR image. The standard `/{slug}` and `/{slug}/qr` routes
+remain available on the primary host.
+The create request accepts the same optional `target`; omitting it or sending
+`null` selects the main account page. A target that is not owned and public
+returns `404`, and the failed create leaves no domain record behind.
+Web serving and subdomain coverage are on by default. A name added under the
+same owner's verified covering domain becomes active without another TXT
+record and does not count against the domain limit. Turn coverage off from the
+parent domain details page or with the subdomains route; covered children are
+suspended with their targets kept. Turning it back on restores only children
+suspended for that reason. A suspended child can request its own TXT challenge
+through the verification action, which clears its parent relationship. Turn web
+serving off from the domain details page or with the web route above; the domain
+then returns `404`, is excluded from certificate renewal and canonical URL
+selection, while other domain uses remain unchanged. `GET /dns` returns the
+verification token and routing instructions for the owner.
 | `PATCH` | `/api/{api_version}/users` | Regular User | Update the same five account fields as `PATCH /users/settings`; returns the full account settings object, rejects unknown fields with `400`, and rejects `email` with `422` |
 | `GET`, `PATCH` | `/api/{api_version}/users/settings` | Regular User | Read or update the flat account fields (`display_name`, `bio`, `location`, `website`, `timezone`) |
 | `GET`, `PATCH` | `/api/{api_version}/users/settings/privacy` | Regular User | Read or update profile visibility and privacy preferences, including nullable `use_tor_network` when the server allows overrides |
@@ -354,7 +373,8 @@ capability in the request body and never places it in the URL.
 Ready export files are downloaded from `/users/data/export/{id}` or
 `/api/{api_version}/users/data/export/{export_id}`. Both routes are
 owner-scoped, return only ready unexpired exports, and send private no-store
-headers.
+headers. The JSON export includes the account's daily API request totals with
+its other owned resource data.
 
 The public short-link redirect is `GET /s/{code}`. The click redirect is
 `GET /links/{id}/click`.
