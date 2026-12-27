@@ -26,6 +26,10 @@ directory; paths containing `..` segments or control characters are rejected.
 `--backup` overrides the platform backup location, while `--cache` selects the
 cache directory. Equivalent `CONFIG_DIR`, `DATA_DIR`, `CACHE_DIR`, `LOG_DIR`,
 and `BACKUP_DIR` environment variables are supported.
+With no flag or environment override, `backup.dir` in the merged configuration
+sets the primary backup location. If that directory is unavailable, backups
+use `{data_dir}/backup/` until verified sync-back succeeds; backup listing,
+testing, and restore search both paths.
 `--port` accepts one port or an `HTTP,HTTPS` pair such as `8090,8443`; the pair
 requires SSL to be enabled and starts both listeners, with HTTP redirecting to
 HTTPS. `PORT` and `server.port` use the same pair syntax.

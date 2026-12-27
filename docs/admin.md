@@ -151,6 +151,14 @@ destination. Add `--password <value>` to create an encrypted `.tar.gz.enc`
 archive. Optional SSL files and other data-directory files can be included with
 `--include-ssl` and `--include-data`.
 
+The primary directory comes from `--backup`, `BACKUP_DIR`, `backup.dir`, or the
+platform default, in that order. If it is unavailable, verified archives go to
+`{data_dir}/backup/` and the run logs one warning naming both paths. Cassocial
+tries to sync fallback archives back at startup and before backup runs. It
+copies full backups before incrementals, verifies each copied file's SHA-256,
+and removes the fallback copy only after verification. Listings, backup tests,
+and restores search both directories.
+
 Use the **Test a backup** form on `/server/{admin_path}/backup` to verify the
 default restore set or choose one archive. The default set is the newest full
 backup by its UTC date in the filename plus the present daily and hourly

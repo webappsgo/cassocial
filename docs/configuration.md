@@ -39,6 +39,17 @@ Set `CONFIG_DIR`, `DATA_DIR`, or `LOG_DIR` to override the corresponding
 directory. The server accepts `--config`, `--data`, and `--log` as command-line
 overrides.
 
+Each directory is resolved on every startup using flag, environment variable,
+the matching `*.dir` setting, then the platform default. The primary backup
+directory uses `--backup`, `BACKUP_DIR`, and `backup.dir` in that order. When
+the primary cannot be written, Cassocial writes verified backups to
+`{data_dir}/backup/`; it retries sync-back before each backup run and retains
+unsynced files until the primary copy is verified. Backup listings, tests, and
+restores search both locations. `backup.state` in the data directory records
+the stable default primary path and which directories have held backups; a
+remote primary that has held a backup must contain its `.cassocial-backup`
+marker when it becomes available again.
+
 ## Files
 
 | File | Purpose |
@@ -120,7 +131,7 @@ terminal output. They always override file values and are never saved:
 
 | Variables | Purpose |
 |-----------|---------|
-| `CONFIG_DIR`, `DATA_DIR`, `CACHE_DIR`, `LOG_DIR`, `DATABASE_DIR`, `BACKUP_DIR` | Runtime paths; flags take precedence where available. |
+| `CONFIG_DIR`, `DATA_DIR`, `CACHE_DIR`, `LOG_DIR`, `DATABASE_DIR`, `BACKUP_DIR` | Runtime paths; command-line flags take precedence where available. `BACKUP_DIR` overrides `backup.dir`. |
 | `PORT`, `LISTEN`, `DOMAIN`, `HOSTNAME`, `MODE`, `DEBUG`, `PID_FILE`, `TZ` | Listener, hostname, mode, process, and timezone settings. `HOSTNAME` is a runtime-provided fallback. |
 | `CASSOCIAL_OUTPUT_COLOR`, `CASSOCIAL_OUTPUT_EMOJI`, `NO_COLOR`, `TERM` | Terminal output preferences and terminal capability. |
 
@@ -566,6 +577,7 @@ are ignored with a warning.
 | `server.restore.max_archive_size`, `.max_expanded_size`, `.max_files`, `.max_file_size`, `.max_ratio` | Limits checked before and during backup archive extraction. |
 | `scheduler.tasks.backup_daily.enabled`, `.schedule` | Daily full backup and differential task state and schedule. Retention remains under `server.backup.retention`. |
 | `scheduler.tasks.backup_hourly.enabled`, `.schedule` | Optional cumulative hourly differential task; disabled by default. |
+| `scheduler.tasks.disk_check.enabled`, `.schedule` | Checks disk pressure every five minutes and syncs backups waiting in the fallback to an available primary. |
 | `scheduler.tasks.notification_queue.enabled`, `.schedule` | Send queued breach notices and record delivery failures without retrying failed emails; runs every minute by default. |
 | `scheduler.tasks.public_ip_refresh.enabled`, `.schedule` | Refresh the validated public IP snapshot on startup and every 12 hours; external lookups are tried per address family, with local IPv6 as the only interface fallback. |
 | `server.notifications.webui.position` | Toast placement: `top-right`, `top-left`, `bottom-right`, or `bottom-left`. |
