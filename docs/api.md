@@ -104,6 +104,9 @@ while local interfaces provide only the IPv6 fallback. A
 `healthy`, `degraded`, or `restart_required` response uses HTTP 200;
 `unhealthy`, `maintenance`, and `shutting_down` use HTTP 503. Overlay feature
 statuses are limited to `disabled`, `starting`, `healthy`, or `unavailable`.
+When a live configuration change needs a restart, JSON and text include
+`pending_restart` and `restart_reason`; the health page lists the affected
+settings under the restart status.
 Health output never includes credentials, private addresses, filesystem paths,
 or provider error details. The optional root alias is enabled with
 `server.healthz.root.enabled: true`.
@@ -111,6 +114,9 @@ or provider error details. The optional root alias is enabled with
 During maintenance, the health response includes the reason, operator-facing
 message, start time, and self-healing state. The server-rendered health page
 shows those values and the last and next recovery attempt times when present.
+The page always includes a same-URL Refresh link. With JavaScript, it adds a
+30-second refresh countdown with Pause and Resume controls; reduced-motion
+visitors start paused. The link remains available when JavaScript is disabled.
 
 When health is `degraded` for a reason that is not represented by a component
 check, JSON includes a `degraded_reasons` array. Plain text prints the codes on
