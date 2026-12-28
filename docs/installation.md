@@ -95,6 +95,8 @@ ONLOGON scheduled task on Windows. FreeBSD has no per-user service manager, so
 the command prints guidance and exits successfully. Linux system installs use
 the detected service manager (systemd, OpenRC, SysVinit, runit, or s6), while
 FreeBSD uses rc.d and macOS uses launchd.
+Generated systemd and OpenRC units set `HOME` to the resolved data directory,
+which is owned by the service account.
 
 Use `cassocial --service start|stop|restart|status` to manage an installed
 service, and `cassocial --service --disable` to disable automatic startup.

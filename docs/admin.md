@@ -87,6 +87,11 @@ The current browser administration interface includes these pages:
 | `/server/{admin_path}/pages/help` | Edit the public Help page content |
 | `/server/{admin_path}/pages/help/mcp` | Edit and persist the project-specific MCP connection guide |
 | `/server/{admin_path}/info` | View build version, runtime environment, database driver, and optional dependency status |
+| `/server/{admin_path}/metrics` | Configure Prometheus and Grafana service tokens, root aliases, optional system and runtime metrics, and outbound Loki delivery |
+| `/server/{admin_path}/web` | Configure CORS, the optional root health alias, and Clear-Site-Data behavior |
+| `/server/{admin_path}/web/robots` | Configure crawler Allow and Disallow paths and review the rendered `robots.txt` |
+| `/server/{admin_path}/web/security` | Configure security.txt contacts, expiration, keyservers, and review the rendered file |
+| `/server/{admin_path}/web/well-known` | Review supported well-known entries, their source and status, and open previews |
 | `/server/{admin_path}/scheduler` | View built-in task schedules and current-process run counts, update schedules, enable or disable tasks, and queue a task to run now |
 | `/server/{admin_path}/logs` | View bounded recent tails of access, error, audit, security, and server logs |
 | `/server/{admin_path}/email` | Configure and test SMTP |
@@ -99,7 +104,7 @@ The current browser administration interface includes these pages:
 | `/server/{admin_path}/compliance/breaches` | Record, investigate, notify, and resolve data breaches |
 | `/server/{admin_path}/announcements` | Schedule site-wide messages, edit active windows, and allow visitor dismissal |
 | `/server/{admin_path}/footer` | Edit the localized custom footer HTML, preview raw and sanitized markup, and reset to the built-in footer |
-| `/server/{admin_path}/backup` | Configure daily full and differential backups, optional hourly differentials, encryption, retention, and restore limits; create and test backups, review the inventory, and download archives |
+| `/server/{admin_path}/backup` | Configure daily and hourly backups, encryption, and retention; create and test backups, review the inventory, restore an archive, and download archives |
 | `/server/{admin_path}/network/i2p` | Configure the I2P eepsite, inspect provider status, restart, or regenerate its address |
 | `/server/{admin_path}/network/tor` | Configure the Tor hidden service and outbound network preference, inspect its status, or restart it |
 | `/server/{admin_path}/network/geoip` | Configure country filtering and GeoIP dataset presets |
@@ -111,7 +116,7 @@ The current browser administration interface includes these pages:
 | `/server/{admin_path}/moderation/users` | Search Regular Users, review masked profile/security activity, assign roles, manage account access and schedule confirmed deletion |
 | `/server/{admin_path}/users/roles` | View built-in and custom Regular User roles, edit custom permissions, and reassign users before deleting a custom role |
 | `/server/{admin_path}/users/invites` | Create username- and role-bound, single-use Regular User invitations, list and revoke them; newly issued codes are shown once |
-| `/server/{admin_path}/admins/invite` | Create and list the current Server Admin's invitations, reveal a new URL once, and revoke owned invitations |
+| `/server/{admin_path}/admins` | List the current Server Admin's invitations and create form; invitation creation returns a no-store one-use result page directly from its POST action |
 | `/server/{admin_path}/security/reports` | Review encrypted vulnerability reports and update triage status |
 | `/server/{admin_path}/security/policy` | Edit the public coordinated disclosure policy in Markdown; save validates UTF-8 and the 65,536-byte limit, while Reset restores the built-in policy |
 | `POST /server/{admin_path}/{admin_username}/logout` | Revoke the authenticated Server Admin's browser session |
@@ -132,6 +137,51 @@ stored in `server.yml` unless an operator drop-in supplies the effective value.
 The Settings page writes each setting to its current owner. If a drop-in
 overrides a value, the page identifies that file and makes the control
 read-only; edit the overriding file to change it.
+
+## Metrics
+
+The Metrics page is available at `/server/{admin_path}/metrics`. It controls
+the metrics endpoint set, `/metrics` root aliases, system and Go runtime
+families, and the explicit internal-network unauthenticated exception. The
+page displays the Prometheus scrape URL. Prometheus, Grafana, and Loki status
+use separate bearer tokens; credentials are never displayed and appear as
+`xxxxx`. Saving an empty service-token field generates and stores a replacement
+token. To disable metrics endpoints, turn off metrics globally.
+
+The Loki controls configure the outbound push URL, tenant, environment,
+optional basic-auth credentials, push token, and debug-log inclusion. The
+read-only delivery status endpoint reports queue and delivery state without
+exposing log content, target URLs, tenant values, credentials, or raw errors.
+See the [metrics API](api.md#metrics-api) and
+[metrics configuration](configuration.md#metrics) references.
+
+## Crawler rules
+
+The Web Settings robots page is available at `/server/{admin_path}/web/robots`.
+Enter one absolute path per line in the Allow and Disallow fields. The server
+rejects rules that name the administrator route. The preview is generated from
+the saved settings, and the same rules are served at `/robots.txt`; the sitemap
+omits public pages matched by a Disallow rule. See the
+[robots API](api.md#robots-api) and [configuration reference](configuration.md#setting-reference)
+references.
+
+## Web settings and well-known entries
+
+The Web Settings overview at `/server/{admin_path}/web` updates CORS, the
+optional `/healthz` alias, and the four Clear-Site-Data settings. CORS accepts
+`*`, a comma-separated list of HTTP or HTTPS origins, or an empty value to
+disable CORS. The well-known page is read-only; it reports which supported
+entries are currently available and links to their rendered previews.
+The logout switch also covers password changes and session revocations; the
+account-deletion and consent-withdrawal switches apply only to their matching
+responses. The optional `executionContexts` directive applies only to web
+token revoke and rotate forms.
+
+The security.txt editor at `/server/{admin_path}/web/security` updates the
+primary reporting URL, the optional `mailto:` contact, the expiration, and the
+OpenPGP keyserver host list. Its preview is generated by the same handler as
+`/.well-known/security.txt`. A `{1year}` expiration is rendered as a date one
+year from each request; an explicit expiry must be RFC 3339.
 
 ## Update notifications
 
@@ -159,6 +209,14 @@ copies full backups before incrementals, verifies each copied file's SHA-256,
 and removes the fallback copy only after verification. Listings, backup tests,
 and restores search both directories.
 
+Use the settings form on `/server/{admin_path}/backup` to configure the daily
+and hourly scheduler switches, daily schedule, and retention limits. The form
+posts the exact Backup setting keys to `/server/{admin_path}/backup/settings`.
+Set or change the scheduled-backup encryption password in its separate form;
+it asks for the current Server Admin password and stores the new password
+encrypted. Removing it also asks for the current password and is refused while
+compliance mode requires encryption.
+
 Use the **Test a backup** form on `/server/{admin_path}/backup` to verify the
 default restore set or choose one archive. The default set is the newest full
 backup by its UTC date in the filename plus the present daily and hourly
@@ -166,7 +224,7 @@ incrementals; a named archive tests only that archive and its base, when it is
 incremental. Enter one password when any selected archive is encrypted. The
 report shows decryption, manifest, extraction, database, PGP keypair, and
 per-file SHA-256 results without installing backup contents into live data.
-The same form posts to `/server/{admin_path}/backup/test`.
+The form posts to `/server/{admin_path}/backup/test`.
 
 From the CLI, run `cassocial --maintenance backup test` to verify the default
 restore set, or name one full or incremental archive with
@@ -191,7 +249,7 @@ The administration API is under
 `/api/{api_version}/server/{admin_path}/...` and requires a Server Admin bearer
 token beginning with `adm_`. Admin self-preference routes are scoped to the
 authenticated username at `/api/{api_version}/server/{admin_path}/{admin_username}/preferences`.
-The self-profile API at `/api/{api_version}/server/{admin_path}/{admin_username}/profile` is similarly scoped to the authenticated admin; `GET` returns the current and pending email state, while `PATCH` updates the username and email addresses. `POST /profile/password` requires `current_password`, `new_password`, and `confirm_password`, enforces configured password policy and history, revokes the admin's other browser sessions, and returns `204 No Content` on success. Its `/token` endpoint reads the dedicated `profile` token metadata and creates or regenerates that token after current-password and conditional 2FA verification; the replacement secret is returned once. The browser profile page can also adopt an existing active token owned by that admin, preserving its scope and expiry without displaying the secret.
+The self-profile API at `/api/{api_version}/server/{admin_path}/{admin_username}/profile` is similarly scoped to the authenticated admin; `GET` returns the current and pending email state, while `PATCH` updates the username and email addresses. `POST /profile/password` requires `current_password` and `new_password`; optional `confirm_password` must match when supplied. It enforces configured password policy and history, revokes the admin's other browser sessions, and returns `204 No Content` on success. The browser profile form requires the confirmation field. Its `/token` endpoint reads the dedicated `profile` token metadata and creates or regenerates that token after current-password and conditional 2FA verification; the replacement secret is returned once. The browser profile page can also adopt an existing active token owned by that admin, preserving its scope and expiry without displaying the secret.
 The currently mounted endpoints cover Regular
 User management, settings, statistics, backup creation and inventory, service import, cache
 clearing, SMTP, DNS-01 credential status and updates, privacy settings, public-page content, notification preferences, rate limits, API-token inventory and

@@ -156,8 +156,9 @@ with all secrets from that file unavailable, refuses operator authentication,
 and reports `degraded` with `secrets_unreadable` in JSON, plain-text, and HTML
 health output. A single error log names the file and parser line without
 including any secret value. Startup never writes defaults over the unreadable
-file. Since configuration file watching is not implemented yet, restart after
-repairing the file to load its secrets.
+file. The runtime configuration watcher rejects an unreadable secrets file and
+keeps the active configuration. Restart after repairing the file to load its
+secrets.
 
 ## Well-Known Namespace
 
@@ -174,6 +175,12 @@ return `404`. WebFinger, OpenID Provider Metadata, app association, and
 MTA-STS endpoints are not enabled.
 The security.txt document links to
 `/server/security/policy`.
+
+Logout, password-change, and session-revocation responses send
+`Clear-Site-Data: "cache", "storage"` when enabled. Account deletion and
+consent withdrawal use their own switches. The `"executionContexts"` directive
+is limited to web token revoke and rotate forms, and no Clear-Site-Data
+response clears cookies.
 
 ## Report a vulnerability
 

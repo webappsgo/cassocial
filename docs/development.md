@@ -44,8 +44,8 @@ docs/             MkDocs documentation
 
 ```sh
 make test
-bash "$HOME/.codex/hooks/test-lint-run.sh" lint -- docker run --rm \
-  --name "cassocial-$(tr -dc 'a-z0-9' </dev/urandom | head -c8)" \
+bash "$HOME/.codex/hooks/test-lint-run.sh" lint -- timeout -k 30 "${DOCKER_TIMEOUT:-3600}" docker run --rm --no-healthcheck \
+  --name "cassocial-lint-$(od -An -N4 -tx4 /dev/urandom | tr -d ' \n' | tr '[:upper:]' '[:lower:]')" \
   -v "$PWD:/app" -w /app \
   -e CGO_ENABLED=0 -e GOFLAGS=-buildvcs=false \
   casjaysdev/go:latest sh -c 'go vet ./... && staticcheck ./...'

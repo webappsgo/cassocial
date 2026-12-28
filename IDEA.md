@@ -100,7 +100,7 @@ An active user (`status = "active"`, `email_verified = true`) can log in. Suspen
 
 **users** — regular-user credentials and profile metadata. Password credentials, 2FA secrets, and password-reset credentials are sensitive and never exposed in responses or logs.
 
-**profiles** — public-facing landing pages. Each profile belongs to one user via `user_id`. Visibility is public or private; private profiles return 404 to anyone other than their owner. Profiles do not have password protection. A user may select one of their public profiles for each verified custom domain; without a selected profile, the domain serves the user's public account profile. `custom_domain` is user-supplied and must be validated against DNS before `domain_verified` is set to true.
+**profiles** — public-facing landing pages. Each profile belongs to one user via `user_id`. Visibility is public or private; private profiles return 404 to anyone other than their owner. Profiles do not have password protection. Custom domains are separate owner-scoped records in `custom_domains`; a user may target a verified domain at one of their public profiles, and an untargeted domain serves the user's public account profile. Domain ownership is verified through the custom-domain TXT flow.
 
 **links** — ordered list of clickable cards on a profile. Only safe web destinations are accepted; active-content schemes and internal destinations are rejected.
 

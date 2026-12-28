@@ -155,14 +155,14 @@ token in the JSON body of the `POST` endpoint below.
 | `POST` | `/api/{api_version}/server/auth/login` | Sign in a Server Admin or Regular User |
 | `POST` | `/api/{api_version}/server/auth/2fa` | Complete a second-factor challenge with `partial_token` and `code` |
 | `POST` | `/api/{api_version}/server/auth/recovery/use` | Complete a second-factor challenge with `partial_token` and `recovery_key` |
-| `POST` | `/api/{api_version}/server/auth/register` | Register a Regular User when multi-user mode is enabled and registration mode is `open`; unavailable in `private` mode |
+| `POST` | `/api/{api_version}/server/auth/register` | Register a Regular User when multi-user mode is enabled and registration mode is `open`; unavailable in `private` mode. `confirm_password` is optional for API clients; when supplied, a mismatch returns `422`. |
 | `GET` | `/api/{api_version}/server/auth/invite/user/{token}` | Validate a user invitation and return its fixed username; invalid or unavailable codes return the generic `404` response |
-| `POST` | `/api/{api_version}/server/auth/invite/user/{token}` | Accept a user invitation with `{ "email", "password" }`; creates the invited username atomically and returns a masked email and account status |
+| `POST` | `/api/{api_version}/server/auth/invite/user/{token}` | Accept a user invitation with `{ "email", "password" }`; optional `confirm_password` must match when supplied. Creates the invited username atomically and returns a masked email and account status |
 | `GET` | `/api/{api_version}/server/auth/invite/server/{token}` | Validate a Server Admin invitation; invalid or unavailable codes return the generic `404` response |
-| `POST` | `/api/{api_version}/server/auth/invite/server/{token}` | Accept a Server Admin invitation with `{ "username", "email", "password" }` |
+| `POST` | `/api/{api_version}/server/auth/invite/server/{token}` | Accept a Server Admin invitation with `{ "username", "email", "password" }`; optional `confirm_password` must match when supplied |
 | `POST` | `/api/{api_version}/server/auth/password/forgot` | Request password recovery |
 | `POST` | `/api/{api_version}/server/auth/username/forgot` | Request a username reminder for a verified email address; the generic `202` response does not disclose whether the address is registered |
-| `POST` | `/api/{api_version}/server/auth/password/reset` | Set a password using a recovery token in the JSON body; the token is never placed in the API URL |
+| `POST` | `/api/{api_version}/server/auth/password/reset` | Set a password using a recovery token in the JSON body; optional `confirm_password` must match when supplied. The token is never placed in the API URL |
 | `POST` | `/api/{api_version}/server/auth/verify` | Verify an email address with `{ "token": "…" }`; returns `{ "verified": true }` on success |
 | `POST` | `/api/{api_version}/server/auth/logout` | End API sign-in; revokes a presented opaque API token and clears a bound OIDC logout session |
 | `POST` | `/api/{api_version}/server/auth/refresh` | Refresh exactly one browser session supplied by its `admin_session` or `user_session` cookie; rotates the session ID, invalidates the old ID, and returns `expires_at`. Bearer tokens cannot be refreshed and receive `400`. |
@@ -296,10 +296,11 @@ verification token and routing instructions for the owner.
 | `GET` | `/api/{api_version}/users/notifications` | Regular User | List stored notifications; add `?unread=true` to filter unread entries |
 | `POST` | `/api/{api_version}/users/notifications/{id}/read` | Regular User | Mark an owned notification as read |
 | `POST` | `/api/{api_version}/users/notifications/read-all` | Regular User | Mark all of the caller's notifications as read |
-| `GET`, `POST` | `/api/{api_version}/users/tokens` | Regular User | List or create API tokens; creation reserves the names `login` and the `login-` prefix for temporary login tokens |
+| `GET`, `POST` | `/api/{api_version}/users/tokens` | Regular User | List or create API tokens; create returns the token value once, and reserves the names `login` and the `login-` prefix for temporary login tokens |
 | `GET`, `DELETE` | `/api/{api_version}/users/tokens/{token_id}` | Regular User | Read or revoke an owned token |
-| `POST` | `/api/{api_version}/users/tokens/{token_id}/rotate` | Regular User | Rotate an owned token |
+| `POST` | `/api/{api_version}/users/tokens/{token_id}/rotate` | Regular User | Rotate an owned token and return the replacement value once |
 | `GET` | `/api/{api_version}/users/security/2fa` | Regular User | Read authenticator and recovery-key status |
+| `POST` | `/api/{api_version}/users/security/password` | Regular User | Accept `current_password` and `new_password`; apply the full password policy and history atomically, revoke every browser session, keep the independent `usr_` API token valid, and return `204` on success |
 | `POST` | `/api/{api_version}/users/security/2fa/start` | Regular User | Start a 15-minute TOTP enrollment after current-password verification; returns the secret and `otpauth` QR payload |
 | `POST` | `/api/{api_version}/users/security/2fa/verify` | Regular User | Verify the pending TOTP and return one-time recovery keys plus an acknowledgement ID; activation waits for acknowledgement |
 | `POST` | `/api/{api_version}/users/security/recovery-keys/ack` | Regular User | Acknowledge saving recovery keys and activate the bound TOTP credential or passkey |
@@ -453,13 +454,89 @@ values are ignored, and preference-cookie writes still require local consent.
 The import endpoint is intentionally a `GET` so shared links can be opened
 directly; it can change only these guest-scoped UI cookies.
 
+## Metrics API
+
+Metrics are internal operational endpoints and are separate from the Server
+Admin API. `GET /server/metrics` and `/server/metrics/prometheus` return the
+Prometheus exposition; `/server/metrics/grafana` returns an importable Grafana
+12+ classic dashboard JSON document (`schemaVersion: 42`); and
+`/server/metrics/loki` returns only local outbound Loki delivery status.
+
+The same service handlers are available at
+`/api/{api_version}/server/metrics[/{service}]` and
+`/api/metrics[/{service}]`. Root aliases `/metrics[/{service}]` are mounted
+when `metrics.root.enabled` is true. The bare path means `prometheus`; service
+aliases do not redirect. Metrics endpoints are mounted while `metrics.enabled`
+is true.
+
+Each service has its own `Authorization: Bearer <token>` credential:
+`metrics.prometheus.token`, `metrics.grafana.token`, or
+`metrics.loki.token.pull`. Tokens are stored in `secrets.yml`, are compared in
+constant time, and must not be passed in query parameters. An empty token is
+generated at startup. The explicit `metrics.allow_unauthenticated` exception
+disables token checks for all services and is intended only behind a firewall.
+
+The Loki response is JSON with exactly these fields: `enabled` (boolean),
+`state` (`disabled`, `idle`, `sending`, or `error`), `queue_depth` (integer),
+`last_success_at` (UTC RFC 3339 timestamp or `null`), and
+`last_failure_code` (stable non-secret code or `null`). It makes no network
+probe and never contains log lines, target URL, tenant, credentials, or raw
+error text.
+
+Server Admins can read or patch metrics settings at
+`/api/{api_version}/server/{admin_path}/metrics`. The response is nested under
+`settings.metrics`; secrets are returned as `xxxxx` when configured and as an
+empty string otherwise. PATCH accepts partial `metrics` settings, validates
+them, and generates a replacement token when a service token is explicitly
+set to an empty string. See [configuration](configuration.md#metrics) for the
+setting inventory.
+
+## Robots API
+
+Server Admins read and update crawler rules at
+`/api/{api_version}/server/{admin_path}/web/robots`. GET returns the current
+`robots.allow` and `robots.deny` path lists. PATCH accepts either list or both
+in a JSON object and rejects unknown fields, non-absolute paths, traversal, and
+rules that name the administrator route. The generated preview is available as
+plain text at
+`/api/{api_version}/server/{admin_path}/web/robots/preview`; `/robots.txt`
+serves the same saved rules. Public sitemap entries excluded by a Disallow rule
+are omitted from `/sitemap.xml`.
+
+## Web settings and security API
+
+Server Admins manage the web settings overview at
+`/api/{api_version}/server/{admin_path}/web`. GET returns CORS, the optional
+root health alias, all four Clear-Site-Data settings, and read-only well-known
+entry metadata. PATCH accepts those settings as optional fields; CORS accepts
+`*`, an empty string, or a comma-separated list of HTTP or HTTPS origins.
+The account-deletion and consent-withdrawal switches affect only their matching
+responses; the logout switch also covers password changes and session
+revocations. `executionContexts` applies only to web token revoke and rotate
+forms, so bearer-token revocations do not receive Clear-Site-Data.
+
+`/api/{api_version}/server/{admin_path}/web/security` reads and updates the
+security.txt inputs. PATCH accepts optional `contact`, `expires`, and
+`keyservers` fields. Contact URLs map to `web.security.report_url`; a `mailto:`
+entry maps to `contact.security.email`. The generated instance report-form
+URL is read-only and must match the current URL if supplied. An empty
+`mailto:` clears the email. Duplicate and unknown entries are rejected. The
+report URL must be absolute HTTPS without credentials or a fragment. The
+security.txt preview is plain text at
+`/api/{api_version}/server/{admin_path}/web/security/preview`.
+
+The read-only well-known inventory is available at
+`/api/{api_version}/server/{admin_path}/web/well-known`; rendered previews use
+`/api/{api_version}/server/{admin_path}/web/well-known/preview/{name}`. An
+unavailable conditional entry returns `404` from its preview route.
+
 ## Server Admin API
 
 Server Admin endpoints use
 `/api/{api_version}/server/{admin_path}/...` and require an `adm_` bearer
 token. The currently mounted API includes:
 
-- `GET` and `PATCH /{admin_username}/profile` read and update only the authenticated admin's profile. Address changes require `current_password`; account-email changes also require `totp_code` when 2FA is enabled. Email verification is pending only when configured and SMTP is working. `POST /{admin_username}/profile/password` requires `current_password`, `new_password`, and `confirm_password`; it enforces policy and password history, revokes other browser sessions, and returns `204 No Content` on success. `GET /{admin_username}/profile/token` returns the dedicated profile token metadata or `404`; `POST` creates it (`201`) or regenerates it in place (`200`) after current-password and conditional `totp_code` verification, and returns the new secret once. The browser page can adopt an existing active token owned by that admin; this web-only action preserves scopes and expiry and never echoes the pasted credential.
+- `GET` and `PATCH /{admin_username}/profile` read and update only the authenticated admin's profile. Address changes require `current_password`; account-email changes also require `totp_code` when 2FA is enabled. Email verification is pending only when configured and SMTP is working. `POST /{admin_username}/profile/password` requires `current_password` and `new_password`; optional `confirm_password` must match when supplied. It enforces policy and password history, revokes other browser sessions, and returns `204 No Content` on success. The browser profile form requires the confirmation field. `GET /{admin_username}/profile/token` returns the dedicated profile token metadata or `404`; `POST` creates it (`201`) or regenerates it in place (`200`) after current-password and conditional `totp_code` verification, and returns the new secret once. The browser page can adopt an existing active token owned by that admin; this web-only action preserves scopes and expiry and never echoes the pasted credential.
 - `GET /{admin_username}/profile/security` returns TOTP state, passkeys, and recovery-key status. `POST /{admin_username}/profile/security/totp/setup` requires `current_password`; `/totp/verify` verifies the 6-digit `code` and returns recovery keys once with an acknowledgement ID. `/totp/disable` requires the current password and exactly one valid TOTP or recovery key; it returns `409 MFA_REQUIRED` when it would remove the last allowed factor and records `admin.mfa_disabled` when successful. `/totp/recovery-keys` replaces recovery keys after current-password plus TOTP verification, or current-password plus a passkey assertion for passkey-only accounts; the old keys stop working. `/passkey/reauth/challenge` creates the short-lived bound challenge for that assertion. Passkey setup and registration use the server-bound WebAuthn challenge and also return recovery keys once; acknowledgement records `admin.mfa_enabled`. `POST /{admin_username}/profile/security/recovery-keys/ack` activates only the credential bound to the acknowledged ID. `PATCH /{admin_username}/profile/security/passkey/{id}` renames an owned passkey; `DELETE` requires the current password and revokes one, returning `409 MFA_REQUIRED` if it would remove the last allowed factor.
 
 - `GET /users` lists Regular Users. `POST /users` creates an account from `{ "username", "email", "role" }`; role defaults to `user` and accepts `admin`, `moderator`, or `user`. The response masks the email and reports `pending_activation` with `delivery` set to `sent` or `unavailable`.
@@ -468,11 +545,12 @@ token. The currently mounted API includes:
 - `GET /roles`, `POST /roles`, `GET /roles/{id}`, `PATCH /roles/{id}`, and `DELETE /roles/{id}` manage Regular User roles. Role IDs are JSON integers in responses and request bodies; path IDs use decimal text. Custom role deletion requires `{ "replacement_role_id": 7 }` and reassigns users in one transaction. A string, unknown ID, or the deleted role's own ID returns `422`. Built-in roles are immutable; invalid permissions return `422`, duplicate names return `409`, and attempts to change built-ins return `403`.
 - Account creation requires a configured public activation origin before it writes anything. When SMTP is unavailable or delivery fails, the response includes a one-use activation URL that expires after 24 hours. With successful delivery, `activation_url` is `null`. Password setup happens at `/server/auth/activate/{token}`; a GET displays the form without consuming the token, and a POST sets the password and activates the account atomically.
 - `GET /users/invites`, `POST /users/invites`, `GET /users/invites/{id}`, and `DELETE /users/invites/{id}` manage Regular User invitations. Creation accepts a normalized username under the regular-user validation rules, optional `role` (an existing Regular User role, default `user`), and optional `expires_at`; it binds the username and role, defaults to one use and the configured invite lifetime, and returns the raw code once. Invalid role slugs return `422`.
-- `POST /admins/invite` creates an anonymous Server Admin invitation. `GET /admins/invites` and `DELETE /admins/invites/{id}` are scoped to invitations created by the caller. Creation returns the one-time invite URL; `max_uses: 0` allows unlimited uses.
+- `POST /admins/invite` creates an anonymous Server Admin invitation. The browser page at `GET /admins` lists invitations created by the caller; its POST action returns a no-store result page with the one-time URL and does not redirect. API creation returns `201` with the one-time URL. `GET /admins/invites` and `DELETE /admins/invites/{id}` are scoped to invitations created by the caller; `max_uses: 0` allows unlimited uses.
 - `GET /stats`
 - `GET /settings` and `PUT /settings`
 - `POST /restart` with `{ "confirm": "RESTART" }` requests a supervised restart and returns `202`; without a supported supervisor it returns `409 NO_SUPERVISOR`.
-- `GET /backup`, `POST /backup`, `GET /backup/{id}`, `DELETE /backup/{id}`, and `GET /backup/{id}/download`
+- `GET /backup`, `POST /backup`, `GET /backup/{id}`, `DELETE /backup/{id}`, and `GET /backup/{id}/download`. `POST /backup` accepts an optional one-use `password` to encrypt that archive; it is not saved as the scheduled-backup password.
+- `GET /backup/settings` returns the scheduler and retention settings; `PATCH /backup/settings` accepts partial nested `backup` settings and returns the full settings object. Unknown keys return `400`; invalid schedules, sizes, and counts return `422`. The derived `backup.encryption.enabled` key is readable but cannot be patched. The settings API never accepts or returns the scheduled-backup password.
 - `POST /backup/test` accepts optional `backup_file` and `password` fields. Without a filename it verifies the newest dated full backup and any present daily/hourly incrementals; with a filename it verifies that archive only, including its base when incremental. Encrypted selections require one password for the run. The response reports each archive check and each content file's SHA-256 result without modifying live data.
 - `POST /backup/restore` accepts `backup_file` and `confirm` (`RESTORE`). Encrypted archives require `password` to decrypt the archive and a separate `scheduled_backup_password` to configure future scheduled backups; a missing scheduled password returns `400 SCHEDULED_BACKUP_PASSWORD_REQUIRED`. Both values are validated before the live restore is queued, and the new scheduled password is stored encrypted at rest. The server returns `202 Accepted`, enters maintenance mode, drains requests, restores the backup, and exits with the restart-required status so its supervisor can start it again.
 - `POST /services/import` and `POST /cache/clear`
@@ -497,7 +575,7 @@ token. The currently mounted API includes:
 - `GET` and `PATCH /{admin_username}/notifications/preferences` for the authenticated admin's notification settings
 - `GET /security/allowlist`, `POST /security/allowlist`, `DELETE /security/allowlist/{id}`, and `GET /security/allowlist/check/{ip}`
 - `GET /security/ratelimit` and `PATCH /security/ratelimit`
-- `GET /security/tokens`, `DELETE /security/tokens/{id}`, and `POST /security/tokens/{id}/rotate` are scoped to the authenticated admin's own token records. Listing returns metadata only; revocation returns `204`; rotation preserves name, scopes, and expiry, and returns the replacement secret once. Missing and foreign IDs both return `404`.
+- `GET /security/tokens`, `DELETE /security/tokens/{id}`, and `POST /security/tokens/{id}/rotate` are scoped to the authenticated admin's own token records. Listing returns metadata only; revocation returns `204`; rotation preserves name, scopes, and expiry, and returns the replacement secret once. The browser's create and rotate actions render their value in the no-store POST response without redirecting. Missing and foreign IDs both return `404`.
 - `GET /network/blocklists`, `PATCH /network/blocklists`, and `GET /network/blocklists/stats`
 - `POST /network/blocklists/sources`, `PATCH /network/blocklists/sources/{name}`, and `DELETE /network/blocklists/sources/{name}`
 - `POST /network/blocklists/update`, `POST /network/blocklists/update/{name}`, and `GET /network/blocklists/check/{ip}`
@@ -548,10 +626,10 @@ exactly `account`, `token`, `config`, `security`, and `services`; each value is
 | `GET` | `/setup` | Read persisted step status (Bearer setup token required) |
 | `POST` | `/setup/verify` | Verify the one-time setup token from the Bearer header |
 | `POST` | `/setup/recovery` | Recover the primary admin password and `profile` token while a `credentials` recovery marker is pending; body `{ "password": "…" }`, returns the new token once |
-| `POST` | `/setup/account` | Create the primary Server Admin; requires the first-run step |
+| `POST` | `/setup/account` | Create the primary Server Admin; requires the first-run step. `confirm_password` is optional for API clients and must match when supplied |
 | `POST` | `/setup/token` | Create an admin-bound API token; raw value returned once |
 | `POST` | `/setup/config` | Save app branding, domain, and mode; timezone is displayed read-only from process `TZ` and is never persisted. The web form must acknowledge saving its token |
-| `POST` | `/setup/security` | Save backup encryption and security settings |
+| `POST` | `/setup/security` | Save backup encryption and security settings. When `backup_password` is supplied, optional `confirm_password` must match |
 | `POST` | `/setup/services` | Save HTTPS and Regular User registration settings |
 | `POST` | `/setup/complete` | Require all earlier steps, mark setup complete, invalidate the setup token, and redirect the browser to login without creating a session |
 

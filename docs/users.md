@@ -83,6 +83,7 @@ and are not used as canonical URLs. This does not change other uses of the name.
 | `/users/notifications` | Notification history and read actions |
 | `/users/tokens` | Create, rotate, and revoke API tokens |
 | `/users/security` | Enroll or disable TOTP, regenerate recovery keys, and register, name, or revoke passkeys |
+| `/users/security/password` | Change the password after verifying the current password; the full password policy and history apply. The update is atomic, keeps this browser session, and revokes the user's other browser sessions. |
 | `/users/security/passkeys` | Passkey-management alias for `/users/security` |
 | `/users/security/recovery` | Review recovery-key status and regenerate keys |
 | `/users/security/sessions` | Review and revoke active browser sessions |
@@ -118,12 +119,14 @@ Notification history is retained for 30 days and capped at 100 entries per
 account. The header bell and `/users/notifications` page show the stored
 history; read actions work through ordinary POST forms without JavaScript.
 
-The server stores passwords using Argon2id. API tokens are displayed once at
-creation; keep the raw token private and revoke it if it is exposed. Saved
-token metadata displays the first eight characters, a masked middle, and the
-last four characters. Browser sessions and API bearer tokens are separate
-authentication mechanisms. The names `login` and names beginning with
-`login-` are reserved for temporary API login tokens.
+The server stores passwords using Argon2id. The browser shows a new or rotated
+API token once in the no-store POST response; a later page load shows metadata
+only. API responses return the raw value once in the response body. Keep the
+raw token private and revoke it if it is exposed. Saved token metadata displays
+the first eight characters, a masked middle, and the last four characters.
+Browser sessions and API bearer tokens are separate authentication mechanisms.
+The names `login` and names beginning with `login-` are reserved for temporary
+API login tokens.
 Passkeys use WebAuthn for passwordless sign-in or an additional factor. Each
 passkey registration returns a fresh recovery-key set once; save the keys and
 acknowledge the prompt before the passkey becomes active. TOTP enrollment also

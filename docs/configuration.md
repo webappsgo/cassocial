@@ -435,6 +435,19 @@ server:
     name: "{data_dir}/db/server.db"
 
 web:
+  cors: "*"
+  robots:
+    allow: ["/", "/api"]
+    deny: []
+  security:
+    report_url: "https://github.com/webappsgo/cassocial/security/advisories/new"
+    keyservers: ["keys.openpgp.org"]
+    expires: "{1year}"
+  headers:
+    clear_site_data_on_logout: true
+    clear_site_data_on_account_delete: true
+    clear_site_data_on_consent_withdrawal: true
+    clear_site_data_execution_contexts: false
   ui:
     theme: dark
     accent: ""
@@ -459,6 +472,22 @@ the message position. No message-count or title/message length limit is imposed.
 Visitors see active messages in configuration order; dismissals are stored in
 the `dismissed_announcements` cookie until its expiry. Changing an ID shows
 that announcement again.
+
+`web.robots.allow` and `web.robots.deny` are lists of absolute paths used to
+generate `/robots.txt`; defaults are `[/, /api]` and `[]`. Rules that target
+`/server/{admin_path}` are rejected so public crawler output never discloses
+the configured administrator route. The sitemap applies these same rules.
+
+`web.cors` defaults to `*`, which allows every origin without credentials. A
+comma-separated list allows only listed HTTP or HTTPS origins, and an empty
+value disables CORS. The optional root `/healthz` alias is controlled by
+`server.healthz.root.enabled` (default `false`).
+
+The `web.headers.clear_site_data_*` settings control browser storage clearing
+on logout, queued account deletion, and consent withdrawal. The separate
+`clear_site_data_execution_contexts` setting controls whether token-revocation
+responses also reload open browser contexts. The three event settings default
+to `true`; execution-context reloads default to `false`.
 
 `web.ui.accent` accepts a six-digit `#RRGGBB` color. Cassocial derives a
 contrast-safe accent for dark and light themes in the generated runtime
@@ -600,6 +629,46 @@ are ignored with a warning.
 | `web.reports.rate_limit_per_minute`, `.rate_limit_per_ip_burst` | Shared browser-report token refill rate and per-IP burst capacity; defaults are 60 per minute and 10. |
 | `web.csp.reports_enabled`, `.reports_sample_rate` | Enable CSP reporting directives and set the fraction of CSP reports logged; defaults are enabled and `1.0`. |
 | `web.headers.nel.sample_rate` | Fraction of Network Error Logging reports sampled; defaults to `1.0`. |
+
+## Metrics
+
+Metrics settings live under `server.metrics` in `server.yml`. Prometheus,
+Grafana, and Loki pull bearer tokens are service-specific secrets; generated
+values are stored in `secrets.yml`. The Admin Metrics page masks credentials
+as `xxxxx`. Loki push credentials and the push token are also stored as
+secrets. The setting names below omit the `server.` prefix.
+
+| Setting | Default | Purpose |
+|---------|---------|---------|
+| `metrics.enabled` | `true` | Mount the built-in metrics services and API aliases |
+| `metrics.root.enabled` | `true` | Mount `/metrics[/{service}]` aliases |
+| `metrics.allow_unauthenticated` | `false` | Skip all per-service bearer checks; only for firewalled internal deployments |
+| `metrics.prometheus.token` | generated | Prometheus exposition bearer token, stored in `secrets.yml` |
+| `metrics.grafana.token` | generated | Grafana dashboard bearer token, stored in `secrets.yml` |
+| `metrics.loki.token.pull` | generated | Read-only Loki status bearer token, stored in `secrets.yml` |
+| `metrics.include_system` | `true` | Include CPU, memory, and data-volume metrics |
+| `metrics.include_runtime` | `true` | Include Go runtime metrics |
+| `metrics.duration_buckets` | `[0.001, 0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10]` | HTTP and SQLite write-wait histogram buckets in seconds |
+| `metrics.size_buckets` | `[100, 1000, 10000, 100000, 1000000, 10000000]` | HTTP request and response size buckets in bytes |
+| `metrics.loki.enabled` | `false` | Enable asynchronous outbound log delivery to Loki |
+| `metrics.loki.url` | empty | Full HTTP(S) Loki push URL ending in `/loki/api/v1/push` |
+| `metrics.loki.username`, `metrics.loki.password` | empty | Optional Loki basic authentication; password is secret |
+| `metrics.loki.token.push` | empty | Optional Loki bearer credential; secret |
+| `metrics.loki.tenant` | empty | Optional `X-Scope-OrgID` tenant value |
+| `metrics.loki.environment` | empty | Bounded environment label attached to delivered records |
+| `metrics.loki.debug` | `false` | Include debug-level records in outbound delivery |
+
+Each monitoring endpoint requires its own `Authorization: Bearer <token>`
+header. Tokens never belong in URLs. Empty Prometheus, Grafana, or Loki pull
+tokens are generated during startup and persisted to `secrets.yml`; saving an
+empty token in the Admin Metrics page also generates a replacement. The
+unauthenticated exception bypasses all service token checks and should only be
+used when network access is firewalled.
+
+The Loki status endpoint reports `enabled`, `state`, `queue_depth`,
+`last_success_at`, and `last_failure_code`; it does not expose log content,
+URLs, tenant identifiers, credentials, or raw errors. Loki delivery is
+asynchronous and uses a bounded local queue.
 
 ## Analytics tracking and consent
 
@@ -757,6 +826,15 @@ The browser Reporting API uses `/api/{api_version}/server/reports/{name}`.
 Reports are rate-limited, sanitized, and written to `security.log` or
 `server.log`, never to the database. Logs retain the full client IP address for
 investigation and abuse blocking; access is restricted to administrators.
+
+`web.security.report_url` is the first security.txt contact when configured; it
+must be an absolute HTTPS URL without credentials or a fragment.
+The optional instance report form and `contact.security.email` follow it.
+`web.security.expires` defaults to `{1year}` and is rendered as an RFC 3339
+expiry one year from the request; an explicit value must be RFC 3339.
+`web.security.keyservers` lists bare host names used when publishing the
+security PGP key. These values and the canonical security email are editable
+from `/server/{admin_path}/web/security`.
 
 ## TLS and administration
 

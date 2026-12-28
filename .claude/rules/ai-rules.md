@@ -1,4 +1,4 @@
-# AI Rules (PART 0, 1)
+# AI Rules (PART 0, 1, 37)
 
 ⚠️ **These rules are NON-NEGOTIABLE. Violations are bugs.** ⚠️
 
@@ -13,6 +13,7 @@
 ## CRITICAL - ALWAYS DO
 - Read the relevant AI.md PART before implementation and reread it after compaction.
 - Search AI.md for answers before asking the user.
+- Inventory the whole topic before editing: search every term, synonym, file, number and limit across the project, update every place that states the rule, then search again.
 - Keep code, docs, tests, IDEA.md, and generated API documentation aligned with AI.md.
 - Follow exact project terminology, paths, defaults, validation, and security rules.
 - Continue after cross-references and complete the referenced section before returning.
@@ -24,4 +25,4 @@
 - All features are free; never add paid tiers or feature gates.
 - All eight OS/architecture combinations are required; use CGO-free builds.
 
-For complete details, see AI.md PART 0, 1.
+For complete details, see AI.md PART 0, 1, 37.

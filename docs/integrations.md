@@ -2,8 +2,9 @@
 
 Cassocial supports SMTP delivery, OIDC/LDAP/SAML browser and API
 authentication, managed external identity providers, standard browser
-discovery endpoints, OpenAPI, and a public read-only GraphQL API. Webhooks and
-platform app-link verification are not implemented.
+discovery endpoints, OpenAPI, a public read-only GraphQL API, and signed
+outbound webhook delivery. Android App Links and Apple Universal Links are not
+implemented.
 
 ## SMTP email
 
@@ -173,8 +174,11 @@ through REST and are not GraphQL fields.
 
 ## Other integrations
 
-- **Webhooks:** the model has event constants, but the router does not expose
-  webhook management or delivery endpoints.
+- **Webhooks:** configured outbound webhooks deliver signed notification
+  summaries for the admin, security, abuse, and general contact roles. Delivery
+  uses a durable outbox with scheduled retries; webhook payloads omit report
+  bodies, contact details, and application URLs. The admin notification page
+  can send a sample through each configured transport.
 - **Android App Links and Apple Universal Links:** not implemented.
 - **Federation and ActivityPub:** not implemented.
 - **Tor:** the server checks for Tor at startup and attempts to start its
