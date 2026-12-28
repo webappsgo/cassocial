@@ -7,21 +7,18 @@ and 587. The first successful EHLO connection is saved in the server
 configuration. If no relay responds, email features stay disabled and the
 server continues running.
 
-Configure a relay under `server.notifications.email` in `server.yml`:
+Configure a relay under `notify.email` in `server.yml`:
 
 ```yaml
-server:
-  notifications:
-    email:
-      smtp:
-        host: ""
-        port: 587
-        username: ""
-        password: ""
-        tls: auto
-      from:
-        name: ""
-        email: ""
+notify:
+  email:
+    smtp_host: ""
+    smtp_port: 587
+    smtp_username: ""
+    smtp_password: ""
+    smtp_tls: auto
+    from_name: ""
+    from_email: ""
 ```
 
 An empty host enables autodetection. A configured host is tested at startup;

@@ -548,7 +548,7 @@ not grant Server Admin access.
 Email verification is required only when
 `server.users.registration.require_email_verification` is `true` and SMTP is
 working. If the setting is `false` or SMTP is unavailable, email addresses are
-auto-verified. Configure SMTP in `server.notifications.email`; see the
+auto-verified. Configure SMTP in `notify.email`; see the
 [SMTP guide](examples/smtp.md).
 
 ## Setting reference
@@ -604,17 +604,18 @@ are ignored with a warning.
 | `server.backup.retention.max_backups`, `.keep_weekly`, `.keep_monthly`, `.keep_yearly`, `.max_total_size` | Full-backup retention and storage cap. The size cap accepts bytes or a percentage of the backup volume. |
 | `server.backup.encryption.enabled` | Backup encryption state. The password is held in the protected secret store and is not a YAML value. |
 | `server.restore.max_archive_size`, `.max_expanded_size`, `.max_files`, `.max_file_size`, `.max_ratio` | Limits checked before and during backup archive extraction. |
-| `scheduler.tasks.backup_daily.enabled`, `.schedule` | Daily full backup and differential task state and schedule. Retention remains under `server.backup.retention`. |
-| `scheduler.tasks.backup_hourly.enabled`, `.schedule` | Optional cumulative hourly differential task; disabled by default. |
-| `scheduler.tasks.disk_check.enabled`, `.schedule` | Checks disk pressure every five minutes and syncs backups waiting in the fallback to an available primary. |
-| `scheduler.tasks.database_check.enabled`, `.schedule` | Runs the write/read database health probe every minute by default and drives database failure notifications and remote mirror failover. |
-| `scheduler.tasks.notification_queue.enabled`, `.schedule` | Send queued breach notices and record delivery failures without retrying failed emails; runs every minute by default. |
-| `scheduler.tasks.public_ip_refresh.enabled`, `.schedule` | Refresh the validated public IP snapshot on startup and every 12 hours; external lookups are tried per address family, with local IPv6 as the only interface fallback. |
-| `server.notifications.webui.position` | Toast placement: `top-right`, `top-left`, `bottom-right`, or `bottom-left`. |
-| `server.notifications.webui.duration`, `.warning_duration` | Success/info and warning toast lifetime in seconds; `0` means manual dismissal. Error toasts always require manual dismissal. |
+| `scheduler.backup_daily.enabled`, `.schedule` | Daily full backup and differential task state and schedule. Retention remains under `server.backup.retention`. |
+| `scheduler.backup_hourly.enabled`, `.schedule` | Optional cumulative hourly differential task; disabled by default. |
+| `scheduler.disk_check.enabled`, `.schedule` | Checks disk pressure every five minutes and syncs backups waiting in the fallback to an available primary. |
+| `scheduler.database_check.enabled`, `.schedule` | Runs the write/read database health probe every minute by default and drives database failure notifications and remote mirror failover. |
+| `scheduler.notification_queue.enabled`, `.schedule` | Send queued breach notices and record delivery failures without retrying failed emails; runs every minute by default. |
+| `scheduler.public_ip_refresh.enabled`, `.schedule` | Refresh the validated public IP snapshot on startup and every 12 hours; external lookups are tried per address family, with local IPv6 as the only interface fallback. |
+| `notify.webui.position` | Toast placement: `top-right`, `top-left`, `bottom-right`, or `bottom-left`. |
+| `notify.webui.duration`, `.warning_duration` | Success/info and warning toast lifetime in seconds; `0` means manual dismissal. Error toasts always require manual dismissal. |
 | `notify.database_error.enabled`, `.failures`, `.repeat` | Enable database failure notifications, the consecutive probe failure threshold (default `3`), and repeat interval (default `24h`). A remote outage switches to the mirror and notifies immediately. |
+| `notify.disk_low.enabled`, `.threshold_percent`, `.repeat` | Enable per-volume disk warnings, used-space threshold (default `85`), and repeat interval (default `24h`). |
 | `notify.email.smtp_host`, `notify.email.smtp_port`, `notify.email.smtp_username`, `notify.email.smtp_password`, `notify.email.smtp_tls`, `notify.email.from_name`, `notify.email.from_email` | Canonical SMTP relay and sender configuration. The SMTP password is stored in `{config_dir}/secrets.yml`; the admin UI never returns it. |
-| `server.notifications.email.events.{event}` | Server default email preference for each named notification event. User preferences can override these defaults for events with an email template; required security events remain enabled. |
+| `notify.email.events_{event}` | Server default email preference for each named notification event. User preferences can override these defaults for events with an email template; required security events remain enabled. |
 | `server.admin.email` | Default Server Admin contact address. Account credentials are stored in the database, not here. |
 | `server.i18n.default_language`, `.available_languages` | Default locale and enabled locales from the embedded language registry. The default enables all eight shipped locales; operators may narrow the list but must retain Arabic, German, English, Spanish, French, and Italian. Locale files are embedded in the binary and are not loaded from disk at runtime. |
 | `server.user`, `server.group` | Operating-system user and group used by service operations. |
@@ -623,8 +624,8 @@ are ignored with a warning.
 | `db.cache.path`, `.sync_interval`, `.max_age` | Local SQLite mirror path, sync cadence, and maximum mirrored read age for a remote primary. Defaults are `{data_dir}/db/cache.db`, `30s`, and `1h`; the mirror is mandatory for remote drivers. |
 | `logging.level`, `logging.format` | Log threshold (`debug`, `info`, `warn`, `error`) and format (`text`, `json`). |
 | `ssl.enabled`, `.cert_file`, `.key_file`, `.letsencrypt`, `.domain` | HTTPS certificate settings. Certificate files and private keys require restrictive permissions. |
-| `email.enabled`, `.host`, `.port`, `.username`, `.password`, `.from_name`, `.from`, `.tls`, `.tls_mode` | Legacy SMTP settings accepted during migration to `server.notifications.email`; use the canonical `server.notifications` keys for new configuration. Passwords are moved into the protected secret file. |
-| `scheduler.enabled`, `.tasks` | Built-in scheduled jobs. Each named task accepts `enabled`, `schedule`, and applicable `retry_on_fail`, `retry_delay`, `retention`, or `renew_before` values. |
+| `email.enabled`, `.host`, `.port`, `.username`, `.password`, `.from_name`, `.from`, `.tls`, `.tls_mode` | Legacy SMTP settings accepted during migration to `notify.email`; use the canonical `notify.email` keys for new configuration. Passwords are moved into the protected secret file. |
+| `scheduler.timezone`, `.catch_up_window`, `scheduler.{task}.enabled`, `.schedule` | Built-in scheduled jobs and their schedules. Each named task accepts `enabled`, `schedule`, and applicable retry settings. |
 | `rate_limit.global_burst`, `.read`, `.write`, `.health`, `.strict`, `.auth_failures`, `.auth.login`, `.auth.password_reset`, `.auth.registration` | Always-on request limits. Each rule contains `requests` and `window` in seconds; anonymous traffic is counted per IP, valid bearer tokens per token, strict bearer actions per owner, and failed authentication per IP. |
 | `limit.max_body_size`, `limit.max_active_requests`, `limit.read_timeout`, `limit.write_timeout`, `limit.idle_timeout` | HTTP request controls: 10MB body cap, CPU-scaled active-request cap (optional override 1–65,536), and 30s/30s/120s read, write, and idle timeouts. Invalid values warn and fall back to the documented defaults. |
 | `web.ui.theme`, `web.cors` | Default UI theme (`dark`, `light`, or `auto`) and CORS policy. |
@@ -868,9 +869,8 @@ review, suspend, renew, and remove domains at `/server/{admin_path}/domains`.
 The built-in scheduler retries TXT verification every 15 minutes, renews
 certificates with 30 days or fewer remaining at 04:00, and removes expired
 unverified claims at 05:00. The schedules and enablement are configurable under
-`server.scheduler.tasks.custom_domain_verification`,
-`server.scheduler.tasks.custom_domain_ssl_renewal`, and
-`server.scheduler.tasks.custom_domain_cleanup`.
+`scheduler.custom_domain_verification`, `scheduler.custom_domain_ssl_renewal`,
+and `scheduler.custom_domain_cleanup`.
 
 Server Admins can change the settings exposed by the current interface at
 `/server/{admin_path}/settings` and SMTP at
