@@ -107,6 +107,9 @@ statuses are limited to `disabled`, `starting`, `healthy`, or `unavailable`.
 When a live configuration change needs a restart, JSON and text include
 `pending_restart` and `restart_reason`; the health page lists the affected
 settings under the restart status.
+In cluster mode, health reports the node's connection status, the public
+primary URL, the public node URLs, node count, and this node's primary/member
+role. The HTML health page lists the same public URLs with copy controls.
 Health output never includes credentials, private addresses, filesystem paths,
 or provider error details. The optional root alias is enabled with
 `server.healthz.root.enabled: true`.
@@ -121,7 +124,8 @@ visitors start paused. The link remains available when JavaScript is disabled.
 When health is `degraded` for a reason that is not represented by a component
 check, JSON includes a `degraded_reasons` array. Plain text prints the codes on
 a `degraded_reasons:` line immediately after `status`; the HTML page renders
-localized descriptions. An invalid `server.token` is reported as
+localized descriptions under `health.degraded_reasons_title`, using the
+`health.degraded_reasons.{reason}` locale keys. An invalid `server.token` is reported as
 `server_token_invalid` and is refused by operator authentication.
 
 The JSON feature flags `features.multi_user` and `features.organizations` are

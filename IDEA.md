@@ -157,6 +157,7 @@ themes. The `/debug/components` gallery renders each component and its states.
 | Notification center | `.notification-center`, `.notification-history`, `.notification-history-item` | None | `.notification-unread` |
 | Debug component gallery frame | `.component-gallery-frame`, `.component-matrix`, `.component-matrix-fieldset`, `.component-matrix-legend`, `.tag-link` | Theme and text direction are rendered in isolated same-origin frames | Responsive width, scrollable component matrix |
 | Site header and footer | `.header-content`, `.header-actions`, `.brand-link`, `.logo`, `.mobile-menu-toggle`, `.header-link`, `.footer-content`, `.footer-links`, `.footer-text` | None | Responsive navigation |
+| Health status footer | `.health-footer`, `.health-footer__last-checked` | None | Refresh link remains available without JavaScript |
 | Authentication card | `.card`, `.card-header`, `.card-body`, `.card-footer`, `.card-title` | `.card-login`, `.card-register`, `.card-setup` | Responsive width |
 | Form controls | `.form-input`, `.form-help`, `.form-error`, `.form-row`, `.form-section`, `.form-group--error` | `.input-sm`, `.input-lg` | `:disabled`, `[aria-invalid="true"]` |
 | Button group | `.button-group` | `.btn-rounded`, `.btn-sm`, `.btn-lg`, `.btn-xl`, `.btn--block` | `:disabled`, `[aria-busy="true"]`, `[aria-pressed="true"]` |
