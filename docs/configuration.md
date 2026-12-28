@@ -607,17 +607,20 @@ are ignored with a warning.
 | `scheduler.tasks.backup_daily.enabled`, `.schedule` | Daily full backup and differential task state and schedule. Retention remains under `server.backup.retention`. |
 | `scheduler.tasks.backup_hourly.enabled`, `.schedule` | Optional cumulative hourly differential task; disabled by default. |
 | `scheduler.tasks.disk_check.enabled`, `.schedule` | Checks disk pressure every five minutes and syncs backups waiting in the fallback to an available primary. |
+| `scheduler.tasks.database_check.enabled`, `.schedule` | Runs the write/read database health probe every minute by default and drives database failure notifications and remote mirror failover. |
 | `scheduler.tasks.notification_queue.enabled`, `.schedule` | Send queued breach notices and record delivery failures without retrying failed emails; runs every minute by default. |
 | `scheduler.tasks.public_ip_refresh.enabled`, `.schedule` | Refresh the validated public IP snapshot on startup and every 12 hours; external lookups are tried per address family, with local IPv6 as the only interface fallback. |
 | `server.notifications.webui.position` | Toast placement: `top-right`, `top-left`, `bottom-right`, or `bottom-left`. |
 | `server.notifications.webui.duration`, `.warning_duration` | Success/info and warning toast lifetime in seconds; `0` means manual dismissal. Error toasts always require manual dismissal. |
+| `notify.database_error.enabled`, `.failures`, `.repeat` | Enable database failure notifications, the consecutive probe failure threshold (default `3`), and repeat interval (default `24h`). A remote outage switches to the mirror and notifies immediately. |
 | `notify.email.smtp_host`, `notify.email.smtp_port`, `notify.email.smtp_username`, `notify.email.smtp_password`, `notify.email.smtp_tls`, `notify.email.from_name`, `notify.email.from_email` | Canonical SMTP relay and sender configuration. The SMTP password is stored in `{config_dir}/secrets.yml`; the admin UI never returns it. |
 | `server.notifications.email.events.{event}` | Server default email preference for each named notification event. User preferences can override these defaults for events with an email template; required security events remain enabled. |
 | `server.admin.email` | Default Server Admin contact address. Account credentials are stored in the database, not here. |
 | `server.i18n.default_language`, `.available_languages` | Default locale and enabled locales from the embedded language registry. The default enables all eight shipped locales; operators may narrow the list but must retain Arabic, German, English, Spanish, French, and Italian. Locale files are embedded in the binary and are not loaded from disk at runtime. |
 | `server.user`, `server.group` | Operating-system user and group used by service operations. |
 | `server.pidfile`, `server.daemonize` | Enable PID-file creation and configure daemon startup behavior. |
-| `server.database.driver`, `.url`, `.host`, `.port`, `.name`, `.user`, `.password`, `.ssl_mode`, `.max_connections`, `.max_idle_connections` | Database driver and connection pool. A configured `url` takes precedence over individual connection fields. The libSQL auth token is stored only as `server.database.token` in `secrets.yml`. |
+| `db.driver`, `.url`, `.host`, `.port`, `.name`, `.user`, `.password`, `.ssl_mode`, `.max_connections`, `.max_idle_connections` | Database driver and connection pool. A configured `url` takes precedence over individual connection fields. The libSQL auth token is stored only as `db.token` in `secrets.yml`. |
+| `db.cache.path`, `.sync_interval`, `.max_age` | Local SQLite mirror path, sync cadence, and maximum mirrored read age for a remote primary. Defaults are `{data_dir}/db/cache.db`, `30s`, and `1h`; the mirror is mandatory for remote drivers. |
 | `logging.level`, `logging.format` | Log threshold (`debug`, `info`, `warn`, `error`) and format (`text`, `json`). |
 | `ssl.enabled`, `.cert_file`, `.key_file`, `.letsencrypt`, `.domain` | HTTPS certificate settings. Certificate files and private keys require restrictive permissions. |
 | `email.enabled`, `.host`, `.port`, `.username`, `.password`, `.from_name`, `.from`, `.tls`, `.tls_mode` | Legacy SMTP settings accepted during migration to `server.notifications.email`; use the canonical `server.notifications` keys for new configuration. Passwords are moved into the protected secret file. |
@@ -813,6 +816,14 @@ Back up the data directory before changing database settings. For libSQL,
 database `ssl_ca`,
 `ssl_cert`, and `ssl_key` settings are ignored; private CAs must be installed
 in the host system trust store.
+
+For a remote primary, Cassocial keeps the SQLite mirror under the configured
+`db.cache.path`. A remote connection failure switches reads and writes to the
+mirror, journals local writes, and displays degraded status in health and the
+admin banner. Once the remote returns, the server replays the journal, records
+conflicts while keeping the remote row, and performs a full mirror sync before
+returning to normal operation. The mirror and journal must not be removed while
+degraded.
 
 ## Web security
 
