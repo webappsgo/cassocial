@@ -95,7 +95,7 @@ The current browser administration interface includes these pages:
 | `/server/{admin_path}/scheduler` | View built-in task schedules and current-process run counts, update schedules, enable or disable tasks, and queue a task to run now |
 | `/server/{admin_path}/logs` | View bounded recent tails of access, error, audit, security, and server logs |
 | `/server/{admin_path}/email` | Configure and test SMTP |
-| `/server/{admin_path}/email/templates` | Customize embedded email templates, including verified-account username reminders |
+| `/server/{admin_path}/email/templates` | Customize embedded email templates, including verified-account username reminders and low-disk alerts |
 | `/server/{admin_path}/ssl` | Configure the TLS listener, manual certificate and key paths, minimum TLS version, certificate domains, ACME challenge and provider; listener changes show a restart notice, and DNS credentials are write-only and encrypted in `secrets.yml` |
 | `/server/{admin_path}/domains` | Review custom domains, verification and certificate state; suspend or restore a domain, force certificate renewal, or delete it after typed-name confirmation |
 | `/server/{admin_path}/tracking` | Configure consent-gated analytics providers and test configured endpoints |

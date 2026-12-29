@@ -162,13 +162,14 @@ secrets.
 
 ## Well-Known Namespace
 
-Cassocial defines `GET /.well-known/security.txt` and serves the generated
-AI discovery document at `GET /.well-known/llms.txt` and `GET /llms.txt`.
-When the security PGP key exists, `GET /.well-known/pgp-key.asc` serves its
-public key. Web Key Directory lookup is available at
-`GET /.well-known/openpgpkey/hu/{hash}` and the empty policy endpoint at
-`GET /.well-known/openpgpkey/policy` only when the configured security contact
-domain matches the validated request host. The lookup hash is z-base-32 of
+Cassocial serves `GET` and `HEAD` for `/.well-known/security.txt` and the
+generated AI discovery document at `/.well-known/llms.txt` and `/llms.txt`.
+When the security PGP key exists, `GET` and `HEAD` at
+`/.well-known/pgp-key.asc` serve its public key. Web Key Directory lookup is
+available for `GET` and `HEAD` at `/.well-known/openpgpkey/hu/{hash}` and the
+empty policy endpoint at `/.well-known/openpgpkey/policy` only when the
+configured security contact domain matches the validated request host. The
+lookup hash is z-base-32 of
 SHA-1 over the UTF-8 local part with ASCII letters lowercased; the optional
 `l` query parameter is ignored. Other unsupported `/.well-known/*` paths
 return `404`. WebFinger, OpenID Provider Metadata, app association, and

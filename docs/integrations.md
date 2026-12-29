@@ -152,14 +152,14 @@ trustworthy email to enable first-login provisioning.
 |------|--------|
 | `GET /api/{api_version}` | Available — API version, public origins, exposed overlay addresses, and checksum-verified CLI release metadata |
 | `GET /cli/binaries/{filename}` | Available — serves a provisioned CLI binary after SHA-256 verification; public by default, optionally bearer-protected |
-| `GET /robots.txt` | Available |
-| `GET /sitemap.xml` | Available |
+| `GET`, `HEAD /robots.txt` | Available |
+| `GET`, `HEAD /sitemap.xml` | Available |
 | `GET /manifest.json` | Available — PWA manifest |
 | `GET /sw.js` | Available — build-stamped service worker |
-| `GET /.well-known/security.txt` | Available |
-| `GET /.well-known/pgp-key.asc` | Available when the security PGP key exists |
-| `GET /.well-known/openpgpkey/hu/{hash}`, `GET /.well-known/openpgpkey/policy` | Available when the key exists and the security contact domain matches the validated request host |
-| `GET /.well-known/llms.txt`, `GET /llms.txt` | Available — generated from configured branding, active API routes, and operator-authored sections; admin and metrics routes are omitted |
+| `GET`, `HEAD /.well-known/security.txt` | Available |
+| `GET`, `HEAD /.well-known/pgp-key.asc` | Available when the security PGP key exists |
+| `GET`, `HEAD /.well-known/openpgpkey/hu/{hash}`, `GET`, `HEAD /.well-known/openpgpkey/policy` | Available when the key exists and the security contact domain matches the validated request host |
+| `GET`, `HEAD /.well-known/llms.txt`, `GET`, `HEAD /llms.txt` | Available — generated from configured branding, active API routes, and operator-authored sections; admin and metrics routes are omitted |
 | `GET /server/docs/swagger` | Available — OpenAPI UI |
 | `GET /api/{api_version}/server/swagger` | Available — OpenAPI document |
 | `GET /server/docs/graphql` | Available — GraphiQL UI |
