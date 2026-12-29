@@ -59,6 +59,23 @@ is the separate full service lifecycle check. The lint command uses the
 session's test/lint gate wrapper, and all Go tools run in the Go container with
 CGO disabled.
 
+### Remote database timestamp compatibility
+
+Run `./tests/database_compatibility.sh` after changing a database driver,
+schema, or timestamp mapping. It creates disposable local SQLite, PostgreSQL,
+MySQL, MariaDB, SQL Server, and libSQL databases, checks their mapped timestamp
+types, and exercises the year-2038 and year-9999 values. It is separate from
+`make test` and ordinary push or pull-request CI.
+
+GitHub, Gitea, and Forgejo run the suite on their weekly scheduled CI workflow
+and on manual workflow dispatch, one disposable database service at a time.
+GitLab uses the same service-backed mode. Configure a GitLab pipeline schedule
+for `main` in UTC with `SCHEDULE_TYPE=database-compatibility`; the schedule
+runs the five remote engines in serialized jobs, with SQLite checked alongside
+each one. Jenkins runs the standalone Docker-backed script at its weekly 06:00
+UTC schedule. CI uses only temporary service credentials; no project or
+managed-database credentials are needed.
+
 ## Implementation conventions
 
 - Read the relevant section of `AI.md` before implementing a feature. `AI.md`
